@@ -1,3 +1,9 @@
+## [0.0.24](https://github.com/rvagg/marginalia/compare/v0.0.23...v0.0.24) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump zod from 4.6.5 to 4.6.7 ([#46](https://github.com/rvagg/marginalia/issues/46)) ([76301fc](https://github.com/rvagg/marginalia/commit/76301fc2f77a1ccf4091ce13ada0c91ae3d5f63f))
+
 ## [0.0.23](https://github.com/rvagg/marginalia/compare/v0.0.22...v0.0.23) (2026-12-01)
 
 ### Trivial Changes
