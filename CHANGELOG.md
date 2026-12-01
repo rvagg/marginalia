@@ -1,3 +1,9 @@
+## [0.0.14](https://github.com/rvagg/marginalia/compare/v0.0.13...v0.0.14) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump the npm-minor-patch group across 1 directory with 7 updates ([#30](https://github.com/rvagg/marginalia/issues/30)) ([cfdeb4b](https://github.com/rvagg/marginalia/commit/cfdeb4b90ef0d2df56d301af6966ef507d3e4d93))
+
 ## [0.0.13](https://github.com/rvagg/marginalia/compare/v0.0.12...v0.0.13) (2026-12-01)
 
 ### Trivial Changes
