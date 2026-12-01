@@ -1,3 +1,9 @@
+## [0.0.20](https://github.com/rvagg/marginalia/compare/v0.0.19...v0.0.20) (2026-12-01)
+
+### Trivial Changes
+
+* **deps-dev:** bump handlebars from 4.7.9 to 4.7.10 ([#35](https://github.com/rvagg/marginalia/issues/35)) ([40a8b29](https://github.com/rvagg/marginalia/commit/40a8b2931cca2f6e06226514392c16a8e9a767be))
+
 ## [0.0.19](https://github.com/rvagg/marginalia/compare/v0.0.18...v0.0.19) (2026-12-01)
 
 ### Trivial Changes
