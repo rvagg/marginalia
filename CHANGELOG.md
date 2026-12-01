@@ -1,3 +1,9 @@
+## [0.0.22](https://github.com/rvagg/marginalia/compare/v0.0.21...v0.0.22) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump @modelcontextprotocol/sdk from 1.30.0 to 1.32.0 ([#37](https://github.com/rvagg/marginalia/issues/37)) ([0aef1b7](https://github.com/rvagg/marginalia/commit/0aef1b7c55b20698e4391953d2c27db92aa48266))
+
 ## [0.0.21](https://github.com/rvagg/marginalia/compare/v0.0.20...v0.0.21) (2026-12-01)
 
 ### Trivial Changes
