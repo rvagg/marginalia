@@ -1,3 +1,9 @@
+## [0.0.19](https://github.com/rvagg/marginalia/compare/v0.0.18...v0.0.19) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump undici ([#39](https://github.com/rvagg/marginalia/issues/39)) ([46a5ff1](https://github.com/rvagg/marginalia/commit/46a5ff1ca8a6b2de441ce3c67b49ebd071996808))
+
 ## [0.0.18](https://github.com/rvagg/marginalia/compare/v0.0.17...v0.0.18) (2026-12-01)
 
 ### Trivial Changes
