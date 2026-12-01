@@ -1,3 +1,9 @@
+## [0.0.16](https://github.com/rvagg/marginalia/compare/v0.0.15...v0.0.16) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump proxy-addr from 2.0.7 to 2.0.8 ([#34](https://github.com/rvagg/marginalia/issues/34)) ([15be57f](https://github.com/rvagg/marginalia/commit/15be57ff2ac64481204851cc11ec28ed94713d5d))
+
 ## [0.0.15](https://github.com/rvagg/marginalia/compare/v0.0.14...v0.0.15) (2026-12-01)
 
 ### Trivial Changes
