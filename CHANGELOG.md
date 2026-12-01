@@ -1,3 +1,9 @@
+## [0.0.27](https://github.com/rvagg/marginalia/compare/v0.0.26...v0.0.27) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 ([#44](https://github.com/rvagg/marginalia/issues/44)) ([590122e](https://github.com/rvagg/marginalia/commit/590122e966f66ee2155d6ef45d3eb9610e41aa2a))
+
 ## [0.0.26](https://github.com/rvagg/marginalia/compare/v0.0.25...v0.0.26) (2026-12-01)
 
 ### Trivial Changes
