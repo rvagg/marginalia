@@ -1,3 +1,9 @@
+## [0.0.13](https://github.com/rvagg/marginalia/compare/v0.0.12...v0.0.13) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump the github-actions-minor-patch group across 1 directory with 3 updates ([#33](https://github.com/rvagg/marginalia/issues/33)) ([204f7f8](https://github.com/rvagg/marginalia/commit/204f7f84951bc9816fd805e2274d9ca5a5a58acf))
+
 ## [0.0.12](https://github.com/rvagg/marginalia/compare/v0.0.11...v0.0.12) (2026-08-22)
 
 ### Bug Fixes
