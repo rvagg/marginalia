@@ -1,3 +1,9 @@
+## [0.0.15](https://github.com/rvagg/marginalia/compare/v0.0.14...v0.0.15) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump body-parser from 2.3.0 to 2.4.0 ([#41](https://github.com/rvagg/marginalia/issues/41)) ([8e907d8](https://github.com/rvagg/marginalia/commit/8e907d8f26e9d52114580d18dd8ed3011aa2126b))
+
 ## [0.0.14](https://github.com/rvagg/marginalia/compare/v0.0.13...v0.0.14) (2026-12-01)
 
 ### Trivial Changes
