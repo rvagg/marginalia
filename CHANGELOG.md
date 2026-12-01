@@ -1,3 +1,9 @@
+## [0.0.21](https://github.com/rvagg/marginalia/compare/v0.0.20...v0.0.21) (2026-12-01)
+
+### Trivial Changes
+
+* **deps-dev:** bump js-yaml from 4.3.0 to 4.3.2 ([#28](https://github.com/rvagg/marginalia/issues/28)) ([5ef065f](https://github.com/rvagg/marginalia/commit/5ef065f1016b6de146607b8661a1d5473654bede))
+
 ## [0.0.20](https://github.com/rvagg/marginalia/compare/v0.0.19...v0.0.20) (2026-12-01)
 
 ### Trivial Changes
