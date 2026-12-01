@@ -1,3 +1,9 @@
+## [0.0.26](https://github.com/rvagg/marginalia/compare/v0.0.25...v0.0.26) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump hono from 4.12.32 to 4.13.23 ([#42](https://github.com/rvagg/marginalia/issues/42)) ([7724536](https://github.com/rvagg/marginalia/commit/77245369feb82e052668bb80b8c5be782a682e60))
+
 ## [0.0.25](https://github.com/rvagg/marginalia/compare/v0.0.24...v0.0.25) (2026-12-01)
 
 ### Trivial Changes
