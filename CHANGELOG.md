@@ -1,3 +1,9 @@
+## [0.0.18](https://github.com/rvagg/marginalia/compare/v0.0.17...v0.0.18) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump fast-uri from 3.1.4 to 3.1.9 ([#38](https://github.com/rvagg/marginalia/issues/38)) ([d4c57f7](https://github.com/rvagg/marginalia/commit/d4c57f7fa2f5c5e23605dcad9c5d525bea23ef2e))
+
 ## [0.0.17](https://github.com/rvagg/marginalia/compare/v0.0.16...v0.0.17) (2026-12-01)
 
 ### Trivial Changes
