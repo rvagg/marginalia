@@ -1,3 +1,9 @@
+## [0.0.23](https://github.com/rvagg/marginalia/compare/v0.0.22...v0.0.23) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump ws from 8.22.0 to 8.23.0 ([#47](https://github.com/rvagg/marginalia/issues/47)) ([e29b715](https://github.com/rvagg/marginalia/commit/e29b7156279c18772117a8a4cee2285133c0147d))
+
 ## [0.0.22](https://github.com/rvagg/marginalia/compare/v0.0.21...v0.0.22) (2026-12-01)
 
 ### Trivial Changes
