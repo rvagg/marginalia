@@ -1,3 +1,9 @@
+## [0.0.25](https://github.com/rvagg/marginalia/compare/v0.0.24...v0.0.25) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump @hono/node-server from 2.0.12 to 2.1.11 ([#45](https://github.com/rvagg/marginalia/issues/45)) ([1327a97](https://github.com/rvagg/marginalia/commit/1327a9778ac869d8f84d4d490056cc329eb958f0))
+
 ## [0.0.24](https://github.com/rvagg/marginalia/compare/v0.0.23...v0.0.24) (2026-12-01)
 
 ### Trivial Changes
