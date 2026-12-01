@@ -1,3 +1,9 @@
+## [0.0.17](https://github.com/rvagg/marginalia/compare/v0.0.16...v0.0.17) (2026-12-01)
+
+### Trivial Changes
+
+* **deps:** bump ip-address from 10.3.1 to 10.7.5 ([#40](https://github.com/rvagg/marginalia/issues/40)) ([378612f](https://github.com/rvagg/marginalia/commit/378612f1f58c760de3750be0717a46183eef1f7a))
+
 ## [0.0.16](https://github.com/rvagg/marginalia/compare/v0.0.15...v0.0.16) (2026-12-01)
 
 ### Trivial Changes
