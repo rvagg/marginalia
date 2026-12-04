@@ -30,7 +30,7 @@ test('getCurrentDiff includes tracked and untracked changes without touching rea
     await writeFile(join(dir, 'tracked.txt'), 'one\ntwo\n')
     await writeFile(join(dir, 'untracked.txt'), 'new\n')
 
-    const diff = await getCurrentDiff(dir)
+    const { diff } = await getCurrentDiff(dir)
     const { stdout: staged } = await execFile('git', ['diff', '--cached', '--name-only'], { cwd: dir })
 
     assert.match(diff, /diff --git a\/tracked\.txt b\/tracked\.txt/)
@@ -44,7 +44,7 @@ test('getCurrentDiff works in a repo with no commits', async () => {
     await mkdir(join(dir, 'src'))
     await writeFile(join(dir, 'src', 'new.txt'), 'new\n')
 
-    const diff = await getCurrentDiff(dir)
+    const { diff } = await getCurrentDiff(dir)
 
     assert.match(diff, /diff --git a\/src\/new\.txt b\/src\/new\.txt/)
     assert.match(diff, /new file mode/)
@@ -67,10 +67,10 @@ test('getCurrentDiff keeps tracked files that match ignore rules', async () => {
     await execFile('git', ['add', '--force', 'kept.txt', '.gitignore'], { cwd: dir })
     await execFile('git', ['commit', '-m', 'initial'], { cwd: dir })
 
-    assert.equal(await getCurrentDiff(dir), '')
+    assert.equal((await getCurrentDiff(dir)).diff, '')
 
     await writeFile(join(dir, 'kept.txt'), 'one\ntwo\n')
-    assert.match(await getCurrentDiff(dir), /^\+two$/m)
+    assert.match((await getCurrentDiff(dir)).diff, /^\+two$/m)
   })
 })
 
@@ -86,7 +86,57 @@ test('getCurrentDiff keeps an uninitialised submodule in a linked worktree', asy
       const worktree = join(dir, 'wt')
       await execFile('git', ['worktree', 'add', worktree], { cwd: dir })
 
-      assert.equal(await getCurrentDiff(worktree), '')
+      assert.equal((await getCurrentDiff(worktree)).diff, '')
     })
+  })
+})
+
+async function commit(dir: string, file: string, content: string): Promise<void> {
+  await writeFile(join(dir, file), content)
+  await execFile('git', ['add', file], { cwd: dir })
+  await execFile('git', ['commit', '-m', file], { cwd: dir })
+}
+
+test('getCurrentDiff against a base diffs from its merge-base with HEAD', async () => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'shared.txt', 'shared\n')
+    const { stdout: shared } = await execFile('git', ['rev-parse', 'HEAD'], { cwd: dir })
+    await execFile('git', ['branch', 'staging'], { cwd: dir })
+    await commit(dir, 'feature.txt', 'feature\n')
+    await execFile('git', ['checkout', 'staging'], { cwd: dir })
+    await commit(dir, 'upstream.txt', 'upstream\n')
+    await execFile('git', ['checkout', '-'], { cwd: dir })
+    await writeFile(join(dir, 'local.txt'), 'local\n')
+
+    const { diff, from } = await getCurrentDiff(dir, 'staging')
+
+    assert.equal(from, shared.trim())
+    assert.match(diff, /diff --git a\/feature\.txt b\/feature\.txt/)
+    assert.match(diff, /diff --git a\/local\.txt b\/local\.txt/)
+    assert.doesNotMatch(diff, /upstream\.txt/)
+    assert.doesNotMatch(diff, /shared\.txt/)
+  })
+})
+
+test('getCurrentDiff against an earlier commit on the branch starts there', async () => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'first.txt', 'first\n')
+    const { stdout } = await execFile('git', ['rev-parse', 'HEAD'], { cwd: dir })
+    await commit(dir, 'second.txt', 'second\n')
+
+    const { diff, from } = await getCurrentDiff(dir, stdout.trim())
+
+    assert.equal(from, stdout.trim())
+    assert.match(diff, /diff --git a\/second\.txt b\/second\.txt/)
+    assert.doesNotMatch(diff, /first\.txt/)
+  })
+})
+
+test('getCurrentDiff rejects a base that is not a commit', async () => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'file.txt', 'file\n')
+
+    await assert.rejects(() => getCurrentDiff(dir, 'no-such-branch'), /base "no-such-branch" is not a commit/)
+    await assert.rejects(() => getCurrentDiff(dir, '--output=x'), /is not a commit/)
   })
 })

@@ -20,7 +20,7 @@ interface McpOptions {
   getProjectDir: () => string
   mailbox: CommentMailbox
   version: string
-  startServer: (opts?: { dir?: string; port?: number; host?: string }) => Promise<string>
+  startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
   stopServer: () => Promise<void>
   isRunning: () => boolean
 }
@@ -29,6 +29,7 @@ interface McpOptions {
 
 const StartArgs = z.object({
   dir: z.string().optional(),
+  base: z.string().optional(),
   port: z.number().optional(),
   host: z.string().optional()
 }).strict()
@@ -82,7 +83,7 @@ export function createMcpServer(opts: McpOptions) {
         'Use the start tool to launch the review server. All parameters are optional.',
         'Do NOT guess or fill in parameters the user did not specify. Use defaults unless the user explicitly provides a directory, port, or host.',
         'After starting, tell the user the URL so they can open it in their browser.',
-        'If the user says "start marginalia on foo/" that means dir=foo/. If they say "on 0.0.0.0" that means host=0.0.0.0. Only set what they mention.',
+        'If the user says "start marginalia on foo/" that means dir=foo/. If they say "on 0.0.0.0" that means host=0.0.0.0. If they say "against main" that means base=main. Only set what they mention.',
         `Code review comments arrive as <channel source="marginalia" ...> through channel notifications, the ${COMMENTS_RESOURCE_URI} resource, or poll_comments.`,
         `When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI} to receive the pending comments.`,
         'IMPORTANT: Only use the reply tool when responding to <channel source="marginalia"> messages.',
@@ -138,6 +139,7 @@ export function createMcpServer(opts: McpOptions) {
           type: 'object' as const,
           properties: {
             dir: { type: 'string', description: 'Directory to watch for changes. Defaults to the current working directory.' },
+            base: { type: 'string', description: 'Branch, tag or commit to review against. The diff starts at its merge-base with HEAD, like a pull request. Defaults to HEAD (or MARGINALIA_BASE env var).' },
             port: { type: 'number', description: 'Port number. Defaults to a random available port (or MARGINALIA_PORT env var).' },
             host: { type: 'string', description: 'Listen address. Defaults to 127.0.0.1 (or MARGINALIA_HOST env var).' }
           }
