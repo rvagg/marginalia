@@ -53,6 +53,9 @@
   const chatHistory = document.getElementById('chat-history')
   const generalInput = document.getElementById('general-input')
   const generalSend = document.getElementById('general-send')
+  const baseInput = document.getElementById('base-input')
+  const baseSuggestions = document.getElementById('base-suggestions')
+  const basePick = document.getElementById('base-pick')
 
   // --- Context snippets ---
 
@@ -122,6 +125,66 @@
     }
   }
 
+  // --- Diff base ---
+
+  const BASE_TITLE = 'Branch, tag or commit to diff against, from its merge-base with HEAD. Enter to apply, empty for HEAD.'
+  let currentBase = null
+
+  function fitBaseInput() {
+    const chars = Math.max(4, (baseInput.value || baseInput.placeholder).length)
+    baseInput.style.width = `calc(${chars}ch + 14px)`
+  }
+
+  function showBase(base) {
+    currentBase = base
+    baseInput.value = base ?? ''
+    baseInput.classList.remove('invalid')
+    baseInput.title = BASE_TITLE
+    fitBaseInput()
+  }
+
+  function showBaseError(error) {
+    baseInput.classList.add('invalid')
+    baseInput.title = error
+  }
+
+  function showBaseSuggestions(suggestions) {
+    baseSuggestions.replaceChildren(...suggestions.map(({ ref, label }) => {
+      const option = document.createElement('option')
+      option.value = ref
+      if (label) option.label = label
+      return option
+    }))
+  }
+
+  // Refresh on focus so branches and commits made since load appear.
+  baseInput.addEventListener('focus', () => {
+    if (!pickPending) send({ type: 'list_bases' })
+  })
+  // Set by the picker button: open the list once fresh suggestions arrive.
+  let pickPending = false
+
+  basePick.addEventListener('click', () => {
+    pickPending = true
+    send({ type: 'list_bases' })
+    baseInput.focus()
+  })
+  baseInput.addEventListener('input', () => {
+    baseInput.classList.remove('invalid')
+    baseInput.title = BASE_TITLE
+    fitBaseInput()
+  })
+  baseInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      send({ type: 'set_base', base: baseInput.value.trim() })
+    } else if (e.key === 'Escape') {
+      showBase(currentBase)
+      baseInput.blur()
+    }
+  })
+  showBase(null)
+
   // --- WebSocket ---
 
   let ws
@@ -137,12 +200,25 @@
       switch (msg.type) {
         case 'init':
           projectDirEl.textContent = msg.projectDir
+          showBase(msg.base ?? null)
           agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
           renderDiff(msg.diff)
           break
         case 'diff':
+          if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
           renderDiff(msg.diff)
           dismissPermission()
+          break
+        case 'base_suggestions':
+          showBaseSuggestions(msg.suggestions)
+          if (pickPending) {
+            pickPending = false
+            // Browsers without a datalist picker still leave the input focused.
+            try { baseInput.showPicker() } catch {}
+          }
+          break
+        case 'base_error':
+          showBaseError(msg.error)
           break
         case 'permission_dismiss':
           dismissPermission()

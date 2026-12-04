@@ -16,15 +16,22 @@ async function getEmptyTreeHash(opts: { cwd: string }): Promise<string> {
   return emptyTreeHash
 }
 
-export async function getCurrentDiff(projectDir: string): Promise<string> {
+export interface DiffResult {
+  diff: string
+  /** The commit, or empty tree, the diff starts from. */
+  from: string
+}
+
+/**
+ * Diff the working tree, untracked files included, against a base commit.
+ * Without `base` the diff starts at HEAD, or the empty tree before the first
+ * commit. With `base` it starts at the merge-base of `base` and HEAD, as a
+ * GitHub pull request does, so a commit on the current branch is used as is.
+ * Rejects when `base` doesn't name a commit or shares no history with HEAD.
+ */
+export async function getCurrentDiff(projectDir: string, base?: string): Promise<DiffResult> {
   const opts = { cwd: projectDir, maxBuffer: 10 * 1024 * 1024 }
-  let base: string
-  try {
-    await execFile('git', ['rev-parse', 'HEAD'], opts)
-    base = 'HEAD'
-  } catch {
-    base = await getEmptyTreeHash(opts)
-  }
+  const from = base === undefined ? await defaultBase(opts) : await mergeBase(base, opts)
 
   // Stage everything (including untracked, respecting .gitignore) into
   // a temporary copy of the real index, diff that against the base, then
@@ -42,10 +49,36 @@ export async function getCurrentDiff(projectDir: string): Promise<string> {
     await seedIndex(tmpIndex, opts)
     // A split index would write its shared part into the real git dir.
     await execFile('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
-    const { stdout } = await execFile('git', ['diff', '--cached', base], tmpOpts)
-    return stdout
+    const { stdout } = await execFile('git', ['diff', '--cached', from], tmpOpts)
+    return { diff: stdout, from }
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
+  }
+}
+
+async function defaultBase(opts: { cwd: string }): Promise<string> {
+  try {
+    const { stdout } = await execFile('git', ['rev-parse', 'HEAD'], opts)
+    return stdout.trim()
+  } catch {
+    return getEmptyTreeHash(opts)
+  }
+}
+
+async function mergeBase(base: string, opts: { cwd: string }): Promise<string> {
+  let commit: string
+  try {
+    const { stdout } = await execFile(
+      'git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], opts)
+    commit = stdout.trim()
+  } catch {
+    throw new Error(`base "${base}" is not a commit`)
+  }
+  try {
+    const { stdout } = await execFile('git', ['merge-base', commit, 'HEAD'], opts)
+    return stdout.trim()
+  } catch {
+    throw new Error(`base "${base}" shares no history with HEAD`)
   }
 }
 

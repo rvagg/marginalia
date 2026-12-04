@@ -44,7 +44,7 @@ When operating through Marginalia:
 
 ### Diff safety
 
-`getCurrentDiff()` stages tracked and untracked files into a per-call temporary index and diffs it against `HEAD`, or the empty tree in a repository without commits. The user's real index must never change. Keep each call isolated so concurrent or slow polls cannot contend.
+`getCurrentDiff()` stages tracked and untracked files into a per-call temporary index and diffs it against `HEAD`, or the empty tree in a repository without commits. With a base ref it diffs against the merge-base of that ref and `HEAD`, matching a GitHub pull request. The user's real index must never change. Keep each call isolated so concurrent or slow polls cannot contend.
 
 ### UI boundaries
 
@@ -56,10 +56,11 @@ The light theme intentionally tracks GitHub's review palette and proportional UI
 
 ### Lifecycle
 
-The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool accepts optional `dir`, `port`, and `host` values. Only pass values the user explicitly requests; environment variables and defaults handle the rest.
+The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool accepts optional `dir`, `base`, `port`, and `host` values. Only pass values the user explicitly requests; environment variables and defaults handle the rest.
 
 - `MARGINALIA_PORT`: preferred port, default `0` for an available port.
 - `MARGINALIA_HOST`: listen address, default `127.0.0.1`.
+- `MARGINALIA_BASE`: default diff base, default `HEAD`.
 - `MARGINALIA_AUTO_START`: set to `1` to start against the session working directory.
 
 If binding to `0.0.0.0`, report a usable browser address such as `127.0.0.1:<port>` for local access. The process must exit when its parent closes stdin.

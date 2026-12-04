@@ -20,6 +20,7 @@ const UI_DIR = join(ROOT_DIR, 'ui')
 
 const DEFAULT_PORT = parseInt(process.env.MARGINALIA_PORT ?? '0', 10)
 const DEFAULT_HOST = process.env.MARGINALIA_HOST ?? '127.0.0.1'
+const DEFAULT_BASE = process.env.MARGINALIA_BASE || undefined
 const AUTO_START = process.env.MARGINALIA_AUTO_START === '1'
 
 // Shared state
@@ -27,6 +28,7 @@ const AUTO_START = process.env.MARGINALIA_AUTO_START === '1'
 const state: WebState = {
   clients: new Set<WebSocket>(),
   lastDiff: '',
+  diffFrom: '',
   projectDir: process.cwd(),
   seq: 0,
   mailbox: new CommentMailbox()
@@ -49,7 +51,7 @@ const MAX_PORT_ATTEMPTS = 10
 
 function tryListen(port: number, host: string, attempt: number): Promise<{ server: HttpServer; url: string }> {
   return new Promise((resolve, reject) => {
-    const server = createHttpServer(UI_DIR, state, mcp, publishComment)
+    const server = createHttpServer(UI_DIR, state, mcp, publishComment, setBase)
 
     function onError(err: NodeJS.ErrnoException) {
       server.close()
@@ -73,7 +75,7 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ serve
   })
 }
 
-export async function startServer(opts: { dir?: string; port?: number; host?: string } = {}): Promise<string> {
+export async function startServer(opts: { dir?: string; base?: string; port?: number; host?: string } = {}): Promise<string> {
   if (httpServer) {
     await stopServer()
   }
@@ -81,11 +83,14 @@ export async function startServer(opts: { dir?: string; port?: number; host?: st
   const dir = opts.dir ?? process.cwd()
   const port = opts.port ?? DEFAULT_PORT
   const host = opts.host ?? DEFAULT_HOST
+  const base = opts.base ?? DEFAULT_BASE
 
-  const lastDiff = await getCurrentDiff(dir)
+  const { diff, from } = await getCurrentDiff(dir, base)
   state.mailbox.clear()
   state.projectDir = dir
-  state.lastDiff = lastDiff
+  state.base = base
+  state.lastDiff = diff
+  state.diffFrom = from
 
   const result = await tryListen(port, host, 1)
   httpServer = result.server
@@ -94,9 +99,13 @@ export async function startServer(opts: { dir?: string; port?: number; host?: st
   poller = createDiffPoller({
     intervalMs: 500,
     getProjectDir: () => state.projectDir,
+    getBase: () => state.base,
     getCurrentDiff,
-    getLastDiff: () => state.lastDiff,
-    setLastDiff: (diff) => { state.lastDiff = diff },
+    getLastDiff: () => ({ diff: state.lastDiff, from: state.diffFrom }),
+    setLastDiff: ({ diff, from }) => {
+      state.lastDiff = diff
+      state.diffFrom = from
+    },
     hasClients: () => state.clients.size > 0,
     broadcast,
     log: (msg) => { process.stderr.write(msg) }
@@ -104,9 +113,22 @@ export async function startServer(opts: { dir?: string; port?: number; host?: st
   poller.start()
 
   process.stderr.write(`marginalia: ${serverUrl}\n`)
-  process.stderr.write(`marginalia: watching ${dir}\n`)
+  process.stderr.write(`marginalia: watching ${dir}${base ? ` against ${base}` : ''}\n`)
 
   return serverUrl
+}
+
+let baseRequest = 0
+
+// The latest request wins; an earlier one that finishes later is dropped.
+async function setBase(base: string | undefined): Promise<void> {
+  const request = ++baseRequest
+  const { diff, from } = await getCurrentDiff(state.projectDir, base)
+  if (request !== baseRequest) return
+  state.base = base
+  state.lastDiff = diff
+  state.diffFrom = from
+  broadcast({ type: 'diff', diff, base: base ?? null })
 }
 
 export async function stopServer(): Promise<void> {
@@ -122,6 +144,7 @@ export async function stopServer(): Promise<void> {
   }
   serverUrl = ''
   state.lastDiff = ''
+  state.diffFrom = ''
 }
 
 // MCP channel server

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
+import { listBaseSuggestions } from './refs.js'
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -16,7 +17,9 @@ const MIME_TYPES: Record<string, string> = {
 export interface WebState {
   clients: Set<WebSocket>
   lastDiff: string
+  diffFrom: string
   projectDir: string
+  base?: string
   seq: number
   mailbox: CommentMailbox
 }
@@ -51,7 +54,7 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 
     if (url.pathname === '/api/diff') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ diff: state.lastDiff, projectDir: state.projectDir }))
+      res.end(JSON.stringify({ diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null }))
       return
     }
 
@@ -67,11 +70,15 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 }
 
 
+export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
+export type SetBaseFn = (base: string | undefined) => Promise<void>
+
 function handleWebSocketMessage(
   ws: WebSocket,
   state: WebState,
   mcp: McpServer,
-  publishComment: (content: string, meta: Record<string, string>) => void,
+  publishComment: PublishCommentFn,
+  setBase: SetBaseFn,
   raw: Buffer
 ) {
   let msg: Record<string, unknown>
@@ -93,6 +100,8 @@ function handleWebSocketMessage(
       if (!isFileLevel) {
         meta.line = String(msg.line)
         meta.side = String(msg.side)
+        // Old-side lines number the file at this commit.
+        if (state.base !== undefined) meta.base = state.diffFrom
       }
       publishComment(String(msg.text), meta)
       ws.send(JSON.stringify({ ...msg, type: 'comment_ack', thread_id: threadId }))
@@ -108,6 +117,19 @@ function handleWebSocketMessage(
       const meta: Record<string, string> = { type: 'general', thread_id: threadId }
       publishComment(String(msg.text), meta)
       ws.send(JSON.stringify({ ...msg, type: 'comment_ack', thread_id: threadId }))
+      break
+    }
+    case 'set_base': {
+      const base = typeof msg.base === 'string' && msg.base.trim() ? msg.base.trim() : undefined
+      setBase(base).catch((err) => {
+        ws.send(JSON.stringify({ type: 'base_error', base: base ?? null, error: err instanceof Error ? err.message : String(err) }))
+      })
+      break
+    }
+    case 'list_bases': {
+      void listBaseSuggestions(state.projectDir).then((suggestions) => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'base_suggestions', suggestions }))
+      })
       break
     }
     case 'permission_verdict': {
@@ -133,12 +155,13 @@ function handleWebSocketConnection(
   ws: WebSocket,
   state: WebState,
   mcp: McpServer,
-  publishComment: (content: string, meta: Record<string, string>) => void
+  publishComment: PublishCommentFn,
+  setBase: SetBaseFn
 ) {
   state.clients.add(ws)
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, agentName }))
-  ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, raw))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName }))
+  ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }
 
@@ -146,11 +169,12 @@ export function createHttpServer(
   uiDir: string,
   state: WebState,
   mcp: McpServer,
-  publishComment: (content: string, meta: Record<string, string>) => void
+  publishComment: PublishCommentFn,
+  setBase: SetBaseFn
 ) {
   const httpServer = createServer(handleHttpRequest(uiDir, state))
   const wss = new WebSocketServer({ server: httpServer })
-  wss.on('connection', (ws: WebSocket) => handleWebSocketConnection(ws, state, mcp, publishComment))
+  wss.on('connection', (ws: WebSocket) => handleWebSocketConnection(ws, state, mcp, publishComment, setBase))
   // Swallow WSS errors that propagate from the underlying HTTP server
   // (e.g. EADDRINUSE during listen). The HTTP server's own error handler
   // is responsible for the actual error flow; we just need WSS to not

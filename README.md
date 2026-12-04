@@ -158,6 +158,7 @@ The agent calls the `start` tool, picks a port, and gives you the URL. Only para
 |---|---|---|
 | `MARGINALIA_PORT` | `0` (random) | Default HTTP server port |
 | `MARGINALIA_HOST` | `127.0.0.1` | Default listen address (use `0.0.0.0` for remote access) |
+| `MARGINALIA_BASE` | `HEAD` | Default branch, tag or commit to review against |
 | `MARGINALIA_AUTO_START` | off | Set to `1` to start the server automatically on the session's working directory |
 
 ## Multiple sessions
@@ -179,6 +180,7 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - Permission relay for approving or denying Claude Code tool use from the browser
 - Live comment delivery through Claude Channels or MCP resource subscriptions
 - Live diff updates via 500ms polling
+- Review against another branch, tag or commit from the header ("start marginalia against main" works too); like a pull request, the diff starts at the merge-base with HEAD
 
 ## License
 
