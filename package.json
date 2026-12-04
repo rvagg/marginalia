@@ -1,6 +1,6 @@
 {
   "name": "@rvagg/marginalia",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Live browser code review for coding agents, with inline comments and threaded replies",
   "repository": {
     "type": "git",

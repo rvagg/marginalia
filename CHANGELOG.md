@@ -1,3 +1,12 @@
+## [0.1.1](https://github.com/rvagg/marginalia/compare/v0.1.0...v0.1.1) (2026-12-04)
+
+### Trivial Changes
+
+* **deps-dev:** bump semantic-release from 25.0.9 to 26.0.1 ([#55](https://github.com/rvagg/marginalia/issues/55)) ([b7c6f8d](https://github.com/rvagg/marginalia/commit/b7c6f8d7ff1cac5904965bb172c167ace5af8a90))
+* **deps:** bump actions/setup-node ([#52](https://github.com/rvagg/marginalia/issues/52)) ([7ceb469](https://github.com/rvagg/marginalia/commit/7ceb46940949ae8ce9178a170eccf438ec2c77db))
+* **deps:** bump the npm-minor-patch group across 1 directory with 5 updates ([#53](https://github.com/rvagg/marginalia/issues/53)) ([9d1bb2f](https://github.com/rvagg/marginalia/commit/9d1bb2ff6fd2f9e41e8e76e15385eb44be6e6bbf))
+* run depsound from workflow_run ([#56](https://github.com/rvagg/marginalia/issues/56)) ([5ba0d41](https://github.com/rvagg/marginalia/commit/5ba0d419dd6cdd1111af9c41a43c46ec50a222d0))
+
 ## [0.1.0](https://github.com/rvagg/marginalia/compare/v0.0.29...v0.1.0) (2026-12-04)
 
 ### Features
