@@ -59,3 +59,34 @@ test('getCurrentDiff rejects outside a git repository', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('getCurrentDiff keeps tracked files that match ignore rules', async () => {
+  await withRepo(async (dir) => {
+    await writeFile(join(dir, 'kept.txt'), 'one\n')
+    await writeFile(join(dir, '.gitignore'), 'kept.txt\n')
+    await execFile('git', ['add', '--force', 'kept.txt', '.gitignore'], { cwd: dir })
+    await execFile('git', ['commit', '-m', 'initial'], { cwd: dir })
+
+    assert.equal(await getCurrentDiff(dir), '')
+
+    await writeFile(join(dir, 'kept.txt'), 'one\ntwo\n')
+    assert.match(await getCurrentDiff(dir), /^\+two$/m)
+  })
+})
+
+test('getCurrentDiff keeps an uninitialised submodule in a linked worktree', async () => {
+  await withRepo(async (sub) => {
+    await writeFile(join(sub, 'sub.txt'), 'sub\n')
+    await execFile('git', ['add', 'sub.txt'], { cwd: sub })
+    await execFile('git', ['commit', '-m', 'sub'], { cwd: sub })
+
+    await withRepo(async (dir) => {
+      await execFile('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', sub, 'sub'], { cwd: dir })
+      await execFile('git', ['commit', '-m', 'add submodule'], { cwd: dir })
+      const worktree = join(dir, 'wt')
+      await execFile('git', ['worktree', 'add', worktree], { cwd: dir })
+
+      assert.equal(await getCurrentDiff(worktree), '')
+    })
+  })
+})
