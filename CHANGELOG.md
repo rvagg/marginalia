@@ -1,3 +1,9 @@
+## [0.0.28](https://github.com/rvagg/marginalia/compare/v0.0.27...v0.0.28) (2026-12-04)
+
+### Bug Fixes
+
+* **diff:** seed temp index from the real index ([#49](https://github.com/rvagg/marginalia/issues/49)) ([68a3905](https://github.com/rvagg/marginalia/commit/68a3905c38be60934a02c15be00da7bcd7be7159))
+
 ## [0.0.27](https://github.com/rvagg/marginalia/compare/v0.0.26...v0.0.27) (2026-12-01)
 
 ### Trivial Changes
