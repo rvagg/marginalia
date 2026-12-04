@@ -1,3 +1,13 @@
+## [0.1.0](https://github.com/rvagg/marginalia/compare/v0.0.29...v0.1.0) (2026-12-04)
+
+### Features
+
+* review against a base ref ([#51](https://github.com/rvagg/marginalia/issues/51)) ([6264c71](https://github.com/rvagg/marginalia/commit/6264c7121db78602d4c31f056301276fe886832f)), closes [#20](https://github.com/rvagg/marginalia/issues/20) [#23](https://github.com/rvagg/marginalia/issues/23)
+
+### Trivial Changes
+
+* **no-release:** don't release for devDep and Actions bumps ([#50](https://github.com/rvagg/marginalia/issues/50)) ([94f4e98](https://github.com/rvagg/marginalia/commit/94f4e98292045091cf5062b271c480156fc8b46a))
+
 ## [0.0.29](https://github.com/rvagg/marginalia/compare/v0.0.28...v0.0.29) (2026-12-04)
 
 ### Trivial Changes
