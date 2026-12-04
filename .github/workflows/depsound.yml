@@ -13,7 +13,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: rvagg/depsound-action@7c7eb2bfc936dc8242f0592f6d7c4f9835510380 # v0.3.6
+      - uses: rvagg/depsound-action@35bd416b68633433781626a5e69e95d1c96958a1 # v0.5.1
   post:
     needs: review
     if: ${{ always() && needs.review.result != 'cancelled' }}
@@ -23,4 +23,4 @@ jobs:
       checks: write
       actions: read
     steps:
-      - uses: rvagg/depsound-action/post@7c7eb2bfc936dc8242f0592f6d7c4f9835510380 # v0.3.6
+      - uses: rvagg/depsound-action/post@35bd416b68633433781626a5e69e95d1c96958a1 # v0.5.1
