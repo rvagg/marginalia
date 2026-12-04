@@ -1,5 +1,5 @@
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -27,19 +27,35 @@ export async function getCurrentDiff(projectDir: string): Promise<string> {
   }
 
   // Stage everything (including untracked, respecting .gitignore) into
-  // a temporary index, diff that against the base, then discard it.
-  // Leaves the real index untouched. Each call gets its own index so a
-  // slow or externally-triggered diff cannot contend with another run.
+  // a temporary copy of the real index, diff that against the base, then
+  // discard it. Seeding from the real index keeps entries that `add --all`
+  // can't recreate from the working tree: tracked files matched by ignore
+  // rules, uninitialised submodules and skip-worktree paths. Each call gets
+  // its own index so a slow or externally-triggered diff cannot contend
+  // with another run.
   const tmpDir = await mkdtemp(join(tmpdir(), 'marginalia-'))
   const tmpIndex = join(tmpDir, 'index')
   const envWithIndex = { ...process.env, GIT_INDEX_FILE: tmpIndex }
   const tmpOpts = { ...opts, env: envWithIndex }
 
   try {
-    await execFile('git', ['add', '--all'], tmpOpts)
+    await seedIndex(tmpIndex, opts)
+    // A split index would write its shared part into the real git dir.
+    await execFile('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
     const { stdout } = await execFile('git', ['diff', '--cached', base], tmpOpts)
     return stdout
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
+  }
+}
+
+async function seedIndex(tmpIndex: string, opts: { cwd: string }): Promise<void> {
+  const { stdout } = await execFile(
+    'git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], opts)
+  try {
+    await copyFile(stdout.trim(), tmpIndex)
+  } catch (err) {
+    // A repository without an index yet starts from an empty one.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
 }
