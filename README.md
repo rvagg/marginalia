@@ -20,8 +20,8 @@ So how do you bring that comfortable workflow to your agent interactions? [ghrev
 Browser  <--WebSocket-->  MCP Server  <--stdio-->  Agent client
 ```
 
-- Comments flow through Claude Channels, a subscribed MCP resource, or explicit polling
-- Agent replies appear threaded under your comments
+- Comments flow through Claude Channels, a subscribed MCP resource, or explicit polling, carrying the file, line or range, side of the diff and the commented code
+- Agent replies appear threaded under your comments, and threads last for the session across reloads and tabs
 - Agent file edits update the diff view automatically
 - Claude Code permission prompts can be approved or denied from the browser
 
@@ -161,26 +161,31 @@ The agent calls the `start` tool, picks a port, and gives you the URL. Only para
 | `MARGINALIA_BASE` | `HEAD` | Default branch, tag or commit to review against |
 | `MARGINALIA_AUTO_START` | off | Set to `1` to start the server automatically on the session's working directory |
 
+marginalia doesn't authenticate browser connections yet. Anyone who can reach its port can read the diff and the conversation, comment to the agent, and answer its permission prompts. Keep the default `127.0.0.1` unless you trust everything on your network.
+
 ## Multiple sessions
 
-Each Claude Code instance has its own marginalia server. With the default random port, there are no collisions. Ask "what's your marginalia URL?" and the agent will tell you.
+Each agent session has its own marginalia server. With the default random port, there are no collisions. Ask "what's your marginalia URL?" and the agent will tell you.
 
 To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia tries the next port (up to 10 attempts).
 
 ## Features
 
-- GitHub-style diff rendering via diff2html with syntax highlighting
-- Inline commenting on any diff line with threaded replies
-- File-level comments anchored at the top of each file's diff
-- General chat via the footer panel
+- GitHub's diff look: palette, file order, file headers and syntax highlighting, via diff2html
+- File tree with a filter, change status and comment counts, following the file in view
+- Inline comments on a line, or on a range by dragging the gutter `+`
+- File-level and general comments
+- Threads that survive reloads and sync across tabs; only you resolve them, and a new message reopens them
+- A Comments panel listing every conversation, including outdated ones and those whose file has left the diff
+- Minimize comments to bubbles at the end of their lines
+- GitHub-flavoured Markdown in comments and replies, with Preview
+- Ephemeral status messages ("Looking into this...") that get replaced by real replies
 - "Viewed" toggle to collapse reviewed files (auto-expands if the file changes)
 - Copy file path button
-- Ephemeral status messages ("Looking into this...") that get replaced by real replies
-- Markdown rendering in comments and replies
 - Permission relay for approving or denying Claude Code tool use from the browser
-- Live comment delivery through Claude Channels or MCP resource subscriptions
 - Live diff updates via 500ms polling
 - Review against another branch, tag or commit from the header ("start marginalia against main" works too); like a pull request, the diff starts at the merge-base with HEAD
+- Usable on a phone
 
 ## License
 
