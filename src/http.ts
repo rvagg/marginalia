@@ -19,6 +19,20 @@ const MIME_TYPES: Record<string, string> = {
 // The commented code goes to the agent as an attribute; a long range or minified line shouldn't flood it.
 const MAX_CODE_ATTR = 1000
 
+interface Anchor { line: number, text: string, before: string[], after: string[] }
+
+// A line as the browser anchored it. Threads replay anchors to every tab, so
+// only a well-formed one is kept.
+function linePoint(side: unknown, anchor: unknown): { side: 'left' | 'right', anchor: Anchor } | undefined {
+  const a = anchor as Partial<Anchor> | null | undefined
+  const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
+  if (!a || !Number.isInteger(a.line) || (a.line as number) < 1 || typeof a.text !== 'string' || !strings(a.before) || !strings(a.after)) return undefined
+  return {
+    side: side === 'left' ? 'left' : 'right',
+    anchor: { line: a.line as number, text: a.text, before: a.before, after: a.after }
+  }
+}
+
 export interface WebState {
   clients: Set<WebSocket>
   lastDiff: string
@@ -104,29 +118,31 @@ function handleWebSocketMessage(
   switch (msg.type) {
     case 'comment': {
       const threadId = `t_${++state.seq}`
-      const isFileLevel = Number(msg.line) === 0
+      const end = Number(msg.line) === 0 ? undefined : linePoint(msg.side, msg.anchor)
+      const start = end && msg.start !== undefined ? linePoint(msg.start_side, (msg.start as { anchor?: unknown } | undefined)?.anchor) : undefined
       const meta: Record<string, string> = {
-        type: isFileLevel ? 'file' : 'inline',
+        type: end ? 'inline' : 'file',
         file: String(msg.file),
         thread_id: threadId
       }
-      if (!isFileLevel) {
-        meta.line = String(msg.line)
-        meta.side = String(msg.side)
+      let code: string | undefined
+      if (end) {
+        meta.line = String(end.anchor.line)
+        meta.side = end.side
         // Old-side lines number the file at this commit.
         if (state.base !== undefined) meta.base = state.diffFrom
-        if (msg.start_line !== undefined) {
-          meta.start_line = String(msg.start_line)
-          meta.start_side = String(msg.start_side)
+        if (start) {
+          meta.start_line = String(start.anchor.line)
+          meta.start_side = start.side
         }
-        const code = typeof msg.code === 'string' ? msg.code : (msg.anchor as { text?: unknown } | undefined)?.text
-        if (typeof code === 'string') meta.code = code.length > MAX_CODE_ATTR ? code.slice(0, MAX_CODE_ATTR) + '...' : code
+        code = start && typeof msg.code === 'string' ? msg.code : end.anchor.text
+        meta.code = code.length > MAX_CODE_ATTR ? code.slice(0, MAX_CODE_ATTR) + '...' : code
       }
       const thread = state.threads.open({
         id: threadId,
         file: String(msg.file),
-        ...(isFileLevel ? {} : { side: String(msg.side), anchor: msg.anchor }),
-        ...(!isFileLevel && msg.start !== undefined && { start: msg.start, code: String(msg.code ?? '') })
+        ...(end && { side: end.side, anchor: end.anchor }),
+        ...(start && { start, code })
       }, String(msg.text))
       publishComment(String(msg.text), meta)
       sendThread(state, thread)

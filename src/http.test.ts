@@ -66,7 +66,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.deepEqual(seenByA.thread.anchor, anchor)
     assert.deepEqual(published, [{ type: 'inline', file: 'a.js', thread_id: 't_1', line: '3', side: 'right', code: 'x' }])
 
-    const start = { line: 1, text: 'w', before: [], after: [] }
+    const start = { side: 'left', anchor: { line: 1, text: 'w', before: [], after: [] } }
     a.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 3, side: 'right', start_line: 1, start_side: 'left', text: 'These?', anchor, start, code: 'w\nx' }))
     const range = await a.next('thread')
     assert.deepEqual([range.thread.start, range.thread.code], [start, 'w\nx'])
@@ -77,8 +77,15 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal((await a.next('thread')).thread.resolved, true)
     assert.equal(published.length, 2)
 
+    // A malformed anchor can't reach other tabs' markup; the comment goes to the file.
+    a.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 3, side: 'right', text: 'Odd', anchor: { line: '<img src=x>', text: 'x', before: [], after: [] } }))
+    const odd = await a.next('thread')
+    await b.next('thread')
+    assert.deepEqual([odd.thread.anchor, odd.thread.side], [undefined, undefined])
+    assert.equal(published[2]?.type, 'file')
+
     const reloaded = await connect()
-    assert.deepEqual(reloaded.init.threads.map((t: any) => [t.id, t.resolved, t.messages.length]), [['t_1', true, 1], ['t_2', false, 1]])
+    assert.deepEqual(reloaded.init.threads.map((t: any) => [t.id, t.resolved, t.messages.length]), [['t_1', true, 1], ['t_2', false, 1], ['t_3', false, 1]])
   } finally {
     for (const ws of sockets) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))
