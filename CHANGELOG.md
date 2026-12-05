@@ -1,3 +1,9 @@
+## [0.1.2](https://github.com/rvagg/marginalia/compare/v0.1.1...v0.1.2) (2026-12-05)
+
+### Bug Fixes
+
+* **ui:** keep comments on their line across re-renders ([#57](https://github.com/rvagg/marginalia/issues/57)) ([527e9f0](https://github.com/rvagg/marginalia/commit/527e9f0c33d3289d2afd69b528841974c85c45cf)), closes [#21](https://github.com/rvagg/marginalia/issues/21)
+
 ## [0.1.1](https://github.com/rvagg/marginalia/compare/v0.1.0...v0.1.1) (2026-12-04)
 
 ### Trivial Changes
