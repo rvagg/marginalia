@@ -1,10 +1,14 @@
 import { createAnchor, locateAnchor } from './anchor.js'
+import { sortFileDiffs } from './file-order.js'
 
 (function () {
   'use strict'
 
   // --- Icons ---
   const ICON_COMMENT = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 13.25 12H9.06l-2.573 2.573A1.458 1.458 0 0 1 4 13.543V12H2.75A1.75 1.75 0 0 1 1 10.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h4.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>'
+  const ICON_CHEVRON = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg>'
+  const ICON_SQUARE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.5 2.75C2.5 2.61193 2.61193 2.5 2.75 2.5H13.25C13.3881 2.5 13.5 2.61193 13.5 2.75V13.25C13.5 13.3881 13.3881 13.5 13.25 13.5H2.75C2.61193 13.5 2.5 13.3881 2.5 13.25V2.75ZM2.75 1C1.7835 1 1 1.7835 1 2.75V13.25C1 14.2165 1.7835 15 2.75 15H13.25C14.2165 15 15 14.2165 15 13.25V2.75C15 1.7835 14.2165 1 13.25 1H2.75Z"/></svg>'
+  const ICON_CHECKBOX = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.75 1h10.5c.967 0 1.75.783 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.783 1.783 1 2.75 1Zm9.03 5.28a.749.749 0 1 0-1.06-1.06L6.75 9.189 5.28 7.72a.749.749 0 1 0-1.06 1.06l2 2a.749.749 0 0 0 1.06 0Z"/></svg>'
   const ICON_COPY = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>'
 
   // --- Theme ---
@@ -34,6 +38,7 @@ import { createAnchor, locateAnchor } from './anchor.js'
   // --- State ---
   const threads = {} // thread_id -> { el, messages }
   const viewedFiles = {} // filename -> diff hash (to detect changes)
+  const collapsedFiles = {}
   let pendingPermission = null
   let chatExpanded = false
   let agentName = 'agent'
@@ -276,6 +281,7 @@ import { createAnchor, locateAnchor } from './anchor.js'
     }
 
     emptyState.classList.add('hidden')
+    diffText = sortFileDiffs(diffText)
     const scrollTop = diffContainer.scrollTop
 
     // Split diff into per-file chunks to detect changes
@@ -290,6 +296,7 @@ import { createAnchor, locateAnchor } from './anchor.js'
     for (const file of Object.keys(viewedFiles)) {
       if (currentFileDiffs[file] && currentFileDiffs[file] !== lastFileDiffs[file]) {
         delete viewedFiles[file]
+        delete collapsedFiles[file]
       }
     }
     lastFileDiffs = currentFileDiffs
@@ -310,10 +317,11 @@ import { createAnchor, locateAnchor } from './anchor.js'
 
     diff2htmlUi.draw()
     diff2htmlUi.highlightCode()
+    groupChangeRuns()
     indexDiff()
 
     updateFilenav(diffText)
-    injectViewedToggles()
+    buildFileHeaders()
     attachGutterHandlers()
     reinjectThreads()
     restoreOpenInputs(openInputs)
@@ -349,73 +357,120 @@ import { createAnchor, locateAnchor } from './anchor.js'
     }
   }
 
-  // --- File header controls ---
+  // --- Change runs ---
 
-  function injectViewedToggles() {
-    const wrappers = diffContainer.querySelectorAll('.d2h-file-wrapper')
-    wrappers.forEach((wrapper) => {
-      const nameEl = wrapper.querySelector('.d2h-file-name')
-      const fileName = nameEl?.textContent?.trim()
-      if (!fileName) return
+  // Line matching pairs deletions with additions and emits each pair in turn;
+  // GitHub lists a run's deletions before its additions, so reorder to match.
+  function groupChangeRuns() {
+    const kind = (row) => row.querySelector('td.d2h-del:not(.d2h-code-linenumber)') ? 'del'
+      : row.querySelector('td.d2h-ins:not(.d2h-code-linenumber)') ? 'ins' : null
+    for (const tbody of diffContainer.querySelectorAll('.d2h-diff-tbody')) {
+      let run = []
+      const flush = (before) => {
+        const ordered = [...run.filter(([k]) => k === 'del'), ...run.filter(([k]) => k === 'ins')]
+        if (ordered.some(([, row], i) => row !== run[i][1])) {
+          for (const [, row] of ordered) tbody.insertBefore(row, before)
+        }
+        run = []
+      }
+      for (const row of [...tbody.children]) {
+        const k = kind(row)
+        if (k) run.push([k, row])
+        else if (run.length) flush(row)
+      }
+      if (run.length) flush(null)
+    }
+  }
 
+  // --- File headers ---
+
+  function iconButton(className, icon, title, onClick) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'mg-icon-btn ' + className
+    btn.innerHTML = icon
+    btn.title = title
+    btn.setAttribute('aria-label', title)
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      onClick()
+    })
+    return btn
+  }
+
+  // GitHub's five-square summary: each colour gets its floor share of five.
+  function diffStat(wrapper) {
+    const adds = wrapper.querySelectorAll('td.d2h-ins:not(.d2h-code-linenumber)').length
+    const dels = wrapper.querySelectorAll('td.d2h-del:not(.d2h-code-linenumber)').length
+    const stat = document.createElement('span')
+    stat.className = 'mg-diffstat'
+    const total = adds + dels
+    if (total === 0) return stat
+    const green = Math.floor(5 * adds / total)
+    const red = Math.floor(5 * dels / total)
+    const squares = ['add', 'del', 'neutral'].flatMap((k, i) => Array([green, red, 5 - green - red][i]).fill(k))
+    stat.title = `${adds} addition${adds === 1 ? '' : 's'} & ${dels} deletion${dels === 1 ? '' : 's'}`
+    stat.innerHTML = `<span class="mg-diffstat-add">+${adds}</span><span class="mg-diffstat-del">-${dels}</span>` +
+      `<span class="mg-diffstat-bar">${squares.map((k) => `<span class="mg-diffstat-${k}-square"></span>`).join('')}</span>`
+    return stat
+  }
+
+  function buildFileHeaders() {
+    for (const wrapper of diffContainer.querySelectorAll('.d2h-file-wrapper')) {
+      const fileName = wrapper.querySelector('.d2h-file-name')?.textContent?.trim()
       const header = wrapper.querySelector('.d2h-file-name-wrapper')
-      if (!header || header.querySelector('.mg-viewed-toggle')) return
+      if (!fileName || !header || header.querySelector('.mg-viewed-toggle')) continue
 
-      const viewedBtn = document.createElement('button')
-      viewedBtn.className = 'mg-viewed-toggle'
-      viewedBtn.textContent = 'Viewed'
-      viewedBtn.type = 'button'
-
-      if (viewedFiles[fileName]) {
-        viewedBtn.classList.add('viewed')
-        wrapper.classList.add('mg-collapsed')
+      const setCollapsed = (collapsed) => {
+        wrapper.classList.toggle('mg-collapsed', collapsed)
+        chevron.setAttribute('aria-expanded', String(!collapsed))
+        collapsedFiles[fileName] = collapsed
       }
 
-      viewedBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        const isViewed = viewedBtn.classList.toggle('viewed')
-        if (isViewed) {
-          viewedFiles[fileName] = true
-          wrapper.classList.add('mg-collapsed')
-          wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
-        } else {
-          delete viewedFiles[fileName]
-          wrapper.classList.remove('mg-collapsed')
-        }
+      const chevron = iconButton('mg-file-chevron', ICON_CHEVRON, 'Collapse file', () => {
+        setCollapsed(!wrapper.classList.contains('mg-collapsed'))
       })
 
-      const commentBtn = document.createElement('button')
-      commentBtn.className = 'mg-file-comment'
-      commentBtn.innerHTML = ICON_COMMENT
-      commentBtn.type = 'button'
-      commentBtn.title = 'Comment on file'
-      commentBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        const diffBody = wrapper.querySelector('.d2h-diff-tbody')
-        if (!diffBody) return
-        const firstRow = diffBody.querySelector('tr')
-        if (!firstRow) return
-        if (firstRow.previousElementSibling?.classList.contains('comment-input-row')) return
-        openFileCommentInput(diffBody, firstRow, fileName)
-      })
-
-      const copyBtn = document.createElement('button')
-      copyBtn.className = 'mg-copy-path'
-      copyBtn.innerHTML = ICON_COPY
-      copyBtn.type = 'button'
-      copyBtn.title = 'Copy file path'
-      copyBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
+      const copyBtn = iconButton('mg-copy-path', ICON_COPY, 'Copy file path', () => {
         copyToClipboard(fileName).then(() => {
           copyBtn.classList.add('mg-copied')
           setTimeout(() => copyBtn.classList.remove('mg-copied'), 1500)
         })
       })
 
-      header.appendChild(copyBtn)
-      header.appendChild(viewedBtn)
-      header.appendChild(commentBtn)
-    })
+      const viewedBtn = document.createElement('button')
+      viewedBtn.type = 'button'
+      viewedBtn.className = 'mg-viewed-toggle'
+      const showViewed = (viewed) => {
+        viewedBtn.classList.toggle('viewed', viewed)
+        viewedBtn.setAttribute('aria-pressed', String(viewed))
+        viewedBtn.innerHTML = (viewed ? ICON_CHECKBOX : ICON_SQUARE) + '<span>Viewed</span>'
+      }
+      viewedBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        const viewed = !viewedFiles[fileName]
+        if (viewed) viewedFiles[fileName] = true
+        else delete viewedFiles[fileName]
+        showViewed(viewed)
+        setCollapsed(viewed)
+        if (viewed) wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
+      })
+
+      const commentBtn = iconButton('mg-file-comment', ICON_COMMENT, 'Comment on file', () => {
+        const diffBody = wrapper.querySelector('.d2h-diff-tbody')
+        const firstRow = diffBody?.querySelector('tr')
+        if (!firstRow) return
+        if (firstRow.previousElementSibling?.classList.contains('comment-input-row')) return
+        setCollapsed(false)
+        openFileCommentInput(diffBody, firstRow, fileName)
+      })
+
+      header.prepend(chevron)
+      header.querySelector('.d2h-file-name').after(copyBtn)
+      header.append(diffStat(wrapper), viewedBtn, commentBtn)
+      showViewed(Boolean(viewedFiles[fileName]))
+      setCollapsed(Boolean(collapsedFiles[fileName] ?? viewedFiles[fileName]))
+    }
   }
 
   // --- Comment input persistence across re-renders ---
