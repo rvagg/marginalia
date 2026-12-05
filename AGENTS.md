@@ -79,6 +79,8 @@ The server exposes:
 
 Protocol changes must preserve standard MCP behavior first, with Claude-specific behavior kept as a compatibility adapter.
 
+Stay on `@modelcontextprotocol/sdk` 1.x until channels are handled on MCP revision 2026-07-28. Claude Code doesn't register a channel for a server that negotiates that revision, so live delivery to Claude Code would stop without an error. SDK 1.x negotiates 2025-11-25 at most.
+
 ## Development
 
 Requirements: Node.js 24 or newer. TypeScript uses strict ESM with `NodeNext` resolution.
