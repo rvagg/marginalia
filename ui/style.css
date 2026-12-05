@@ -12,8 +12,9 @@
   --mg-comment-bg: #f6f8fa;
   --mg-comment-user: #0969da;
   --mg-comment-assistant: #3fb950;
-  --mg-btn-primary: #1a7f37;
-  --mg-btn-primary-hover: #15692e;
+  --mg-btn-primary: #1f883d;
+  --mg-btn-primary-hover: #1c8139;
+  --mg-attention: #9a6700;
   --mg-viewed-bg: #dafbe1;
   --mg-viewed-border: #aceebb;
   --mg-diff-del-line-bg: #ffebe9;
@@ -49,6 +50,7 @@
   --mg-permission-text: #6f5200;
   --mg-header-height: 40px;
   --mg-footer-height: 44px;
+  --mg-sans: 'Mona Sans VF', -apple-system, system-ui, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
   --mg-mono: 'Monaspace Neon', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
@@ -64,7 +66,8 @@
   --mg-comment-user: #58a6ff;
   --mg-comment-assistant: #3fb950;
   --mg-btn-primary: #238636;
-  --mg-btn-primary-hover: #2ea043;
+  --mg-btn-primary-hover: #29903b;
+  --mg-attention: #d29922;
   --mg-viewed-bg: rgba(46, 160, 67, 0.15);
   --mg-viewed-border: rgba(46, 160, 67, 0.4);
   --mg-diff-del-line-bg: rgba(248, 81, 73, 0.1);
@@ -107,7 +110,7 @@ html, body {
   overflow: hidden;
   background: var(--mg-bg);
   color: var(--mg-text);
-  font-family: 'Mona Sans VF', -apple-system, system-ui, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+  font-family: var(--mg-sans);
   font-size: 14px;
   line-height: 1.5;
 }
@@ -318,8 +321,8 @@ body { display: flex; flex-direction: column; }
   cursor: pointer; user-select: none;
 }
 .mg-icon-btn:hover { background: var(--mg-control-hover); }
-.mg-file-chevron svg { transition: transform 0.1s; }
-.mg-file-chevron[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.mg-chevron svg { transition: transform 0.1s; }
+.mg-chevron[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .mg-copy-path { margin-left: 4px; }
 .mg-copy-path.mg-copied { color: var(--mg-btn-primary); }
 
@@ -349,55 +352,120 @@ body { display: flex; flex-direction: column; }
   .mg-diffstat-bar, .mg-viewed-toggle span { display: none; }
 }
 
-/* --- Inline comments --- */
+/* --- Comment rows and thread cards --- */
 
-.comment-input-row td, .comment-thread-row td {
+.mg-comment-row td {
   padding: 0 !important;
-  background: var(--mg-bg) !important;
   border: none !important;
+  background: var(--mg-bg) !important;
 }
+.mg-comment-row td.mg-row-gutter-ins { background: var(--mg-diff-ins-gutter-bg) !important; }
+.mg-comment-row td.mg-row-gutter-del { background: var(--mg-diff-del-gutter-bg) !important; }
 
-.comment-input-box, .comment-thread {
-  background: var(--mg-comment-bg);
+.mg-thread {
+  max-width: 760px;
+  margin: 4px 16px 8px 6px;
+  background: var(--mg-bg);
   border: 1px solid var(--mg-border);
   border-radius: 6px;
-  margin: 4px 12px;
-  padding: 8px 12px;
+  box-shadow: 0 1px 1px rgba(31, 35, 40, 0.04);
+  font-family: var(--mg-sans); font-size: 14px; line-height: 1.5;
+  color: var(--mg-text);
+  white-space: normal;
 }
 
-.comment-input-context { font-size: 12px; color: var(--mg-text-muted); margin-bottom: 6px; font-family: var(--mg-mono); }
-.comment-outdated { font-size: 12px; color: var(--mg-permission-text); font-family: inherit; }
-.comment-thread > .comment-outdated { margin-bottom: 6px; }
+.mg-thread-header {
+  display: flex; align-items: center; gap: 4px;
+  min-height: 36px; padding: 0 8px 0 4px;
+  font-size: 12px; color: var(--mg-text-muted);
+}
+.mg-thread-header strong { color: var(--mg-text); font-weight: 500; }
+.mg-comment-form .mg-thread-header { padding-left: 12px; }
+.mg-thread-body { border-top: 1px solid var(--mg-border); }
+.mg-thread-collapsed .mg-thread-body, .mg-thread-collapsed .mg-thread-footer { display: none; }
+
+.mg-label {
+  display: inline-block;
+  margin-left: 4px; padding: 0 7px;
+  font-size: 12px; font-weight: 500; line-height: 18px;
+  border: 1px solid var(--mg-border); border-radius: 2em;
+  color: var(--mg-text-muted);
+}
+.mg-label-outdated { color: var(--mg-attention); border-color: var(--mg-attention); }
+
+.mg-thread-code {
+  margin: 0; padding: 4px 12px;
+  font-family: var(--mg-mono); font-size: 12px; line-height: 20px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--mg-surface); border-bottom: 1px solid var(--mg-border);
+}
+.mg-thread-code span { display: inline-block; min-width: 32px; color: var(--mg-text-muted); }
+
+.mg-comment { padding: 12px 12px 8px; }
+.mg-comment-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mg-comment-header strong { font-weight: 500; }
+.mg-time { font-size: 12px; color: var(--mg-text-muted); }
+.mg-avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 24px; height: 24px; border-radius: 50%;
+  font-size: 11px; font-weight: 600; color: #fff;
+  background: var(--mg-comment-user);
+}
+.mg-avatar-assistant { background: var(--mg-comment-assistant); }
+.mg-comment-ephemeral { opacity: 0.6; font-style: italic; }
+
+.mg-thread-reply { padding: 0 8px 8px; }
+.mg-reply-trigger {
+  width: 100%; height: 32px; padding: 0 12px;
+  text-align: left; font-family: inherit; font-size: 14px;
+  border: 1px solid var(--mg-border); border-radius: 6px;
+  background: var(--mg-bg); color: var(--mg-text-muted);
+  cursor: text;
+}
+.mg-thread-footer { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--mg-border); }
+
+.mg-form-body { padding: 8px; }
+.mg-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+.mg-tab {
+  height: 32px; padding: 0 12px;
+  font-family: inherit; font-size: 14px; font-weight: 500;
+  border: 1px solid transparent; border-radius: 6px;
+  background: none; color: var(--mg-text-muted);
+  cursor: pointer;
+}
+.mg-tab.selected { color: var(--mg-text); background: var(--mg-btn-bg); border-color: var(--mg-border); }
+.mg-preview { min-height: 98px; padding: 8px 10px; border: 1px solid var(--mg-border); border-radius: 6px; }
+.mg-preview.hidden, .mg-textarea.hidden { display: none; }
+
 .mg-textarea {
-  width: 100%;
+  display: block; width: 100%; box-sizing: border-box;
   background: var(--mg-bg); color: var(--mg-text);
   border: 1px solid var(--mg-border); border-radius: 6px;
   padding: 8px 10px;
-  font-family: inherit; font-size: 13px; line-height: 1.5;
+  font-family: inherit; font-size: 14px; line-height: 1.5;
   resize: vertical; outline: none;
 }
-.mg-textarea:focus { border-color: var(--mg-accent); box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.15); }
-.comment-input-actions { display: flex; gap: 6px; margin-top: 8px; justify-content: flex-end; }
+.mg-textarea:focus { border-color: var(--mg-accent); box-shadow: inset 0 0 0 1px var(--mg-accent); }
+.comment-input-actions { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
 
-.comment-message { padding: 2px 0; line-height: 1.3; font-size: 13px; }
-.comment-message + .comment-message { margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--mg-border-light); }
-.comment-user > strong { color: var(--mg-comment-user); font-size: 12px; }
-.comment-assistant > strong { color: var(--mg-comment-assistant); font-size: 12px; }
+.mg-btn {
+  height: 32px; padding: 0 12px;
+  font-family: inherit; font-size: 14px; font-weight: 500;
+  border: 1px solid var(--mg-border); border-radius: 6px;
+  background: var(--mg-btn-bg); color: var(--mg-btn-text);
+  cursor: pointer; white-space: nowrap;
+}
+.mg-btn:hover { background: var(--mg-btn-hover-bg); }
+.mg-btn-primary { background: var(--mg-btn-primary); border-color: rgba(31, 35, 40, 0.15); color: #fff; }
+.mg-btn-primary:hover { background: var(--mg-btn-primary-hover); }
+
 .comment-dismiss {
   float: right;
   background: none; border: none; cursor: pointer;
   color: var(--mg-text-muted); font-size: 16px; line-height: 1;
   padding: 0 2px;
 }
-
 .comment-dismiss:hover { color: var(--mg-text); }
-
-.thread-reply-box {
-  margin-top: 6px; padding-top: 6px;
-  border-top: 1px solid var(--mg-border-light);
-}
-
-
 
 /* Shared markdown content styles */
 
@@ -411,7 +479,7 @@ body { display: flex; flex-direction: column; }
 .mg-md pre { background: var(--mg-surface); padding: 4px 6px; border-radius: 4px; overflow-x: auto; margin: 2px 0; line-height: 1.2; }
 .mg-md pre code { background: none; padding: 0; }
 
-.comment-ephemeral, .chat-ephemeral { opacity: 0.6; font-style: italic; }
+.chat-ephemeral { opacity: 0.6; font-style: italic; }
 
 /* --- Permission bar --- */
 

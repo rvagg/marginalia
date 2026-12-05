@@ -36,7 +36,8 @@ import { sortFileDiffs } from './file-order.js'
   })
 
   // --- State ---
-  const threads = {} // thread_id -> { el, messages }
+  // thread_id -> { file, target, messages, el, outdated, resolved, collapsed, reply }
+  const threads = {}
   const viewedFiles = {} // filename -> diff hash (to detect changes)
   const collapsedFiles = {}
   let pendingPermission = null
@@ -427,7 +428,7 @@ import { sortFileDiffs } from './file-order.js'
         collapsedFiles[fileName] = collapsed
       }
 
-      const chevron = iconButton('mg-file-chevron', ICON_CHEVRON, 'Collapse file', () => {
+      const chevron = iconButton('mg-chevron', ICON_CHEVRON, 'Collapse file', () => {
         setCollapsed(!wrapper.classList.contains('mg-collapsed'))
       })
 
@@ -509,6 +510,7 @@ import { sortFileDiffs } from './file-order.js'
       }
       const inputRow = createCommentInputRow(file, target)
       if (row) {
+        inputRow.tintFrom(row)
         row.after(inputRow.el)
         row.classList.add('mg-commenting')
         inputRow.onCleanup = () => row.classList.remove('mg-commenting')
@@ -536,31 +538,60 @@ import { sortFileDiffs } from './file-order.js'
     if (!anchor) return
 
     const inputRow = createCommentInputRow(file, { side, anchor })
-    afterRow.parentNode.insertBefore(inputRow.el, afterRow.nextSibling)
+    inputRow.tintFrom(afterRow)
+    afterRow.after(inputRow.el)
     afterRow.classList.add('mg-commenting')
     inputRow.onCleanup = () => afterRow.classList.remove('mg-commenting')
     inputRow.focus()
   }
 
+  // A comment row spans the diff table: a gutter cell that keeps its line's
+  // tint, as GitHub does, and a cell holding the card.
+  function commentRow(className) {
+    const tr = document.createElement('tr')
+    tr.className = 'mg-comment-row ' + className
+    const gutter = document.createElement('td')
+    gutter.className = 'mg-row-gutter'
+    const cell = document.createElement('td')
+    tr.append(gutter, cell)
+    return { tr, gutter, cell }
+  }
+
+  function tintGutter(gutter, row) {
+    const kind = row?.querySelector('td.d2h-code-linenumber.d2h-del') ? 'del'
+      : row?.querySelector('td.d2h-code-linenumber.d2h-ins') ? 'ins' : null
+    gutter.className = 'mg-row-gutter' + (kind ? ' mg-row-gutter-' + kind : '')
+  }
+
+  function lineLabel(target) {
+    return (target.side === 'left' ? 'L' : 'R') + target.anchor.line
+  }
+
   function createCommentInputRow(file, target) {
     const isFileLevel = !target
-    const tr = document.createElement('tr')
-    tr.className = 'comment-input-row'
-    const cell = document.createElement('td')
-    cell.colSpan = 3
+    const { tr, gutter, cell } = commentRow('comment-input-row')
     cell.innerHTML = `
-      <div class="comment-input-box">
-        <div class="comment-input-context">${escapeHtml(file)}${isFileLevel ? '' : ':' + target.anchor.line}</div>
-        <textarea class="mg-textarea" rows="3" placeholder="${isFileLevel ? 'Comment on this file...' : 'Leave a comment...'}"></textarea>
-        <div class="comment-input-actions">
-          <button class="small" data-action="submit">Comment</button>
-          <button class="small secondary" data-action="cancel">Cancel</button>
+      <div class="mg-thread mg-comment-form">
+        <div class="mg-thread-header">
+          <span class="mg-thread-title">${isFileLevel ? 'Comment on file' : `Add a comment on line <strong>${lineLabel(target)}</strong>`}</span>
+        </div>
+        <div class="mg-thread-body mg-form-body">
+          <div class="mg-tabs">
+            <button type="button" class="mg-tab selected" data-tab="write">Write</button>
+            <button type="button" class="mg-tab" data-tab="preview">Preview</button>
+          </div>
+          <textarea class="mg-textarea" rows="4" placeholder="${isFileLevel ? 'Comment on this file' : 'Leave a comment'}"></textarea>
+          <div class="mg-md mg-preview hidden"></div>
+          <div class="comment-input-actions">
+            <button type="button" class="mg-btn" data-action="cancel">Cancel</button>
+            <button type="button" class="mg-btn mg-btn-primary" data-action="submit">Comment</button>
+          </div>
         </div>
       </div>
     `
-    tr.appendChild(cell)
 
     const textarea = cell.querySelector('textarea')
+    const preview = cell.querySelector('.mg-preview')
     commentInputs.set(tr, { file, target, textarea })
     let onCleanup = null
     // Set when the commented line changed or left the diff; its line number
@@ -586,6 +617,16 @@ import { sortFileDiffs } from './file-order.js'
       cleanup()
     }
 
+    function showTab(tab) {
+      for (const t of cell.querySelectorAll('.mg-tab')) t.classList.toggle('selected', t.dataset.tab === tab)
+      textarea.classList.toggle('hidden', tab === 'preview')
+      preview.classList.toggle('hidden', tab !== 'preview')
+      if (tab === 'preview') preview.innerHTML = renderMarkdown(textarea.value.trim() || '_Nothing to preview_')
+      else textarea.focus()
+    }
+
+    for (const t of cell.querySelectorAll('.mg-tab')) t.addEventListener('click', () => showTab(t.dataset.tab))
+
     textarea.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() }
       if (e.key === 'Escape') cleanup()
@@ -597,12 +638,14 @@ import { sortFileDiffs } from './file-order.js'
     return {
       el: tr,
       focus: () => textarea.focus(),
+      tintFrom: (row) => tintGutter(gutter, row),
       markChanged() {
         changed = true
         const note = document.createElement('span')
-        note.className = 'comment-outdated'
-        note.textContent = 'line changed or left the diff; sends as a file comment'
-        cell.querySelector('.comment-input-context').append(' ', note)
+        note.className = 'mg-label mg-label-outdated'
+        note.textContent = 'Outdated'
+        note.title = 'The line changed or left the diff; this sends as a file comment'
+        cell.querySelector('.mg-thread-header').append(note)
       },
       restore(text, focused, [start, end]) {
         textarea.value = text
@@ -662,28 +705,31 @@ import { sortFileDiffs } from './file-order.js'
   // --- Comment threads ---
 
   function confirmInlineComment(threadId, file, target, text) {
-    threads[threadId] = { file, target, messages: [{ from: 'user', text }], el: null }
+    threads[threadId] = { file, target, messages: [{ from: 'user', text, at: Date.now() }], el: null }
     injectThread(threadId)
   }
 
   function confirmGeneralComment(threadId, text) {
-    threads[threadId] = { file: null, target: null, messages: [{ from: 'user', text }], el: null }
+    threads[threadId] = { file: null, target: null, messages: [{ from: 'user', text, at: Date.now() }], el: null }
     addChatMessage('you', text)
   }
 
   function appendReply(threadId, text, ephemeral) {
     const thread = threads[threadId]
-    if (thread) {
-      thread.messages = thread.messages.filter(m => !m.ephemeral)
-      thread.messages.push({ from: 'assistant', text, ephemeral })
-      if (thread.file) {
-        renderThreadEl(thread)
-      } else {
-        addChatMessage(agentName, text, ephemeral)
-      }
-    } else {
+    if (!thread) {
       addChatMessage(agentName, text, ephemeral)
+      return
     }
+    thread.messages = thread.messages.filter(m => !m.ephemeral)
+    thread.messages.push({ from: 'assistant', name: agentName, text, ephemeral, at: Date.now() })
+    if (!thread.file) {
+      addChatMessage(agentName, text, ephemeral)
+      return
+    }
+    // Only the reviewer resolves; a reply reopens the thread so it is seen.
+    thread.resolved = false
+    thread.collapsed = false
+    renderThreadEl(thread)
   }
 
   function injectThread(threadId) {
@@ -699,23 +745,18 @@ import { sortFileDiffs } from './file-order.js'
     if (!anchor) return
 
     if (!thread.el) {
-      thread.el = document.createElement('tr')
-      thread.el.className = 'comment-thread-row'
-      thread.el.dataset.threadId = threadId
-      const cell = document.createElement('td')
-      cell.colSpan = 3
-      thread.el.appendChild(cell)
+      const { tr } = commentRow('comment-thread-row')
+      tr.dataset.threadId = threadId
+      thread.el = tr
     }
+    tintGutter(thread.el.firstChild, insertBefore ? null : anchor)
 
     renderThreadEl(thread)
 
     const existing = diffContainer.querySelector(`[data-thread-id="${threadId}"]`)
     if (existing) existing.remove()
-    if (insertBefore) {
-      anchor.parentNode.insertBefore(thread.el, anchor)
-    } else {
-      anchor.parentNode.insertBefore(thread.el, anchor.nextSibling)
-    }
+    if (insertBefore) anchor.before(thread.el)
+    else anchor.after(thread.el)
   }
 
   function renderMarkdown(text) {
@@ -728,59 +769,116 @@ import { sortFileDiffs } from './file-order.js'
     try { return marked.parseInline(text) } catch { return escapeHtml(text) }
   }
 
-  function renderMessageContent(m) {
-    const content = renderMarkdown(m.text)
-    const ephClass = m.ephemeral ? ' comment-ephemeral' : ''
-    return `<div class="comment-message comment-${m.from}${ephClass}">` +
-      `<strong>${m.from === 'user' ? 'you' : escapeHtml(agentName)}</strong>` +
-      `<div class="mg-md">${content}</div></div>`
+  function relativeTime(at) {
+    const s = Math.round((Date.now() - at) / 1000)
+    if (s < 60) return 'just now'
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+    return new Date(at).toLocaleDateString()
+  }
+
+  setInterval(() => {
+    for (const el of document.querySelectorAll('.mg-time[data-at]')) el.textContent = relativeTime(Number(el.dataset.at))
+  }, 30000)
+
+  function renderMessage(m) {
+    const name = m.from === 'user' ? 'you' : m.name
+    const time = m.at ? `<span class="mg-time" data-at="${m.at}" title="${new Date(m.at).toLocaleString()}">${relativeTime(m.at)}</span>` : ''
+    return `<div class="mg-comment${m.ephemeral ? ' mg-comment-ephemeral' : ''}">` +
+      `<div class="mg-comment-header"><span class="mg-avatar mg-avatar-${m.from}">${escapeHtml(name[0].toUpperCase())}</span>` +
+      `<strong>${escapeHtml(name)}</strong>${time}</div>` +
+      `<div class="mg-md mg-comment-body">${renderMarkdown(m.text)}</div></div>`
+  }
+
+  // A thread as a GitHub-style card. thread.reply holds an open reply's draft
+  // so it survives re-rendering.
+  function threadCard(thread, threadId) {
+    const card = document.createElement('div')
+    card.className = 'mg-thread' + (thread.collapsed ? ' mg-thread-collapsed' : '')
+    const title = thread.target ? `Comment on line <strong>${lineLabel(thread.target)}</strong>` : 'Comment on file'
+    const code = thread.outdated
+      ? `<pre class="mg-thread-code"><span>${thread.target.anchor.line}</span>${escapeHtml(thread.target.anchor.text)}</pre>`
+      : ''
+    card.innerHTML =
+      '<div class="mg-thread-header">' +
+        `<button type="button" class="mg-icon-btn mg-chevron" aria-expanded="${!thread.collapsed}" title="${thread.collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
+        `<span class="mg-thread-title">${title}</span>` +
+        (thread.outdated ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
+        (thread.resolved ? '<span class="mg-label">Resolved</span>' : '') +
+      '</div>' +
+      '<div class="mg-thread-body">' + code + thread.messages.map(renderMessage).join('') +
+        '<div class="mg-thread-reply"></div>' +
+      '</div>' +
+      `<div class="mg-thread-footer"><button type="button" class="mg-btn" data-action="resolve">${thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}</button></div>`
+
+    const rerender = () => renderThreadEl(thread)
+    card.querySelector('.mg-chevron').addEventListener('click', () => {
+      thread.collapsed = !thread.collapsed
+      rerender()
+    })
+    card.querySelector('[data-action="resolve"]').addEventListener('click', () => {
+      thread.resolved = !thread.resolved
+      thread.collapsed = thread.resolved
+      rerender()
+    })
+
+    const replyEl = card.querySelector('.mg-thread-reply')
+    if (thread.reply == null) {
+      const trigger = document.createElement('button')
+      trigger.type = 'button'
+      trigger.className = 'mg-reply-trigger'
+      trigger.textContent = 'Write a reply'
+      trigger.addEventListener('click', () => {
+        thread.reply = { text: '', focused: true }
+        rerender()
+      })
+      replyEl.append(trigger)
+      return card
+    }
+
+    replyEl.innerHTML = '<textarea rows="3" class="mg-textarea thread-reply-input" placeholder="Write a reply"></textarea>' +
+      '<div class="comment-input-actions">' +
+        '<button type="button" class="mg-btn" data-action="cancel">Cancel</button>' +
+        '<button type="button" class="mg-btn mg-btn-primary" data-action="reply">Reply</button>' +
+      '</div>'
+    const input = replyEl.querySelector('textarea')
+    input.value = thread.reply.text
+    input.addEventListener('input', () => { thread.reply.text = input.value })
+    const close = () => {
+      thread.reply = null
+      rerender()
+    }
+    const sendReply = () => {
+      const text = input.value.trim()
+      if (!text) return
+      send({ type: 'thread_reply', thread_id: threadId, text })
+      thread.messages.push({ from: 'user', text, at: Date.now() })
+      thread.resolved = false
+      close()
+    }
+    replyEl.querySelector('[data-action="reply"]').addEventListener('click', sendReply)
+    replyEl.querySelector('[data-action="cancel"]').addEventListener('click', close)
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendReply() }
+      if (e.key === 'Escape' && !input.value.trim()) close()
+    })
+    return card
   }
 
   function renderThreadEl(thread) {
     if (!thread.el) return
-    const cell = thread.el.querySelector('td')
-    const threadId = thread.el.dataset.threadId
-
-    // Preserve in-progress reply text
-    const prevInput = cell.querySelector('.thread-reply-input')
-    const savedText = prevInput ? prevInput.value : ''
-
-    cell.innerHTML = '<div class="comment-thread">' +
-      '<button class="comment-dismiss" title="Dismiss">&times;</button>' +
-      (thread.outdated ? `<div class="comment-outdated">Outdated: line ${thread.target.anchor.line} changed or left the diff</div>` : '') +
-      thread.messages.map(renderMessageContent).join('') +
-      '<div class="thread-reply-box">' +
-      '<textarea rows="2" class="mg-textarea thread-reply-input" placeholder="Reply..."></textarea>' +
-      '<div class="comment-input-actions"><button class="small thread-reply-send">Reply</button></div>' +
-      '</div>' +
-      '</div>'
-    cell.querySelector('.comment-dismiss').addEventListener('click', () => {
-      thread.dismissed = true
-      thread.el.remove()
-      thread.el = null
-    })
-    const input = cell.querySelector('.thread-reply-input')
-    input.value = savedText
-    if (savedText) input.focus()
-    const sendBtn = cell.querySelector('.thread-reply-send')
-    function sendReply() {
-      const text = input.value.trim()
-      if (!text) return
-      input.value = ''
-      send({ type: 'thread_reply', thread_id: threadId, text })
-      thread.messages.push({ from: 'user', text })
-      renderThreadEl(thread)
-    }
-    sendBtn.addEventListener('click', sendReply)
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendReply() }
-    })
+    const cell = thread.el.lastChild
+    const prev = cell.querySelector('.thread-reply-input')
+    if (prev && thread.reply) thread.reply.focused = document.activeElement === prev
+    const card = threadCard(thread, thread.el.dataset.threadId)
+    cell.replaceChildren(card)
+    const input = card.querySelector('.thread-reply-input')
+    if (input && thread.reply?.focused) input.focus()
   }
 
   function reinjectThreads() {
     for (const threadId of Object.keys(threads)) {
-      const thread = threads[threadId]
-      if (thread.file && !thread.dismissed) injectThread(threadId)
+      if (threads[threadId].file) injectThread(threadId)
     }
   }
 
