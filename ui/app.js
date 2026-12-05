@@ -513,8 +513,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
       if (row) {
         inputRow.tintFrom(row)
         row.after(inputRow.el)
-        row.classList.add('mg-commenting')
-        inputRow.onCleanup = () => row.classList.remove('mg-commenting')
+        inputRow.onCleanup = markCommenting(target.start ? rowsBetween(placeTarget(file, target.start), row) : [row])
       } else {
         top.before(inputRow.el)
         if (target) inputRow.markChanged()
@@ -531,19 +530,62 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     inputRow.focus()
   }
 
-  function openCommentInput(afterRow, file, line, side) {
-    const existingInput = afterRow.nextElementSibling
-    if (existingInput?.classList.contains('comment-input-row')) return
-    const lines = diffIndex.get(file)?.[side]
-    const anchor = lines && createAnchor(lines.texts, line)
-    if (!anchor) return
+  // A line or a range of lines: target names the last line, and target.start
+  // the first when there is more than one. code holds the range's text.
+  function lineTarget(file, rows) {
+    const lines = diffIndex.get(file)
+    const point = (row) => {
+      const info = parseLineInfo(row.querySelector('.d2h-code-linenumber'))
+      const anchor = info && lines?.[info.side] && createAnchor(lines[info.side].texts, info.line)
+      return anchor ? { side: info.side, anchor } : null
+    }
+    const end = point(rows.at(-1))
+    if (!end) return null
+    if (rows.length === 1) return end
+    const start = point(rows[0])
+    if (!start) return null
+    const code = rows.map(row => row.querySelector('.d2h-code-line-ctn')?.textContent ?? '').join('\n')
+    return { ...end, start, code }
+  }
 
-    const inputRow = createCommentInputRow(file, { side, anchor })
+  function openCommentInput(file, rows) {
+    const afterRow = rows.at(-1)
+    if (afterRow.nextElementSibling?.classList.contains('comment-input-row')) return
+    const target = lineTarget(file, rows)
+    if (!target) return
+
+    const inputRow = createCommentInputRow(file, target)
     inputRow.tintFrom(afterRow)
     afterRow.after(inputRow.el)
-    afterRow.classList.add('mg-commenting')
-    inputRow.onCleanup = () => afterRow.classList.remove('mg-commenting')
+    inputRow.onCleanup = markCommenting(rows)
     inputRow.focus()
+  }
+
+  function markCommenting(rows, className = 'mg-commenting') {
+    for (const row of rows) row.classList.add(className)
+    return () => { for (const row of rows) row.classList.remove(className) }
+  }
+
+  // The rows a placed range thread covers, for showing its range on hover.
+  function threadRangeRows(thread) {
+    const { target } = thread
+    const lines = target?.start && diffIndex.get(thread.file)
+    if (!lines) return []
+    return rowsBetween(lines[target.start.side]?.rows.get(target.start.anchor.line), lines[target.side]?.rows.get(target.anchor.line))
+  }
+
+  // The diff lines from one row to another, in either order, within one hunk:
+  // as on GitHub, a range stops at a hunk boundary.
+  function rowsBetween(from, to) {
+    if (!from || !to) return to ? [to] : []
+    const forward = from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING
+    const rows = [from]
+    for (let row = from; row !== to;) {
+      row = forward ? row.nextElementSibling : row.previousElementSibling
+      if (!row || row.classList.contains('d2h-info') || row.querySelector('td.d2h-info')) break
+      if (row.querySelector('.d2h-code-linenumber')) rows.push(row)
+    }
+    return forward ? rows : rows.reverse()
   }
 
   // A comment row spans the diff table: a gutter cell that keeps its line's
@@ -565,7 +607,8 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
   }
 
   function lineLabel(target) {
-    return (target.side === 'left' ? 'L' : 'R') + target.anchor.line
+    const label = (t) => (t.side === 'left' ? 'L' : 'R') + t.anchor.line
+    return target.start ? `lines <strong>${label(target.start)}</strong> to <strong>${label(target)}</strong>` : `line <strong>${label(target)}</strong>`
   }
 
   function createCommentInputRow(file, target) {
@@ -574,7 +617,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     cell.innerHTML = `
       <div class="mg-thread mg-comment-form">
         <div class="mg-thread-header">
-          <span class="mg-thread-title">${isFileLevel ? 'Comment on file' : `Add a comment on line <strong>${lineLabel(target)}</strong>`}</span>
+          <span class="mg-thread-title">${isFileLevel ? 'Comment on file' : `Add a comment on ${lineLabel(target)}`}</span>
         </div>
         <div class="mg-thread-body mg-form-body">
           <div class="mg-tabs">
@@ -610,10 +653,14 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
       if (isFileLevel) {
         send({ type: 'comment', file, line: 0, side: 'right', text })
       } else if (changed) {
-        const quoted = `On former line ${target.anchor.line}:\n\n\`\`\`\n${target.anchor.text}\n\`\`\`\n\n${text}`
+        const where = target.start ? `former lines ${target.start.anchor.line} to ${target.anchor.line}` : `former line ${target.anchor.line}`
+        const quoted = `On ${where}:\n\n\`\`\`\n${target.code ?? target.anchor.text}\n\`\`\`\n\n${text}`
         send({ type: 'comment', file, line: 0, side: 'right', text: quoted })
       } else {
-        send({ type: 'comment', file, line: target.anchor.line, side: target.side, text, anchor: target.anchor })
+        send({
+          type: 'comment', file, line: target.anchor.line, side: target.side, text, anchor: target.anchor,
+          ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
+        })
       }
       cleanup()
     }
@@ -660,20 +707,45 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
 
   // --- Gutter click handlers ---
 
+  // Press on a line number and release on the same line to comment on it, or
+  // drag over more lines in the hunk to comment on the range.
   function attachGutterHandlers() {
     diffContainer.querySelectorAll('.d2h-code-linenumber').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        e.stopPropagation()
-        const row = el.closest('tr')
-        if (!row || row.classList.contains('d2h-info')) return
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return
+        const startRow = el.closest('tr')
+        if (!startRow || startRow.querySelector('td.d2h-info') || !parseLineInfo(el)) return
+        e.preventDefault()
+        const file = el.closest('.d2h-file-wrapper')?.querySelector('.d2h-file-name')?.textContent?.trim() ?? ''
+        const tbody = startRow.parentElement
+        let rows = [startRow]
+        let overRow = startRow
+        // The range keeps its bar, and each end its +, until the comment box opens.
+        const mark = () => {
+          const unbar = markCommenting(rows)
+          const unedge = markCommenting([rows[0], rows.at(-1)], 'mg-range-edge')
+          return () => { unbar(); unedge() }
+        }
+        let unmark = mark()
 
-        const fileWrapper = el.closest('.d2h-file-wrapper')
-        const file = fileWrapper?.querySelector('.d2h-file-name')?.textContent?.trim() ?? ''
-        const lineInfo = parseLineInfo(el)
-        if (!lineInfo) return
-
-        openCommentInput(row, file, lineInfo.line, lineInfo.side)
+        const move = (ev) => {
+          const row = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('tr')
+          if (!row || row === overRow || row.parentElement !== tbody || !row.querySelector('.d2h-code-linenumber')) return
+          overRow = row
+          unmark()
+          rows = rowsBetween(startRow, row)
+          unmark = mark()
+        }
+        const up = () => {
+          document.removeEventListener('pointermove', move)
+          document.removeEventListener('pointerup', up)
+          unmark()
+          openCommentInput(file, rows)
+        }
+        document.addEventListener('pointermove', move)
+        document.addEventListener('pointerup', up)
       })
+      el.addEventListener('click', (e) => e.stopPropagation())
     })
   }
 
@@ -711,7 +783,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     const local = threads[record.id]
     const thread = local ?? {
       id: record.id,
-      target: record.anchor ? { side: record.side, anchor: record.anchor } : null,
+      target: record.anchor ? { side: record.side, anchor: record.anchor, ...(record.start && { start: record.start, code: record.code }) } : null,
       el: null,
       bubble: null,
       collapsed: record.resolved,
@@ -796,7 +868,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
       return
     }
     const row = thread.target && placeTarget(thread.file, thread.target)
-    if (thread.target && !row) {
+    if (thread.target && (!row || (thread.target.start && !placeTarget(thread.file, thread.target.start)))) {
       thread.where = 'outdated'
       return
     }
@@ -809,6 +881,9 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     if (!thread.el) {
       const { tr } = commentRow('comment-thread-row')
       tr.dataset.threadId = thread.id
+      let unmark = null
+      tr.addEventListener('mouseenter', () => { unmark = markCommenting(threadRangeRows(thread), 'mg-in-range') })
+      tr.addEventListener('mouseleave', () => { unmark?.() })
       thread.el = tr
     }
     tintGutter(thread.el.firstChild, row)
@@ -892,16 +967,16 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     card.className = 'mg-thread' + (collapsed ? ' mg-thread-collapsed' : '')
     let title
     if (view === 'inline') {
-      title = thread.target ? `Comment on line <strong>${lineLabel(thread.target)}</strong>` : 'Comment on file'
+      title = thread.target ? `Comment on ${lineLabel(thread.target)}` : 'Comment on file'
     } else if (thread.file) {
       title = `<button type="button" class="mg-thread-file" data-action="jump" title="Show in diff">${escapeHtml(thread.file)}</button>` +
-        `<span>${thread.target ? 'Line ' + thread.target.anchor.line : 'File'}</span>`
+        `<span>${!thread.target ? 'File' : thread.target.start ? `Lines ${thread.target.start.anchor.line} to ${thread.target.anchor.line}` : 'Line ' + thread.target.anchor.line}</span>`
     } else {
       title = 'General comment'
     }
-    const code = view === 'panel' && thread.target
-      ? `<pre class="mg-thread-code"><span>${thread.target.anchor.line}</span>${escapeHtml(thread.target.anchor.text)}</pre>`
-      : ''
+    const code = view !== 'panel' || !thread.target ? ''
+      : thread.target.start ? `<pre class="mg-thread-code">${escapeHtml(thread.target.code ?? '')}</pre>`
+      : `<pre class="mg-thread-code"><span>${thread.target.anchor.line}</span>${escapeHtml(thread.target.anchor.text)}</pre>`
     card.innerHTML =
       '<div class="mg-thread-header">' +
         `<button type="button" class="mg-icon-btn mg-chevron" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
@@ -909,6 +984,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
         (thread.where === 'outdated' ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
         (thread.where === 'gone' ? '<span class="mg-label" title="The file is no longer in the diff">Not in diff</span>' : '') +
         (thread.resolved ? '<span class="mg-label">Resolved</span>' : '') +
+        (view === 'inline' && thread.bubble ? `<button type="button" class="mg-icon-btn mg-thread-minimize" data-action="minimize" title="Minimize to a bubble">${ICON_FOLD}</button>` : '') +
       '</div>' +
       '<div class="mg-thread-body">' + code + thread.messages.map(renderMessage).join('') +
         '<div class="mg-thread-reply"></div>' +
@@ -927,6 +1003,10 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
       send({ type: 'resolve', thread_id: thread.id, resolved: !thread.resolved })
     })
     card.querySelector('[data-action="jump"]')?.addEventListener('click', () => showInDiff(thread))
+    card.querySelector('[data-action="minimize"]')?.addEventListener('click', () => {
+      thread.shown = false
+      placeThread(thread)
+    })
 
     const replyEl = card.querySelector('.mg-thread-reply')
     if (thread.reply == null) {
@@ -1035,7 +1115,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
   // General threads first, then threads in file tree and line order.
   function panelOrder(a, b) {
     if (!a.file || !b.file) return (a.file ? 1 : 0) - (b.file ? 1 : 0) || a.messages[0].at - b.messages[0].at
-    return compareTreePaths(a.file, b.file) || (a.target?.anchor.line ?? 0) - (b.target?.anchor.line ?? 0)
+    return compareTreePaths(a.file, b.file) || ((a.target?.start ?? a.target)?.anchor.line ?? 0) - ((b.target?.start ?? b.target)?.anchor.line ?? 0)
   }
 
   function renderPanel() {

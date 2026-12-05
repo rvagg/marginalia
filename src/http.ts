@@ -16,8 +16,8 @@ const MIME_TYPES: Record<string, string> = {
 
 
 
-// The commented line goes to the agent as an attribute; a minified line shouldn't flood it.
-const MAX_CODE_ATTR = 200
+// The commented code goes to the agent as an attribute; a long range or minified line shouldn't flood it.
+const MAX_CODE_ATTR = 1000
 
 export interface WebState {
   clients: Set<WebSocket>
@@ -115,13 +115,18 @@ function handleWebSocketMessage(
         meta.side = String(msg.side)
         // Old-side lines number the file at this commit.
         if (state.base !== undefined) meta.base = state.diffFrom
-        const code = (msg.anchor as { text?: unknown } | undefined)?.text
+        if (msg.start_line !== undefined) {
+          meta.start_line = String(msg.start_line)
+          meta.start_side = String(msg.start_side)
+        }
+        const code = typeof msg.code === 'string' ? msg.code : (msg.anchor as { text?: unknown } | undefined)?.text
         if (typeof code === 'string') meta.code = code.length > MAX_CODE_ATTR ? code.slice(0, MAX_CODE_ATTR) + '...' : code
       }
       const thread = state.threads.open({
         id: threadId,
         file: String(msg.file),
-        ...(isFileLevel ? {} : { side: String(msg.side), anchor: msg.anchor })
+        ...(isFileLevel ? {} : { side: String(msg.side), anchor: msg.anchor }),
+        ...(!isFileLevel && msg.start !== undefined && { start: msg.start, code: String(msg.code ?? '') })
       }, String(msg.text))
       publishComment(String(msg.text), meta)
       sendThread(state, thread)
