@@ -1,3 +1,28 @@
+## [0.2.0](https://github.com/rvagg/marginalia/compare/v0.1.2...v0.2.0) (2026-12-05)
+
+### Features
+
+* comment on a range of lines ([cd92146](https://github.com/rvagg/marginalia/commit/cd9214646262094b7779f47c0e813ee2f0e066c3))
+* keep review threads for the session ([1547ef7](https://github.com/rvagg/marginalia/commit/1547ef7b32651dad0b726172257ceac1adfb1fe4))
+* tell agents which version a comment's line belongs to ([cc3a241](https://github.com/rvagg/marginalia/commit/cc3a241a6d77cb372e78aa3e15d1a4eddeac148c))
+* **ui:** comments panel and minimized threads ([1a3a439](https://github.com/rvagg/marginalia/commit/1a3a43999b9c3297f53e046349f23bfef8a044ec))
+* **ui:** file tree pane and phone header ([7a6f602](https://github.com/rvagg/marginalia/commit/7a6f60225c3f235ab92258abd076f6cc61027988))
+* **ui:** GitHub file order, line grouping and file header ([0b02cdc](https://github.com/rvagg/marginalia/commit/0b02cdcac35ca1800e42924c6593ffa4ae291029))
+* **ui:** GitHub-style comment box and thread cards ([584fa02](https://github.com/rvagg/marginalia/commit/584fa02cf17e07fce0dcc972be0cdc4b4c36b5a7))
+* **ui:** render comments as GitHub renders markdown ([0ddf847](https://github.com/rvagg/marginalia/commit/0ddf847b24ddc210bac6c5f9219783a8f4516568))
+
+### Bug Fixes
+
+* harden review threads after branch review ([da320f4](https://github.com/rvagg/marginalia/commit/da320f4c422afd1fbecb798dad7262b0f0019ad9))
+* **ui:** further round of hardening ([69e8529](https://github.com/rvagg/marginalia/commit/69e852962318a310cfb974eac42744799d91788c))
+
+### Trivial Changes
+
+* refresh README content ([9551ace](https://github.com/rvagg/marginalia/commit/9551ace9b96e3eb23c370eea04fbea50ff9f363a))
+* refresh README screenshot ([daeec8f](https://github.com/rvagg/marginalia/commit/daeec8f2f45e776ebc00dadd26723b28080bda8a))
+* rework README intro and note channel limits ([39536ca](https://github.com/rvagg/marginalia/commit/39536cad8209bf62c07753e7012c3777af6eab55))
+* **ui:** match GitHub's diff palette and gutter ([e048adb](https://github.com/rvagg/marginalia/commit/e048adbe86d7105c52e1e2fcad30c140431d28da))
+
 ## [0.1.2](https://github.com/rvagg/marginalia/compare/v0.1.1...v0.1.2) (2026-12-05)
 
 ### Bug Fixes
