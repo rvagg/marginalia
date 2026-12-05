@@ -4,11 +4,11 @@
 
 ## Why
 
-IDEs are, to some degree, _dead_ in the age of AI. But a TUI between you and the code you're responsible for is also unsatisfactory. What you really care about is the changes being made, and we have a process for that already: code reviews, and the GitHub pull request review interface is the version that most of us are used to.
+Coding agent tools are moving fast, but I still can't find exactly what I want. IDEs are basically _dead_ in their current form, and ADEs are all about organising and driving agents. What I actually care about is a conversation over the changes. We already have a good process for that in code review, and for most of us the GitHub pull request view is what review looks like. Our eyes are tuned to it.
 
-So how do you bring that comfortable workflow to your agent interactions? [ghreview](https://github.com/rvagg/ghreview) was one attempt, but GitHub's round trip makes it too slow. Thankfully, agent harnesses are growing affordances for external interactions that don't require everything going through a TUI. Claude Code has [channels](https://code.claude.com/docs/en/channels) and MCP now has [resource subscriptions](https://modelcontextprotocol.io/specification/2025-03-26/server/resources). But we can also use generic MCP interfaces and ask an agent harness to poll for interactions.
+**marginalia** is that review UI in your browser, over the live working tree, and synchronous with your agent rather than asynchronous with a contributor. You comment on lines, your agent answers in the thread and edits the code, and the diff updates as it goes.
 
-**marginalia** is a real-time interactive code review UI for your browser, optimised for the comfortable GitHub feel. Instead of posting comments and walking away, you interact with your agent in comment threads and don't have to switch windows to make progress.
+It works with any MCP client. How live the conversation is depends on how the client handles events pushed from an MCP server, which [Setup](#setup) covers client by client.
 
 ![Marginalia showing a live inline code review conversation with an agent](marginalia.png)
 
@@ -58,6 +58,8 @@ Start Claude Code with channels enabled:
 ```bash
 claude --dangerously-load-development-channels server:marginalia
 ```
+
+Channels are a research preview, and marginalia isn't on Anthropic's channel allowlist, so it needs the development flag. Live delivery works in the interactive CLI only: in VS Code, the desktop app or `claude -p`, comments queue for `poll_comments` instead.
 
 For a reusable opt-in, add a named alias to your shell configuration:
 
