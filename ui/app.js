@@ -1,5 +1,6 @@
 import { createAnchor, locateAnchor } from './anchor.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
+import { buildTree } from './file-tree.js'
 
 (function () {
   'use strict'
@@ -12,6 +13,16 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
   const ICON_DISCUSSION = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1.75 1h8.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 10.25 10H7.061l-2.574 2.573A1.458 1.458 0 0 1 2 11.543V10h-.25A1.75 1.75 0 0 1 0 8.25v-5.5C0 1.784.784 1 1.75 1ZM1.5 2.75v5.5c0 .138.112.25.25.25h1a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h3.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25h-8.5a.25.25 0 0 0-.25.25Zm13 2a.25.25 0 0 0-.25-.25h-.5a.75.75 0 0 1 0-1.5h.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 14.25 12H14v1.543a1.458 1.458 0 0 1-2.487 1.03L9.22 12.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.22 2.22v-2.19a.75.75 0 0 1 .75-.75h1a.25.25 0 0 0 .25-.25Z"/></svg>'
   const ICON_FOLD = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M10.896 2H8.75V.75a.75.75 0 0 0-1.5 0V2H5.104a.25.25 0 0 0-.177.427l2.896 2.896a.25.25 0 0 0 .354 0l2.896-2.896A.25.25 0 0 0 10.896 2ZM8.75 15.25a.75.75 0 0 1-1.5 0V14H5.104a.25.25 0 0 1-.177-.427l2.896-2.896a.25.25 0 0 1 .354 0l2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25Zm-6.5-6.5a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"/></svg>'
   const ICON_X = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>'
+  const ICON_DIR = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>'
+  const ICON_DIR_OPEN = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M.513 1.513A1.75 1.75 0 0 1 1.75 1h3.5c.55 0 1.07.26 1.4.7l.9 1.2a.25.25 0 0 0 .2.1H13a1 1 0 0 1 1 1v.5H2.75a.75.75 0 0 0 0 1.5h11.978a1 1 0 0 1 .994 1.117L15 13.25A1.75 1.75 0 0 1 13.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75c0-.464.184-.91.513-1.237Z"/></svg>'
+  const ICON_FILE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"/></svg>'
+  const ICON_SIDEBAR = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="m4.177 7.823 2.396-2.396A.25.25 0 0 1 7 5.604v4.792a.25.25 0 0 1-.427.177L4.177 8.177a.25.25 0 0 1 0-.354Z"/><path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25H9.5v-13Zm12.5 13a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11v13Z"/></svg>'
+  const ICON_SIDEBAR_CLOSE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M6.823 7.823a.25.25 0 0 1 0 .354l-2.396 2.396A.25.25 0 0 1 4 10.396V5.604a.25.25 0 0 1 .427-.177Z"/><path d="M1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25V1.75C0 .784.784 0 1.75 0ZM1.5 1.75v12.5c0 .138.112.25.25.25H9.5v-13H1.75a.25.25 0 0 0-.25.25ZM11 14.5h3.25a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11Z"/></svg>'
+  const ICON_ADDED = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.75 1h10.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1Zm10.5 1.5H2.75a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM8 4a.75.75 0 0 1 .75.75v2.5h2.5a.75.75 0 0 1 0 1.5h-2.5v2.5a.75.75 0 0 1-1.5 0v-2.5h-2.5a.75.75 0 0 1 0-1.5h2.5v-2.5A.75.75 0 0 1 8 4Z"/></svg>'
+  const ICON_MODIFIED = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM8 10a2 2 0 1 1-.001-3.999A2 2 0 0 1 8 10Z"/></svg>'
+  const ICON_REMOVED = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25Zm8.5 6.25h-6.5a.75.75 0 0 1 0-1.5h6.5a.75.75 0 0 1 0 1.5Z"/></svg>'
+  const ICON_RENAMED = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25Zm9.03 6.03-3.25 3.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.97-1.97H4.75a.75.75 0 0 1 0-1.5h4.69L7.47 5.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l3.25 3.25a.75.75 0 0 1 0 1.06Z"/></svg>'
+  const ICON_SEARCH = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>'
   const ICON_COPY = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>'
 
   // --- Theme ---
@@ -47,8 +58,10 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
   let agentName = 'agent'
 
   // --- Elements ---
-  const filenav = document.getElementById('filenav')
-  const fileCountEl = document.getElementById('file-count')
+  const fileTree = document.getElementById('file-tree')
+  const treeList = document.getElementById('tree-list')
+  const treeToggle = document.getElementById('tree-toggle')
+  const treeFilter = document.getElementById('tree-filter')
   const diffContainer = document.getElementById('diff-container')
   const loadingState = document.getElementById('loading-state')
   const emptyState = document.getElementById('empty-state')
@@ -93,49 +106,128 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     snippet.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }
 
-  // --- File nav ---
+  // --- File tree ---
 
-  function updateFileCount(n) {
-    const expanded = fileCountEl.classList.contains('active')
-    const chevron = expanded ? '\u25B4' : '\u25BE'
-    fileCountEl.textContent = n + ' file' + (n !== 1 ? 's' : '') + ' ' + chevron
+  const STATUS_ICONS = {
+    added: [ICON_ADDED, 'Added'],
+    deleted: [ICON_REMOVED, 'Deleted'],
+    moved: [ICON_RENAMED, 'Renamed'],
+    changed: [ICON_MODIFIED, 'Modified']
+  }
+  const collapsedDirs = new Set()
+  let activeFile = null
+  // GitHub's breakpoint for showing the tree beside the diff.
+  const wideLayout = window.matchMedia('(min-width: 1012px)')
+
+  fileTree.querySelector('.mg-tree-filter-icon').innerHTML = ICON_SEARCH
+
+  function renderTree() {
+    const files = [...diffIndex.keys()]
+    document.getElementById('tree-count').textContent = files.length
+    const query = treeFilter.value.trim().toLowerCase()
+    const shown = query ? files.filter(f => f.toLowerCase().includes(query)) : files
+    const comments = new Map()
+    for (const t of Object.values(threads)) {
+      if (t.file && !t.resolved) comments.set(t.file, (comments.get(t.file) ?? 0) + 1)
+    }
+
+    const rows = []
+    const walk = (nodes, depth) => {
+      for (const node of nodes) {
+        const li = document.createElement('li')
+        li.setAttribute('role', 'treeitem')
+        li.style.setProperty('--depth', depth)
+        if (node.type === 'dir') {
+          // A filter shows every match, whatever was collapsed.
+          const open = Boolean(query) || !collapsedDirs.has(node.path)
+          li.className = 'mg-tree-row mg-tree-dir'
+          li.setAttribute('aria-expanded', String(open))
+          li.title = node.path
+          li.innerHTML = `<span class="mg-tree-chevron">${ICON_CHEVRON}</span>` +
+            `<span class="mg-tree-icon">${open ? ICON_DIR_OPEN : ICON_DIR}</span><span class="mg-tree-name">${escapeHtml(node.name)}</span>`
+          li.addEventListener('click', () => {
+            if (collapsedDirs.has(node.path)) collapsedDirs.delete(node.path)
+            else collapsedDirs.add(node.path)
+            renderTree()
+          })
+          rows.push(li)
+          if (open) walk(node.children, depth + 1)
+          continue
+        }
+        const entry = diffIndex.get(node.path)
+        const status = entry?.wrapper.querySelector('.d2h-tag')?.className.match(/d2h-(added|deleted|moved|changed)/)?.[1] ?? 'changed'
+        const [statusIcon, statusLabel] = STATUS_ICONS[status]
+        const count = comments.get(node.path)
+        li.className = 'mg-tree-row mg-tree-file' + (node.path === activeFile ? ' active' : '')
+        li.setAttribute('aria-selected', String(node.path === activeFile))
+        li.title = node.path
+        li.dataset.path = node.path
+        li.innerHTML = `<span class="mg-tree-icon">${ICON_FILE}</span><span class="mg-tree-name">${escapeHtml(node.name)}</span>` +
+          (count ? `<span class="mg-tree-comments" title="${count} unresolved conversation${count === 1 ? '' : 's'}">${ICON_DISCUSSION}${count}</span>` : '') +
+          `<span class="mg-tree-status mg-tree-${status}" title="${statusLabel}">${statusIcon}</span>`
+        li.addEventListener('click', () => {
+          entry?.wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
+          setActiveFile(node.path)
+          if (!wideLayout.matches) setTreeOpen(false)
+        })
+        rows.push(li)
+      }
+    }
+    if (!diffIndex.has(activeFile)) activeFile = files[0] ?? null
+    walk(buildTree(shown), 0)
+    if (!rows.length && files.length) {
+      const empty = document.createElement('li')
+      empty.className = 'mg-tree-empty'
+      empty.textContent = 'No files match'
+      rows.push(empty)
+    }
+    treeList.replaceChildren(...rows)
   }
 
-  fileCountEl.addEventListener('click', () => {
-    filenav.classList.toggle('hidden')
-    fileCountEl.classList.toggle('active')
-    const n = filenav.children.length
-    updateFileCount(n)
-  })
-
-  function updateFilenav(diffText) {
-    filenav.innerHTML = ''
-    if (!diffText) return
-    const chunks = diffText.split(/(?=^diff --git )/m)
-    for (const chunk of chunks) {
-      const nameMatch = chunk.match(/^diff --git a\/(.+?) b\/(.+)$/m)
-      if (!nameMatch) continue
-      const file = nameMatch[2]
-      const isNew = /^new file mode/m.test(chunk)
-      const isDel = /^deleted file mode/m.test(chunk)
-      const badge = isNew ? 'added' : isDel ? 'deleted' : 'changed'
-      const label = isNew ? 'A' : isDel ? 'D' : 'M'
-      const item = document.createElement('div')
-      item.className = 'filenav-item' + (viewedFiles[file] ? ' filenav-viewed' : '')
-      item.innerHTML = `<span class="filenav-badge filenav-badge-${badge}">${label}</span>${escapeHtml(file)}`
-      item.addEventListener('click', () => {
-        const wrappers = diffContainer.querySelectorAll('.d2h-file-wrapper')
-        for (const w of wrappers) {
-          const n = w.querySelector('.d2h-file-name')
-          if (n && n.textContent.trim() === file) {
-            w.scrollIntoView({ block: 'start', behavior: 'instant' })
-            break
-          }
-        }
-      })
-      filenav.appendChild(item)
+  function setActiveFile(file) {
+    if (file === activeFile) return
+    activeFile = file
+    for (const row of treeList.querySelectorAll('.mg-tree-file')) {
+      const active = row.dataset.path === file
+      row.classList.toggle('active', active)
+      row.setAttribute('aria-selected', String(active))
+      if (active) row.scrollIntoView({ block: 'nearest' })
     }
   }
+
+  // The active file is the one whose section holds the top of the view.
+  let scrollFrame = 0
+  diffContainer.addEventListener('scroll', () => {
+    if (scrollFrame) return
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0
+      const top = diffContainer.getBoundingClientRect().top + 1
+      let current = null
+      for (const [file, entry] of diffIndex) {
+        if (entry.wrapper.getBoundingClientRect().top > top) break
+        current = file
+      }
+      setActiveFile(current ?? diffIndex.keys().next().value ?? null)
+    })
+  })
+
+  function setTreeOpen(open, remember = false) {
+    fileTree.classList.toggle('hidden', !open)
+    treeToggle.setAttribute('aria-pressed', String(open))
+    treeToggle.innerHTML = open ? ICON_SIDEBAR_CLOSE : ICON_SIDEBAR
+    treeToggle.title = open ? 'Hide file tree' : 'Show file tree'
+    if (remember && wideLayout.matches) localStorage.setItem('marginalia-tree', open ? '1' : '0')
+  }
+
+  treeToggle.addEventListener('click', () => setTreeOpen(fileTree.classList.contains('hidden'), true))
+  treeFilter.addEventListener('input', renderTree)
+  treeFilter.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { treeFilter.value = ''; renderTree() }
+  })
+  // Wide, the tree shows unless hidden there before; narrow, it starts closed.
+  const treeOnWide = () => wideLayout.matches && localStorage.getItem('marginalia-tree') !== '0'
+  wideLayout.addEventListener('change', () => setTreeOpen(treeOnWide()))
+  setTreeOpen(treeOnWide())
 
   // --- Diff base ---
 
@@ -211,7 +303,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
       const msg = JSON.parse(e.data)
       switch (msg.type) {
         case 'init':
-          projectDirEl.textContent = msg.projectDir
+          projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
           showBase(msg.base ?? null)
           agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
           renderDiff(msg.diff)
@@ -278,7 +370,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
       diffContainer.innerHTML = ''
       diffContainer.appendChild(emptyState)
       emptyState.classList.remove('hidden')
-      updateFileCount(0)
+      renderTree()
       return
     }
 
@@ -303,9 +395,6 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     }
     lastFileDiffs = currentFileDiffs
 
-    const fileHeaders = Object.keys(currentFileDiffs).length
-    updateFileCount(fileHeaders)
-
     // eslint-disable-next-line no-undef
     const diff2htmlUi = new Diff2HtmlUI(diffContainer, diffText, {
       outputFormat: 'line-by-line',
@@ -322,7 +411,6 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     groupChangeRuns()
     indexDiff()
 
-    updateFilenav(diffText)
     buildFileHeaders()
     attachGutterHandlers()
     reinjectThreads()
@@ -1122,6 +1210,7 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     const all = Object.values(threads).sort(panelOrder)
     const unresolved = all.filter(t => !t.resolved)
     commentsCount.textContent = unresolved.length || ''
+    renderTree()
     commentsToggle.title = `${unresolved.length} unresolved conversation${unresolved.length === 1 ? '' : 's'}`
     if (commentsPanel.classList.contains('hidden')) return
 
