@@ -833,14 +833,27 @@ import { compareTreePaths, sortFileDiffs } from './file-order.js'
     return btn
   }
 
+  // Comments render as GitHub renders them: GFM with single newlines as line
+  // breaks. Text from the agent may quote untrusted files, so raw HTML shows
+  // as text and links or images may use only web and mail schemes.
+  const safeUrl = (href) => {
+    const url = href.replace(/[\u0000-\u0020]/g, '')
+    return !/^[a-z][a-z0-9+.-]*:/i.test(url) || /^(https?|mailto):/i.test(url)
+  }
+  // eslint-disable-next-line no-undef
+  marked.use({
+    gfm: true,
+    breaks: true,
+    renderer: {
+      html({ text }) { return escapeHtml(text) },
+      link({ href, tokens }) { return safeUrl(href) ? false : this.parser.parseInline(tokens) },
+      image({ href, text }) { return safeUrl(href) ? false : escapeHtml(text) }
+    }
+  })
+
   function renderMarkdown(text) {
     // eslint-disable-next-line no-undef
-    try { return marked.parse(text, { breaks: true }) } catch { return escapeHtml(text) }
-  }
-
-  function renderMarkdownInline(text) {
-    // eslint-disable-next-line no-undef
-    try { return marked.parseInline(text) } catch { return escapeHtml(text) }
+    try { return marked.parse(text) } catch { return escapeHtml(text) }
   }
 
   function relativeTime(at) {
