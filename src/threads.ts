@@ -13,11 +13,15 @@ export interface Thread {
   side?: string
   /** The browser's line anchor, kept as sent so a reload can place the thread. */
   anchor?: unknown
+  /** A range's first line, as the browser anchored it; anchor is its last. */
+  start?: unknown
+  /** The text of a range's lines. */
+  code?: string
   resolved: boolean
   messages: ThreadMessage[]
 }
 
-export type NewThread = Pick<Thread, 'id' | 'file' | 'side' | 'anchor'>
+export type NewThread = Pick<Thread, 'id' | 'file' | 'side' | 'anchor' | 'start' | 'code'>
 
 /**
  * Every review thread for the session, so a reload or another tab shows the
