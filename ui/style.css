@@ -139,6 +139,8 @@ body { display: flex; flex-direction: column; }
 
 #base { color: var(--mg-text-muted); user-select: none; }
 #base-input {
+  max-width: 20ch;
+  text-overflow: ellipsis;
   font-family: var(--mg-mono); font-size: 12px;
   color: var(--mg-text); background: transparent;
   border: 1px solid transparent; border-radius: 6px;
@@ -182,6 +184,7 @@ body { display: flex; flex-direction: column; }
 
 /* A phone keeps the controls and the end of the project path. */
 @media (max-width: 600px) {
+  #base-input { max-width: 10ch; }
   #header { gap: 4px; padding: 0 8px; }
   #header .brand, #header .sep, #header #status { display: none; }
   #minimize-toggle { margin-left: auto; }
@@ -613,8 +616,18 @@ body { display: flex; flex-direction: column; }
 }
 .mg-thread-file:hover { color: var(--mg-accent); text-decoration: underline; }
 
+/* The diff keeps the room: where the tree and panel together would squeeze
+   it, the panel slides over the diff instead. */
 @media (max-width: 1000px) {
   #comments-panel {
+    position: fixed; z-index: 5;
+    top: var(--mg-header-height); right: 0; bottom: var(--mg-footer-height);
+    width: min(480px, 100vw);
+    box-shadow: -8px 0 24px rgba(31, 35, 40, 0.12);
+  }
+}
+@media (max-width: 1480px) {
+  #file-tree:not(.hidden) ~ #comments-panel {
     position: fixed; z-index: 5;
     top: var(--mg-header-height); right: 0; bottom: var(--mg-footer-height);
     width: min(480px, 100vw);

@@ -334,7 +334,9 @@ import { buildTree } from './file-tree.js'
           break
         case 'thread':
           applyThread(msg.thread)
-          dismissPermission()
+          // The agent moving on means its prompt was answered elsewhere; the
+          // reviewer's own comments say nothing about it.
+          if (msg.thread.messages.at(-1)?.from === 'assistant') dismissPermission()
           break
         case 'status':
           statusEl.textContent = msg.text
@@ -516,6 +518,8 @@ import { buildTree } from './file-tree.js'
         chevron.setAttribute('aria-expanded', String(!collapsed))
         collapsedFiles[fileName] = collapsed
       }
+      const entry = diffIndex.get(fileName)
+      if (entry) entry.setCollapsed = setCollapsed
 
       const chevron = iconButton('mg-chevron', ICON_CHEVRON, 'Collapse file', () => {
         setCollapsed(!wrapper.classList.contains('mg-collapsed'))
@@ -1020,17 +1024,20 @@ import { buildTree } from './file-tree.js'
   // Comments render as GitHub renders them: GFM with single newlines as line
   // breaks. Text from the agent may quote untrusted files, so raw HTML shows
   // as text and links or images may use only web and mail schemes.
+  // Without the Markdown library, comments show as plain text.
   // eslint-disable-next-line no-undef
-  marked.use({ gfm: true, breaks: true, renderer: { html: ({ text }) => escapeHtml(text) } })
+  const markdown = typeof marked === 'undefined' ? null : marked
+  markdown?.use({ gfm: true, breaks: true, renderer: { html: ({ text }) => escapeHtml(text) } })
 
   const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
   // Checks each URL as the browser will read it, after entity decoding, in an
   // inert template where nothing loads or runs.
   function renderMarkdown(text) {
+    const plain = () => escapeHtml(text).replaceAll('\n', '<br>')
+    if (!markdown) return plain()
     let html
-    // eslint-disable-next-line no-undef
-    try { html = marked.parse(text) } catch { return escapeHtml(text) }
+    try { html = markdown.parse(text) } catch { return plain() }
     const template = document.createElement('template')
     template.innerHTML = html
     const safe = (url) => {
@@ -1129,10 +1136,25 @@ import { buildTree } from './file-tree.js'
       trigger.className = 'mg-reply-trigger'
       trigger.textContent = 'Write a reply'
       trigger.addEventListener('click', () => {
-        thread.reply = { text: '', focusIn: view }
+        thread.reply = { text: '', view }
         rerender()
       })
       replyEl.append(trigger)
+      return card
+    }
+
+    // One reply box per thread, in the view it was opened in; the other view
+    // offers to bring it over, text and caret intact.
+    if (thread.reply.view !== view) {
+      const move = document.createElement('button')
+      move.type = 'button'
+      move.className = 'mg-reply-trigger mg-reply-elsewhere'
+      move.textContent = thread.reply.view === 'panel' ? 'Replying in the Comments panel. Continue here' : 'Replying in the diff. Continue here'
+      move.addEventListener('click', () => {
+        thread.reply.view = view
+        rerender()
+      })
+      replyEl.append(move)
       return card
     }
 
@@ -1150,7 +1172,6 @@ import { buildTree } from './file-tree.js'
       thread.reply.caret = [input.selectionStart, input.selectionEnd]
     }
     for (const type of ['input', 'keyup', 'mouseup', 'select']) input.addEventListener(type, keep)
-    input.addEventListener('focus', () => { thread.reply.focusIn = view })
     const close = () => {
       thread.reply = null
       rerender()
@@ -1175,7 +1196,7 @@ import { buildTree } from './file-tree.js'
     const focused = document.activeElement?.classList.contains('thread-reply-input') && host.contains(document.activeElement)
     const card = threadCard(thread, view)
     host.replaceChildren(card)
-    if (focused || thread.reply?.focusIn === view) {
+    if (focused || thread.reply?.view === view) {
       const input = card.querySelector('.thread-reply-input')
       if (input && (focused || document.activeElement === document.body || !document.activeElement)) {
         input.focus()
@@ -1204,6 +1225,8 @@ import { buildTree } from './file-tree.js'
       thread.shown = true
       placeThread(thread)
     }
+    // Opening the file leaves its Viewed mark alone.
+    diffIndex.get(thread.file)?.setCollapsed?.(false)
     thread.collapsed = false
     renderThread(thread)
     thread.el?.scrollIntoView({ block: 'center', behavior: 'instant' })
@@ -1266,9 +1289,9 @@ import { buildTree } from './file-tree.js'
     for (const thread of shown) {
       const wrap = document.createElement('div')
       wrap.dataset.threadId = thread.id
+      commentsList.append(wrap)
       mountCard(thread, 'panel', wrap)
       panelCards.set(thread.id, wrap)
-      commentsList.append(wrap)
     }
     if (focusId) panelCards.get(focusId)?.querySelector('.thread-reply-input')?.focus()
     if (!shown.length) {
