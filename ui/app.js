@@ -370,7 +370,7 @@ import { buildTree } from './file-tree.js'
       diffContainer.innerHTML = ''
       diffContainer.appendChild(emptyState)
       emptyState.classList.remove('hidden')
-      renderTree()
+      reinjectThreads()
       return
     }
 
@@ -591,7 +591,8 @@ import { buildTree } from './file-tree.js'
   function restoreOpenInputs(inputs) {
     for (const draft of inputs) {
       const { file, target, text, focused, selection } = draft
-      const row = target && placeTarget(file, target)
+      const rows = target && locateRange(file, target)
+      const row = rows?.at(-1)
       const top = row ? null : fileTopRow(file)
       if (!row && !top) {
         heldDrafts.push({ ...draft, focused: false })
@@ -601,7 +602,7 @@ import { buildTree } from './file-tree.js'
       if (row) {
         inputRow.tintFrom(row)
         row.after(inputRow.el)
-        inputRow.onCleanup = markCommenting(target.start ? rowsBetween(placeTarget(file, target.start), row) : [row])
+        inputRow.onCleanup = markCommenting(rows)
       } else {
         top.before(inputRow.el)
         if (target) inputRow.markChanged()
@@ -632,8 +633,25 @@ import { buildTree } from './file-tree.js'
     if (rows.length === 1) return end
     const start = point(rows[0])
     if (!start) return null
-    const code = rows.map(row => row.querySelector('.d2h-code-line-ctn')?.textContent ?? '').join('\n')
-    return { ...end, start, code }
+    return { ...end, start, code: rangeText(rows) }
+  }
+
+  function rangeText(rows) {
+    return rows.map(row => row.querySelector('.d2h-code-line-ctn')?.textContent ?? '').join('\n')
+  }
+
+  // Finds a line or range target in the current diff, refreshing its anchors.
+  // A range must still be whole: its ends in order within one hunk and the
+  // lines between unchanged. Returns its rows, or null when it's outdated.
+  function locateRange(file, target) {
+    const end = placeTarget(file, target)
+    if (!end) return null
+    if (!target.start) return [end]
+    const start = placeTarget(file, target.start)
+    const rows = start && rowsBetween(start, end)
+    if (!rows || rows[0] !== start || rows.at(-1) !== end) return null
+    if (target.code !== undefined && rangeText(rows) !== target.code) return null
+    return rows
   }
 
   function openCommentInput(file, rows) {
@@ -656,10 +674,7 @@ import { buildTree } from './file-tree.js'
 
   // The rows a placed range thread covers, for showing its range on hover.
   function threadRangeRows(thread) {
-    const { target } = thread
-    const lines = target?.start && diffIndex.get(thread.file)
-    if (!lines) return []
-    return rowsBetween(lines[target.start.side]?.rows.get(target.start.anchor.line), lines[target.side]?.rows.get(target.anchor.line))
+    return thread.target?.start ? locateRange(thread.file, thread.target) ?? [] : []
   }
 
   // The diff lines from one row to another, in either order, within one hunk:
@@ -824,14 +839,19 @@ import { buildTree } from './file-tree.js'
           rows = rowsBetween(startRow, row)
           unmark = mark()
         }
-        const up = () => {
+        // A touch scroll cancels the drag, and a re-render mid-drag discards it.
+        const end = (ev) => {
           document.removeEventListener('pointermove', move)
-          document.removeEventListener('pointerup', up)
+          document.removeEventListener('pointerup', end)
+          document.removeEventListener('pointercancel', end)
           unmark()
-          openCommentInput(file, rows)
+          if (ev.type === 'pointerup' && rows.every(row => row.isConnected)) openCommentInput(file, rows)
         }
+        // Captured, a release outside the window still ends the drag.
+        el.setPointerCapture?.(e.pointerId)
         document.addEventListener('pointermove', move)
-        document.addEventListener('pointerup', up)
+        document.addEventListener('pointerup', end)
+        document.addEventListener('pointercancel', end)
       })
       el.addEventListener('click', (e) => e.stopPropagation())
     })
@@ -955,8 +975,8 @@ import { buildTree } from './file-tree.js'
       thread.where = 'gone'
       return
     }
-    const row = thread.target && placeTarget(thread.file, thread.target)
-    if (thread.target && (!row || (thread.target.start && !placeTarget(thread.file, thread.target.start)))) {
+    const row = thread.target && locateRange(thread.file, thread.target)?.at(-1)
+    if (thread.target && !row) {
       thread.where = 'outdated'
       return
     }
@@ -975,9 +995,10 @@ import { buildTree } from './file-tree.js'
       thread.el = tr
     }
     tintGutter(thread.el.firstChild, row)
-    renderThread(thread)
+    // Attached first, so a reply box being typed in can take focus back.
     if (row) row.after(thread.el)
     else top.before(thread.el)
+    renderThread(thread)
   }
 
   // Minimized, a line's thread is a bubble at the end of the line; it opens
@@ -999,24 +1020,29 @@ import { buildTree } from './file-tree.js'
   // Comments render as GitHub renders them: GFM with single newlines as line
   // breaks. Text from the agent may quote untrusted files, so raw HTML shows
   // as text and links or images may use only web and mail schemes.
-  const safeUrl = (href) => {
-    const url = href.replace(/[\u0000-\u0020]/g, '')
-    return !/^[a-z][a-z0-9+.-]*:/i.test(url) || /^(https?|mailto):/i.test(url)
-  }
   // eslint-disable-next-line no-undef
-  marked.use({
-    gfm: true,
-    breaks: true,
-    renderer: {
-      html({ text }) { return escapeHtml(text) },
-      link({ href, tokens }) { return safeUrl(href) ? false : this.parser.parseInline(tokens) },
-      image({ href, text }) { return safeUrl(href) ? false : escapeHtml(text) }
-    }
-  })
+  marked.use({ gfm: true, breaks: true, renderer: { html: ({ text }) => escapeHtml(text) } })
 
+  const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
+
+  // Checks each URL as the browser will read it, after entity decoding, in an
+  // inert template where nothing loads or runs.
   function renderMarkdown(text) {
+    let html
     // eslint-disable-next-line no-undef
-    try { return marked.parse(text) } catch { return escapeHtml(text) }
+    try { html = marked.parse(text) } catch { return escapeHtml(text) }
+    const template = document.createElement('template')
+    template.innerHTML = html
+    const safe = (url) => {
+      try { return SAFE_PROTOCOLS.has(new URL(url, location.href).protocol) } catch { return false }
+    }
+    for (const a of template.content.querySelectorAll('a[href]')) {
+      if (!safe(a.getAttribute('href'))) a.replaceWith(...a.childNodes)
+    }
+    for (const img of template.content.querySelectorAll('img')) {
+      if (!safe(img.getAttribute('src') ?? '')) img.replaceWith(img.getAttribute('alt') ?? '')
+    }
+    return template.innerHTML
   }
 
   function relativeTime(at) {
@@ -1117,7 +1143,13 @@ import { buildTree } from './file-tree.js'
       '</div>'
     const input = replyEl.querySelector('textarea')
     input.value = thread.reply.text
-    input.addEventListener('input', () => { thread.reply.text = input.value })
+    // A re-render rebuilds the box; the caret goes back where it was.
+    const keep = () => {
+      if (!thread.reply) return
+      thread.reply.text = input.value
+      thread.reply.caret = [input.selectionStart, input.selectionEnd]
+    }
+    for (const type of ['input', 'keyup', 'mouseup', 'select']) input.addEventListener(type, keep)
     input.addEventListener('focus', () => { thread.reply.focusIn = view })
     const close = () => {
       thread.reply = null
@@ -1145,7 +1177,10 @@ import { buildTree } from './file-tree.js'
     host.replaceChildren(card)
     if (focused || thread.reply?.focusIn === view) {
       const input = card.querySelector('.thread-reply-input')
-      if (input && (focused || document.activeElement === document.body || !document.activeElement)) input.focus()
+      if (input && (focused || document.activeElement === document.body || !document.activeElement)) {
+        input.focus()
+        if (thread.reply.caret) input.setSelectionRange(...thread.reply.caret)
+      }
     }
   }
 
