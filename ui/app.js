@@ -1,3 +1,5 @@
+import { createAnchor, locateAnchor } from './anchor.js'
+
 (function () {
   'use strict'
 
@@ -233,7 +235,8 @@
           break
         case 'comment_ack':
           if (msg.file) {
-            confirmInlineComment(msg.thread_id, msg.file, parseInt(msg.line, 10), msg.side, msg.text)
+            const target = msg.anchor ? { side: msg.side, anchor: msg.anchor } : null
+            confirmInlineComment(msg.thread_id, msg.file, target, msg.text)
           } else {
             confirmGeneralComment(msg.thread_id, msg.text)
           }
@@ -263,6 +266,8 @@
     loadingState.classList.add('hidden')
 
     if (!diffText || diffText.trim() === '') {
+      heldDrafts = saveOpenInputs().map((draft) => ({ ...draft, focused: false }))
+      diffIndex = new Map()
       diffContainer.innerHTML = ''
       diffContainer.appendChild(emptyState)
       emptyState.classList.remove('hidden')
@@ -305,6 +310,7 @@
 
     diff2htmlUi.draw()
     diff2htmlUi.highlightCode()
+    indexDiff()
 
     updateFilenav(diffText)
     injectViewedToggles()
@@ -312,6 +318,35 @@
     reinjectThreads()
     restoreOpenInputs(openInputs)
     diffContainer.scrollTop = scrollTop
+  }
+
+  // file -> { wrapper, left, right }; each side holds line -> text and line -> row.
+  let diffIndex = new Map()
+
+  function indexDiff() {
+    diffIndex = new Map()
+    for (const wrapper of diffContainer.querySelectorAll('.d2h-file-wrapper')) {
+      const file = wrapper.querySelector('.d2h-file-name')?.textContent.trim()
+      if (!file) continue
+      const entry = {
+        wrapper,
+        left: { texts: new Map(), rows: new Map() },
+        right: { texts: new Map(), rows: new Map() }
+      }
+      for (const row of wrapper.querySelectorAll('tr')) {
+        const numEl = row.querySelector('.d2h-code-linenumber')
+        if (!numEl) continue
+        const text = row.querySelector('.d2h-code-line-ctn')?.textContent ?? ''
+        const oldLine = parseInt(numEl.querySelector('.line-num1')?.textContent ?? '', 10)
+        const newLine = parseInt(numEl.querySelector('.line-num2')?.textContent ?? '', 10)
+        for (const [side, line] of [['left', oldLine], ['right', newLine]]) {
+          if (isNaN(line)) continue
+          entry[side].texts.set(line, text)
+          entry[side].rows.set(line, row)
+        }
+      }
+      diffIndex.set(file, entry)
+    }
   }
 
   // --- File header controls ---
@@ -385,48 +420,48 @@
 
   // --- Comment input persistence across re-renders ---
 
+  // Comment input rows -> { file, target, textarea }; target is null on a file comment.
+  const commentInputs = new WeakMap()
+  // Drafts whose file left the diff, restored when it returns.
+  let heldDrafts = []
+
   function saveOpenInputs() {
-    const inputs = []
+    const inputs = heldDrafts
+    heldDrafts = []
     diffContainer.querySelectorAll('.comment-input-row').forEach((row) => {
-      const textarea = row.querySelector('textarea')
-      if (!textarea) return
-      const context = row.querySelector('.comment-input-context')
-      const contextText = context?.textContent ?? ''
-      // Parse "file:line" or "file" from context label
-      const match = contextText.match(/^(.+):(\d+)$/)
-      const file = match ? match[1] : contextText
-      const line = match ? parseInt(match[2], 10) : 0
-      inputs.push({ file, line, text: textarea.value })
+      const input = commentInputs.get(row)
+      if (!input) return
+      const { textarea } = input
+      inputs.push({
+        file: input.file,
+        target: input.target,
+        text: textarea.value,
+        focused: document.activeElement === textarea,
+        selection: [textarea.selectionStart, textarea.selectionEnd]
+      })
     })
     return inputs
   }
 
   function restoreOpenInputs(inputs) {
-    for (const { file, line, text } of inputs) {
-      if (line === 0) {
-        // File-level: find the file wrapper and re-open
-        const wrappers = diffContainer.querySelectorAll('.d2h-file-wrapper')
-        for (const wrapper of wrappers) {
-          const nameEl = wrapper.querySelector('.d2h-file-name')
-          if (nameEl?.textContent?.trim() !== file) continue
-          const diffBody = wrapper.querySelector('.d2h-diff-tbody')
-          const firstRow = diffBody?.querySelector('tr')
-          if (!diffBody || !firstRow) continue
-          const inputRow = createCommentInputRow(file, null)
-          diffBody.insertBefore(inputRow.el, firstRow)
-          inputRow.el.querySelector('textarea').value = text
-          break
-        }
-      } else {
-        // Line-level: find the row and re-open
-        const row = findDiffRow(file, line, 'right') || findDiffRow(file, line, 'left')
-        if (!row) continue
-        const inputRow = createCommentInputRow(file, line)
-        row.parentNode.insertBefore(inputRow.el, row.nextSibling)
+    for (const draft of inputs) {
+      const { file, target, text, focused, selection } = draft
+      const row = target && placeTarget(file, target)
+      const top = row ? null : fileTopRow(file)
+      if (!row && !top) {
+        heldDrafts.push({ ...draft, focused: false })
+        continue
+      }
+      const inputRow = createCommentInputRow(file, target)
+      if (row) {
+        row.after(inputRow.el)
         row.classList.add('mg-commenting')
         inputRow.onCleanup = () => row.classList.remove('mg-commenting')
-        inputRow.el.querySelector('textarea').value = text
+      } else {
+        top.before(inputRow.el)
+        if (target) inputRow.markChanged()
       }
+      inputRow.restore(text, focused, selection)
     }
   }
 
@@ -441,23 +476,26 @@
   function openCommentInput(afterRow, file, line, side) {
     const existingInput = afterRow.nextElementSibling
     if (existingInput?.classList.contains('comment-input-row')) return
+    const lines = diffIndex.get(file)?.[side]
+    const anchor = lines && createAnchor(lines.texts, line)
+    if (!anchor) return
 
-    const inputRow = createCommentInputRow(file, line)
+    const inputRow = createCommentInputRow(file, { side, anchor })
     afterRow.parentNode.insertBefore(inputRow.el, afterRow.nextSibling)
     afterRow.classList.add('mg-commenting')
     inputRow.onCleanup = () => afterRow.classList.remove('mg-commenting')
     inputRow.focus()
   }
 
-  function createCommentInputRow(file, line) {
-    const isFileLevel = line === null || line === 0
+  function createCommentInputRow(file, target) {
+    const isFileLevel = !target
     const tr = document.createElement('tr')
     tr.className = 'comment-input-row'
     const cell = document.createElement('td')
     cell.colSpan = 3
     cell.innerHTML = `
       <div class="comment-input-box">
-        <div class="comment-input-context">${escapeHtml(file)}${isFileLevel ? '' : ':' + line}</div>
+        <div class="comment-input-context">${escapeHtml(file)}${isFileLevel ? '' : ':' + target.anchor.line}</div>
         <textarea class="mg-textarea" rows="3" placeholder="${isFileLevel ? 'Comment on this file...' : 'Leave a comment...'}"></textarea>
         <div class="comment-input-actions">
           <button class="small" data-action="submit">Comment</button>
@@ -468,7 +506,11 @@
     tr.appendChild(cell)
 
     const textarea = cell.querySelector('textarea')
+    commentInputs.set(tr, { file, target, textarea })
     let onCleanup = null
+    // Set when the commented line changed or left the diff; its line number
+    // no longer names that code, so the comment goes to the file instead.
+    let changed = false
 
     function cleanup() {
       tr.remove()
@@ -478,7 +520,14 @@
     function submit() {
       const text = textarea.value.trim()
       if (!text) return
-      send({ type: 'comment', file, line: isFileLevel ? 0 : line, side: 'right', text })
+      if (isFileLevel) {
+        send({ type: 'comment', file, line: 0, side: 'right', text })
+      } else if (changed) {
+        const quoted = `On former line ${target.anchor.line}:\n\n\`\`\`\n${target.anchor.text}\n\`\`\`\n\n${text}`
+        send({ type: 'comment', file, line: 0, side: 'right', text: quoted })
+      } else {
+        send({ type: 'comment', file, line: target.anchor.line, side: target.side, text, anchor: target.anchor })
+      }
       cleanup()
     }
 
@@ -493,6 +542,19 @@
     return {
       el: tr,
       focus: () => textarea.focus(),
+      markChanged() {
+        changed = true
+        const note = document.createElement('span')
+        note.className = 'comment-outdated'
+        note.textContent = 'line changed or left the diff; sends as a file comment'
+        cell.querySelector('.comment-input-context').append(' ', note)
+      },
+      restore(text, focused, [start, end]) {
+        textarea.value = text
+        if (!focused) return
+        textarea.focus()
+        textarea.setSelectionRange(start, end)
+      },
       set onCleanup(fn) { onCleanup = fn }
     }
   }
@@ -544,13 +606,13 @@
 
   // --- Comment threads ---
 
-  function confirmInlineComment(threadId, file, line, side, text) {
-    threads[threadId] = { file, line, side, messages: [{ from: 'user', text }], el: null }
+  function confirmInlineComment(threadId, file, target, text) {
+    threads[threadId] = { file, target, messages: [{ from: 'user', text }], el: null }
     injectThread(threadId)
   }
 
   function confirmGeneralComment(threadId, text) {
-    threads[threadId] = { file: null, line: null, side: null, messages: [{ from: 'user', text }], el: null }
+    threads[threadId] = { file: null, target: null, messages: [{ from: 'user', text }], el: null }
     addChatMessage('you', text)
   }
 
@@ -573,22 +635,12 @@
     const thread = threads[threadId]
     if (!thread || !thread.file) return
 
-    // Find the anchor point: a specific line, or the top of the file's diff
-    let anchor = null
-    let insertBefore = false
-    if (thread.line) {
-      anchor = findDiffRow(thread.file, thread.line, thread.side)
-    } else {
-      // File-level comment: insert before the first row in the file's tbody
-      const wrappers = diffContainer.querySelectorAll('.d2h-file-wrapper')
-      for (const wrapper of wrappers) {
-        const nameEl = wrapper.querySelector('.d2h-file-name')
-        if (nameEl?.textContent?.trim() !== thread.file) continue
-        anchor = wrapper.querySelector('.d2h-diff-tbody tr')
-        insertBefore = true
-        break
-      }
-    }
+    // A line comment follows its line; a file comment, or one whose line
+    // changed, sits at the top of the file's diff.
+    let anchor = thread.target && placeTarget(thread.file, thread.target)
+    thread.outdated = Boolean(thread.target) && !anchor
+    const insertBefore = !anchor
+    if (!anchor) anchor = fileTopRow(thread.file)
     if (!anchor) return
 
     if (!thread.el) {
@@ -640,6 +692,7 @@
 
     cell.innerHTML = '<div class="comment-thread">' +
       '<button class="comment-dismiss" title="Dismiss">&times;</button>' +
+      (thread.outdated ? `<div class="comment-outdated">Outdated: line ${thread.target.anchor.line} changed or left the diff</div>` : '') +
       thread.messages.map(renderMessageContent).join('') +
       '<div class="thread-reply-box">' +
       '<textarea rows="2" class="mg-textarea thread-reply-input" placeholder="Reply..."></textarea>' +
@@ -676,21 +729,19 @@
     }
   }
 
-  function findDiffRow(file, line, side) {
-    const fileWrappers = diffContainer.querySelectorAll('.d2h-file-wrapper')
-    for (const wrapper of fileWrappers) {
-      const nameEl = wrapper.querySelector('.d2h-file-name')
-      if (!nameEl || nameEl.textContent.trim() !== file) continue
-      const rows = wrapper.querySelectorAll('tr')
-      for (const row of rows) {
-        const lineNumEl = row.querySelector('.d2h-code-linenumber')
-        if (!lineNumEl) continue
-        const info = parseLineInfo(lineNumEl)
-        if (!info) continue
-        if (info.line === line && info.side === side) return row
-      }
-    }
-    return null
+  function fileTopRow(file) {
+    return diffIndex.get(file)?.wrapper.querySelector('.d2h-diff-tbody tr') ?? null
+  }
+
+  // Find a line target in the current diff and refresh its anchor there.
+  // Returns the row, or null when the line changed or left the diff.
+  function placeTarget(file, target) {
+    const lines = diffIndex.get(file)?.[target.side]
+    if (!lines) return null
+    const found = locateAnchor(target.anchor, lines.texts)
+    if (!found) return null
+    target.anchor = createAnchor(lines.texts, found.line)
+    return lines.rows.get(found.line)
   }
 
   // --- Permission relay ---

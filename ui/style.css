@@ -335,6 +335,8 @@ body { display: flex; flex-direction: column; }
 }
 
 .comment-input-context { font-size: 12px; color: var(--mg-text-muted); margin-bottom: 6px; font-family: var(--mg-mono); }
+.comment-outdated { font-size: 12px; color: var(--mg-permission-text); font-family: inherit; }
+.comment-thread > .comment-outdated { margin-bottom: 6px; }
 .mg-textarea {
   width: 100%;
   background: var(--mg-bg); color: var(--mg-text);

@@ -15,6 +15,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
 - `ui/app.js` is the uncompiled browser application.
+- `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
 - `ui/style.css` owns Marginalia layout and component styles.
 - `ui/diff2html-theme.css` contains all overrides of diff2html, including the necessary `!important` rules.
 
