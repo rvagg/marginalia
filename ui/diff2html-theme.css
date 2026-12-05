@@ -43,7 +43,9 @@
 
 /* --- Line numbers: static table-cell instead of absolute --- */
 
+/* diff2html's rtl gutter would put the new number first: GitHub puts old first. */
 .d2h-code-linenumber {
+  direction: ltr !important;
   position: static !important;
   display: table-cell !important;
   width: 1% !important;
