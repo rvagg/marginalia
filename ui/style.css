@@ -22,8 +22,18 @@
   --mg-diff-ins-line-bg: #dafbe1;
   --mg-diff-ins-gutter-bg: #aceebb;
   --mg-diff-ins-word-bg: #aceebb;
-  --mg-diff-line-number-color: rgba(31, 35, 40, 0.38);
+  --mg-diff-line-number-color: #59636e;
+  --mg-diff-changed-number-color: #1f2328;
+  --mg-diff-hunk-bg: #ddf4ff;
+  --mg-diff-hunk-gutter-bg: #b6e3ff;
   --mg-diff-hunk-text: #59636e;
+  --mg-syntax-keyword: #cf222e;
+  --mg-syntax-function: #6639ba;
+  --mg-syntax-constant: #0550ae;
+  --mg-syntax-string: #0a3069;
+  --mg-syntax-variable: #953800;
+  --mg-syntax-comment: #59636e;
+  --mg-syntax-tag: #0550ae;
   --mg-permission-bg: #fff8c5;
   --mg-permission-border: #d4a72c;
   --mg-permission-text: #6f5200;
@@ -34,7 +44,7 @@
 
 [data-theme="dark"] {
   --mg-bg: #0d1117;
-  --mg-surface: #161b22;
+  --mg-surface: #151b23;
   --mg-border: #30363d;
   --mg-border-light: #21262d;
   --mg-accent: #58a6ff;
@@ -47,14 +57,24 @@
   --mg-btn-primary-hover: #2ea043;
   --mg-viewed-bg: rgba(46, 160, 67, 0.15);
   --mg-viewed-border: rgba(46, 160, 67, 0.4);
-  --mg-diff-del-line-bg: rgba(248, 81, 73, 0.17);
-  --mg-diff-del-gutter-bg: rgba(248, 81, 73, 0.22);
-  --mg-diff-del-word-bg: rgba(248, 81, 73, 0.3);
-  --mg-diff-ins-line-bg: rgba(46, 160, 67, 0.22);
-  --mg-diff-ins-gutter-bg: rgba(46, 160, 67, 0.27);
-  --mg-diff-ins-word-bg: rgba(46, 160, 67, 0.32);
-  --mg-diff-line-number-color: var(--mg-text-muted);
-  --mg-diff-hunk-text: var(--mg-text-muted);
+  --mg-diff-del-line-bg: rgba(248, 81, 73, 0.1);
+  --mg-diff-del-gutter-bg: rgba(248, 81, 73, 0.3);
+  --mg-diff-del-word-bg: rgba(248, 81, 73, 0.4);
+  --mg-diff-ins-line-bg: rgba(46, 160, 67, 0.15);
+  --mg-diff-ins-gutter-bg: rgba(63, 185, 80, 0.3);
+  --mg-diff-ins-word-bg: rgba(46, 160, 67, 0.4);
+  --mg-diff-line-number-color: #9198a1;
+  --mg-diff-changed-number-color: #f0f6fc;
+  --mg-diff-hunk-bg: rgba(56, 139, 253, 0.1);
+  --mg-diff-hunk-gutter-bg: #0c2d6b;
+  --mg-diff-hunk-text: #9198a1;
+  --mg-syntax-keyword: #ff7b72;
+  --mg-syntax-function: #d2a8ff;
+  --mg-syntax-constant: #79c0ff;
+  --mg-syntax-string: #a5d6ff;
+  --mg-syntax-variable: #ffa657;
+  --mg-syntax-comment: #9198a1;
+  --mg-syntax-tag: #7ee787;
   --mg-permission-bg: rgba(187, 128, 9, 0.15);
   --mg-permission-border: #bb8009;
   --mg-permission-text: #d29922;
@@ -262,8 +282,6 @@ body { display: flex; flex-direction: column; }
 
 .d2h-diff-tbody tr:hover .d2h-code-linenumber::after { opacity: 1; }
 .d2h-diff-tbody tr.d2h-info:hover .d2h-code-linenumber::after { opacity: 0; }
-.d2h-diff-tbody tr:hover .d2h-code-linenumber { background: rgba(9, 105, 218, 0.1) !important; }
-.d2h-diff-tbody tr.d2h-info:hover .d2h-code-linenumber { background: inherit !important; }
 
 .d2h-diff-tbody tr.mg-commenting td {
   background: rgba(9, 105, 218, 0.06) !important;

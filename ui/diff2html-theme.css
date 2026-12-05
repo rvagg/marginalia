@@ -52,72 +52,82 @@
   white-space: nowrap !important;
   vertical-align: top !important;
   cursor: pointer !important;
-  color: var(--mg-text-muted) !important;
-  border-right: 1px solid var(--mg-border) !important;
-  padding: 0 4px !important;
+  border: none !important;
+  padding: 0 !important;
   font-size: 0 !important;
 }
 
 .line-num1, .line-num2 {
   display: inline-block !important;
-  min-width: 4ch !important;
-  width: 4ch !important;
-  text-align: right !important;
+  box-sizing: border-box !important;
+  width: 40px !important;
+  text-align: center !important;
   float: none !important;
   font-size: 12px !important;
-  line-height: 18px !important;
-  padding: 0 2px !important;
+  line-height: 20px !important;
+  padding: 0 !important;
 }
 
 /* --- Code line --- */
 
-.d2h-code-line { padding: 0 !important; width: calc(100% - 32px) !important; }
-.d2h-code-line-prefix { padding: 0 4px 0 16px !important; vertical-align: top !important; }
-.d2h-code-line-ctn { font-family: var(--mg-mono) !important; font-size: 12px !important; padding: 1px 4px 1px 2px !important; white-space: pre-wrap !important; word-wrap: break-word !important; overflow-wrap: break-word !important; }
+/* Flex keeps the +/- prefix fixed while long code wraps beside it. */
+.d2h-code-line { display: flex !important; padding: 0 !important; width: 100% !important; box-sizing: border-box !important; }
+.d2h-code-line-prefix { flex: 0 0 20px !important; box-sizing: border-box !important; padding: 0 0 0 8px !important; line-height: 20px !important; }
+.d2h-code-line-ctn { flex: 1 1 auto !important; min-width: 0 !important; font-family: var(--mg-mono) !important; font-size: 12px !important; line-height: 20px !important; padding: 0 8px 0 0 !important; white-space: pre-wrap !important; word-wrap: break-word !important; overflow-wrap: break-word !important; }
+td.d2h-info .d2h-code-line { padding-left: 20px !important; }
 [data-theme="light"] .d2h-code-line-ctn { color: var(--mg-text) !important; }
 
-/* --- Row colours: GitHub-matching del/ins/info --- */
+/* --- Row colours: GitHub's palette ---
+   diff2html marks the cell, the line and its text alike; tint only the
+   cell, since dark mode's translucent tints would otherwise stack. */
 
-/* Deletions: soft red */
-.d2h-del { background: var(--mg-diff-del-line-bg) !important; }
-.d2h-del .d2h-code-linenumber { background: var(--mg-diff-del-gutter-bg) !important; color: var(--mg-diff-line-number-color) !important; }
-.d2h-del .d2h-code-line, .d2h-del .d2h-code-line-ctn { background: var(--mg-diff-del-line-bg) !important; }
+.d2h-code-line, .d2h-code-line-ctn, .d2h-code-line-prefix { background: transparent !important; }
 
-/* Insertions: soft green */
-.d2h-ins { background: var(--mg-diff-ins-line-bg) !important; }
-.d2h-ins .d2h-code-linenumber { background: var(--mg-diff-ins-gutter-bg) !important; color: var(--mg-diff-line-number-color) !important; }
-.d2h-ins .d2h-code-line, .d2h-ins .d2h-code-line-ctn { background: var(--mg-diff-ins-line-bg) !important; }
+.d2h-code-linenumber { background: var(--mg-bg) !important; color: var(--mg-diff-line-number-color) !important; }
+
+td.d2h-del { background: var(--mg-diff-del-line-bg) !important; }
+td.d2h-code-linenumber.d2h-del { background: var(--mg-diff-del-gutter-bg) !important; color: var(--mg-diff-changed-number-color) !important; }
+
+td.d2h-ins { background: var(--mg-diff-ins-line-bg) !important; }
+td.d2h-code-linenumber.d2h-ins { background: var(--mg-diff-ins-gutter-bg) !important; color: var(--mg-diff-changed-number-color) !important; }
+
+td.d2h-info { background: var(--mg-diff-hunk-bg) !important; }
+td.d2h-code-linenumber.d2h-info { background: var(--mg-diff-hunk-gutter-bg) !important; }
+.d2h-info .d2h-code-line, .d2h-info .d2h-code-line-ctn { color: var(--mg-diff-hunk-text) !important; }
 
 /* Character-level highlights within changed lines */
-.d2h-del del, .d2h-code-line-ctn del {
+.d2h-code-line-ctn del {
   background: var(--mg-diff-del-word-bg) !important;
   text-decoration: none !important;
   border-radius: 2px;
 }
 
-.d2h-ins ins, .d2h-code-line-ctn ins {
+.d2h-code-line-ctn ins {
   background: var(--mg-diff-ins-word-bg) !important;
   text-decoration: none !important;
   border-radius: 2px;
 }
 
-/* Context/unchanged lines */
-.d2h-code-linenumber { background: var(--mg-bg) !important; }
+/* --- Syntax: GitHub's current token colours ---
+   highlight.js's github themes carry GitHub's older palette. */
 
-/* Hunk headers */
-.d2h-info { background: #ddf4ff !important; }
-.d2h-info .d2h-code-linenumber { background: #ddf4ff !important; }
-.d2h-info .d2h-code-line, .d2h-info .d2h-code-line-ctn { background: #ddf4ff !important; color: var(--mg-diff-hunk-text) !important; }
+.d2h-code-line-ctn .hljs-keyword, .d2h-code-line-ctn .hljs-doctag, .d2h-code-line-ctn .hljs-template-tag,
+.d2h-code-line-ctn .hljs-template-variable, .d2h-code-line-ctn .hljs-type, .d2h-code-line-ctn .hljs-variable.language_ { color: var(--mg-syntax-keyword); }
+.d2h-code-line-ctn .hljs-title, .d2h-code-line-ctn .hljs-title.class_, .d2h-code-line-ctn .hljs-title.function_ { color: var(--mg-syntax-function); }
+.d2h-code-line-ctn .hljs-attr, .d2h-code-line-ctn .hljs-attribute, .d2h-code-line-ctn .hljs-literal, .d2h-code-line-ctn .hljs-meta,
+.d2h-code-line-ctn .hljs-number, .d2h-code-line-ctn .hljs-operator, .d2h-code-line-ctn .hljs-variable,
+.d2h-code-line-ctn .hljs-selector-attr, .d2h-code-line-ctn .hljs-selector-class, .d2h-code-line-ctn .hljs-selector-id,
+.d2h-code-line-ctn .hljs-section { color: var(--mg-syntax-constant); }
+.d2h-code-line-ctn .hljs-string, .d2h-code-line-ctn .hljs-regexp, .d2h-code-line-ctn .hljs-meta .hljs-string { color: var(--mg-syntax-string); }
+.d2h-code-line-ctn .hljs-built_in, .d2h-code-line-ctn .hljs-symbol, .d2h-code-line-ctn .hljs-bullet { color: var(--mg-syntax-variable); }
+.d2h-code-line-ctn .hljs-comment, .d2h-code-line-ctn .hljs-code, .d2h-code-line-ctn .hljs-formula { color: var(--mg-syntax-comment); }
+.d2h-code-line-ctn .hljs-name, .d2h-code-line-ctn .hljs-quote, .d2h-code-line-ctn .hljs-selector-tag,
+.d2h-code-line-ctn .hljs-selector-pseudo { color: var(--mg-syntax-tag); }
+.d2h-code-line-ctn .hljs-subst { color: var(--mg-text); }
 
 /* --- Tags --- */
 
 .d2h-tag { background: var(--mg-bg) !important; }
-
-/* --- Dark mode diff colours --- */
-
-[data-theme="dark"] .d2h-info { background: rgba(56, 139, 253, 0.1) !important; }
-[data-theme="dark"] .d2h-info .d2h-code-linenumber { background: rgba(56, 139, 253, 0.1) !important; }
-[data-theme="dark"] .d2h-info .d2h-code-line, [data-theme="dark"] .d2h-info .d2h-code-line-ctn { background: rgba(56, 139, 253, 0.1) !important; color: var(--mg-text-muted) !important; }
 
 /* --- Viewed / collapsed --- */
 
