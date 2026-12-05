@@ -64,7 +64,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.deepEqual(seenByA, seenByB)
     assert.equal(seenByA.thread.id, 't_1')
     assert.deepEqual(seenByA.thread.anchor, anchor)
-    assert.equal(published.length, 1)
+    assert.deepEqual(published, [{ type: 'inline', file: 'a.js', thread_id: 't_1', line: '3', side: 'right', code: 'x' }])
 
     b.ws.send(JSON.stringify({ type: 'resolve', thread_id: 't_1', resolved: true }))
     assert.equal((await a.next('thread')).thread.resolved, true)

@@ -15,6 +15,10 @@ const MIME_TYPES: Record<string, string> = {
 }
 
 
+
+// The commented line goes to the agent as an attribute; a minified line shouldn't flood it.
+const MAX_CODE_ATTR = 200
+
 export interface WebState {
   clients: Set<WebSocket>
   lastDiff: string
@@ -111,6 +115,8 @@ function handleWebSocketMessage(
         meta.side = String(msg.side)
         // Old-side lines number the file at this commit.
         if (state.base !== undefined) meta.base = state.diffFrom
+        const code = (msg.anchor as { text?: unknown } | undefined)?.text
+        if (typeof code === 'string') meta.code = code.length > MAX_CODE_ATTR ? code.slice(0, MAX_CODE_ATTR) + '...' : code
       }
       const thread = state.threads.open({
         id: threadId,
