@@ -24,20 +24,36 @@
   <button id="file-count" title="Toggle file list"></button>
   <span class="sep">&middot;</span>
   <span id="status">connecting...</span>
+  <button id="minimize-toggle" class="mg-icon-btn" title="Minimize comments" aria-pressed="false"></button>
+  <button id="comments-toggle" title="Comments" aria-pressed="false"><span id="comments-count"></span></button>
   <button id="theme-toggle" title="Toggle dark mode"></button>
 </header>
 
 <div id="filenav" class="hidden"></div>
 
-<main id="diff-container">
-  <div id="loading-state">
-    <div class="spinner"></div>
-    <p>Connecting...</p>
-  </div>
-  <div id="empty-state" class="hidden">
-    <p>No changes detected. Edit some files and they will appear here.</p>
-  </div>
-</main>
+<div id="workspace">
+  <main id="diff-container">
+    <div id="loading-state">
+      <div class="spinner"></div>
+      <p>Connecting...</p>
+    </div>
+    <div id="empty-state" class="hidden">
+      <p>No changes detected. Edit some files and they will appear here.</p>
+    </div>
+  </main>
+  <aside id="comments-panel" class="hidden" aria-label="Comments">
+    <div class="mg-panel-header">
+      <strong>Comments</strong>
+      <button id="comments-close" class="mg-icon-btn" title="Close comments" aria-label="Close comments"></button>
+    </div>
+    <div class="mg-panel-tabs">
+      <button type="button" class="mg-segment" data-filter="all">All <span class="mg-counter"></span></button>
+      <button type="button" class="mg-segment" data-filter="unresolved">Unresolved <span class="mg-counter"></span></button>
+    </div>
+    <div class="mg-panel-summary"></div>
+    <div id="comments-list"></div>
+  </aside>
+</div>
 
 <div id="permission-bar" class="hidden">
   <span id="permission-text"></span>
@@ -47,11 +63,9 @@
 
 <footer id="chat-footer">
   <div id="chat-toggle">
-    <span id="chat-indicator">+</span>
-    <input type="text" id="general-input" placeholder="general comment...">
+    <input type="text" id="general-input" placeholder="General comment">
     <button id="general-send" class="small">Send</button>
   </div>
-  <div id="chat-history" class="hidden"></div>
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/diff2html@3/bundles/js/diff2html.min.js"></script>
