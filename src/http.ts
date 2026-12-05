@@ -5,6 +5,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
 import { listBaseSuggestions } from './refs.js'
+import type { Thread, ThreadLog } from './threads.js'
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -22,6 +23,7 @@ export interface WebState {
   base?: string
   seq: number
   mailbox: CommentMailbox
+  threads: ThreadLog
 }
 
 async function serveStatic(res: ServerResponse, filePath: string): Promise<void> {
@@ -70,6 +72,13 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 }
 
 
+function sendThread(state: WebState, thread: Thread): void {
+  const data = JSON.stringify({ type: 'thread', thread })
+  for (const client of state.clients) {
+    if (client.readyState === client.OPEN) client.send(data)
+  }
+}
+
 export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
 export type SetBaseFn = (base: string | undefined) => Promise<void>
 
@@ -103,20 +112,34 @@ function handleWebSocketMessage(
         // Old-side lines number the file at this commit.
         if (state.base !== undefined) meta.base = state.diffFrom
       }
+      const thread = state.threads.open({
+        id: threadId,
+        file: String(msg.file),
+        ...(isFileLevel ? {} : { side: String(msg.side), anchor: msg.anchor })
+      }, String(msg.text))
       publishComment(String(msg.text), meta)
-      ws.send(JSON.stringify({ ...msg, type: 'comment_ack', thread_id: threadId }))
+      sendThread(state, thread)
       break
     }
     case 'thread_reply': {
-      const meta = { type: 'thread_reply', thread_id: String(msg.thread_id) }
-      publishComment(String(msg.text), meta)
+      const threadId = String(msg.thread_id)
+      const thread = state.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
+      publishComment(String(msg.text), { type: 'thread_reply', thread_id: threadId })
+      if (thread) sendThread(state, thread)
       break
     }
     case 'general': {
       const threadId = `t_${++state.seq}`
       const meta: Record<string, string> = { type: 'general', thread_id: threadId }
+      const thread = state.threads.open({ id: threadId, file: null }, String(msg.text))
       publishComment(String(msg.text), meta)
-      ws.send(JSON.stringify({ ...msg, type: 'comment_ack', thread_id: threadId }))
+      sendThread(state, thread)
+      break
+    }
+    // The reviewer's own housekeeping: the agent is not told.
+    case 'resolve': {
+      const thread = state.threads.setResolved(String(msg.thread_id), msg.resolved === true)
+      if (thread) sendThread(state, thread)
       break
     }
     case 'set_base': {
@@ -160,7 +183,7 @@ function handleWebSocketConnection(
 ) {
   state.clients.add(ws)
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list() }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }

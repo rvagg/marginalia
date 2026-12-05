@@ -211,6 +211,7 @@ import { sortFileDiffs } from './file-order.js'
           showBase(msg.base ?? null)
           agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
           renderDiff(msg.diff)
+          loadThreads(msg.threads ?? [])
           break
         case 'diff':
           if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
@@ -232,20 +233,16 @@ import { sortFileDiffs } from './file-order.js'
           dismissPermission()
           break
         case 'reply':
-          appendReply(msg.thread_id, msg.text, msg.ephemeral)
+          showReply(msg.thread_id, msg.text, msg.ephemeral)
+          dismissPermission()
+          break
+        case 'thread':
+          applyThread(msg.thread)
           dismissPermission()
           break
         case 'status':
           statusEl.textContent = msg.text
           dismissPermission()
-          break
-        case 'comment_ack':
-          if (msg.file) {
-            const target = msg.anchor ? { side: msg.side, anchor: msg.anchor } : null
-            confirmInlineComment(msg.thread_id, msg.file, target, msg.text)
-          } else {
-            confirmGeneralComment(msg.thread_id, msg.text)
-          }
           break
         case 'permission':
           showPermission(msg)
@@ -704,30 +701,56 @@ import { sortFileDiffs } from './file-order.js'
 
   // --- Comment threads ---
 
-  function confirmInlineComment(threadId, file, target, text) {
-    threads[threadId] = { file, target, messages: [{ from: 'user', text, at: Date.now() }], el: null }
-    injectThread(threadId)
-  }
-
-  function confirmGeneralComment(threadId, text) {
-    threads[threadId] = { file: null, target: null, messages: [{ from: 'user', text, at: Date.now() }], el: null }
-    addChatMessage('you', text)
-  }
-
-  function appendReply(threadId, text, ephemeral) {
-    const thread = threads[threadId]
-    if (!thread) {
-      addChatMessage(agentName, text, ephemeral)
-      return
+  // The server keeps each thread's record: its messages and whether it is
+  // resolved. Collapse state, reply drafts and placement stay in this page.
+  function applyThread(record) {
+    const local = threads[record.id]
+    const thread = local ?? {
+      target: record.anchor ? { side: record.side, anchor: record.anchor } : null,
+      el: null,
+      collapsed: record.resolved,
+      reply: null,
+      chatShown: 0
     }
-    thread.messages = thread.messages.filter(m => !m.ephemeral)
-    thread.messages.push({ from: 'assistant', name: agentName, text, ephemeral, at: Date.now() })
+    if (local && local.resolved !== record.resolved) thread.collapsed = record.resolved
+    else if (local && !record.resolved && record.messages.length > local.count) thread.collapsed = false
+    thread.file = record.file
+    thread.messages = record.messages
+    thread.resolved = record.resolved
+    thread.count = record.messages.length
+    threads[record.id] = thread
+
     if (!thread.file) {
+      for (const m of thread.messages.slice(thread.chatShown)) addChatMessage(m.from === 'user' ? 'you' : m.name, m.text)
+      thread.chatShown = thread.messages.length
+    } else if (thread.el) {
+      renderThreadEl(thread)
+    } else {
+      injectThread(record.id)
+    }
+  }
+
+  // A page load or reconnect brings the server's full set.
+  function loadThreads(records) {
+    const ids = new Set(records.map(r => r.id))
+    for (const [id, thread] of Object.entries(threads)) {
+      if (ids.has(id)) continue
+      thread.el?.remove()
+      delete threads[id]
+    }
+    chatHistory.replaceChildren()
+    for (const thread of Object.values(threads)) thread.chatShown = 0
+    for (const record of records) applyThread(record)
+  }
+
+  // An ephemeral reply shows until the agent's final reply replaces it.
+  function showReply(threadId, text, ephemeral) {
+    const thread = threads[threadId]
+    if (!thread?.file) {
       addChatMessage(agentName, text, ephemeral)
       return
     }
-    // Only the reviewer resolves; a reply reopens the thread so it is seen.
-    thread.resolved = false
+    thread.messages = [...thread.messages.filter(m => !m.ephemeral), { from: 'assistant', name: agentName, text, ephemeral, at: Date.now() }]
     thread.collapsed = false
     renderThreadEl(thread)
   }
@@ -817,9 +840,7 @@ import { sortFileDiffs } from './file-order.js'
       rerender()
     })
     card.querySelector('[data-action="resolve"]').addEventListener('click', () => {
-      thread.resolved = !thread.resolved
-      thread.collapsed = thread.resolved
-      rerender()
+      send({ type: 'resolve', thread_id: threadId, resolved: !thread.resolved })
     })
 
     const replyEl = card.querySelector('.mg-thread-reply')
@@ -852,8 +873,6 @@ import { sortFileDiffs } from './file-order.js'
       const text = input.value.trim()
       if (!text) return
       send({ type: 'thread_reply', thread_id: threadId, text })
-      thread.messages.push({ from: 'user', text, at: Date.now() })
-      thread.resolved = false
       close()
     }
     replyEl.querySelector('[data-action="reply"]').addEventListener('click', sendReply)

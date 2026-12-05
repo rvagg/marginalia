@@ -6,6 +6,7 @@ import { CallToolResultSchema, ResourceUpdatedNotificationSchema } from '@modelc
 import { z } from 'zod'
 import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
 import { createMcpServer } from './mcp.js'
+import { ThreadLog } from './threads.js'
 
 const ChannelNotificationSchema = z.object({
   method: z.literal('notifications/claude/channel'),
@@ -23,6 +24,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     getUrl: () => 'http://127.0.0.1:3456',
     getProjectDir: () => '.',
     mailbox,
+    threads: new ThreadLog(),
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
@@ -87,6 +89,7 @@ test('poll_comments remains a draining fallback', async () => {
     getUrl: () => '',
     getProjectDir: () => '.',
     mailbox,
+    threads: new ThreadLog(),
     version: 'test',
     startServer: async () => '',
     stopServer: async () => {},
@@ -116,6 +119,47 @@ test('poll_comments remains a draining fallback', async () => {
     assert.equal(second.content[0]?.type, 'text')
     assert.match(first.content[0]?.type === 'text' ? first.content[0].text : '', /Fallback comment/)
     assert.equal(second.content[0]?.type === 'text' ? second.content[0].text : '', '(no pending comments)')
+  } finally {
+    await client.close()
+    await server.close()
+  }
+})
+
+test('a final reply joins the thread record and an ephemeral one does not', async () => {
+  const threads = new ThreadLog()
+  threads.open({ id: 't_1', file: 'a.js' }, 'Why?', 1)
+  threads.setResolved('t_1', true)
+  const broadcasts: Array<Record<string, unknown>> = []
+  const { server } = createMcpServer({
+    broadcast: message => { broadcasts.push(message) },
+    getUrl: () => 'http://127.0.0.1:3456',
+    getProjectDir: () => '.',
+    mailbox: new CommentMailbox(),
+    threads,
+    version: 'test',
+    startServer: async () => 'http://127.0.0.1:3456',
+    stopServer: async () => {},
+    isRunning: () => true
+  })
+  const client = new Client({ name: 'Claude Code', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+
+  try {
+    await client.callTool({ name: 'reply', arguments: { thread_id: 't_1', message_id: '1', text: 'Checking.', ephemeral: true } })
+    assert.equal(threads.list()[0]?.messages.length, 1)
+
+    await client.callTool({ name: 'reply', arguments: { thread_id: 't_1', message_id: '1', text: 'Because.' } })
+    const [thread] = threads.list()
+    assert.equal(thread?.resolved, false)
+    const { at, ...reply } = thread?.messages.at(-1) ?? { at: 0 }
+    assert.equal(typeof at, 'number')
+    assert.deepEqual(reply, { from: 'assistant', text: 'Because.', name: 'claude' })
+    assert.deepEqual(broadcasts, [
+      { type: 'reply', thread_id: 't_1', text: 'Checking.', ephemeral: true },
+      { type: 'thread', thread }
+    ])
   } finally {
     await client.close()
     await server.close()
