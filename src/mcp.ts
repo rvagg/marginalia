@@ -11,6 +11,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
+import { getAgentDisplayName } from './http.js'
+import type { ThreadLog } from './threads.js'
 
 export type BroadcastFn = (msg: Record<string, unknown>) => void
 
@@ -19,6 +21,7 @@ interface McpOptions {
   getUrl: () => string
   getProjectDir: () => string
   mailbox: CommentMailbox
+  threads: ThreadLog
   version: string
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
   stopServer: () => Promise<void>
@@ -65,7 +68,7 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 }
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getProjectDir, mailbox, version, startServer, stopServer, isRunning } = opts
+  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -226,7 +229,11 @@ export function createMcpServer(opts: McpOptions) {
         const parsed = parseArgs(ReplyArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
         const { thread_id, message_id, text, ephemeral } = parsed.data
-        broadcast({ type: 'reply', thread_id, text, ephemeral })
+        // A final reply joins the thread's record; an ephemeral one is shown only until replaced.
+        const thread = ephemeral
+          ? undefined
+          : threads.add(thread_id, { from: 'assistant', text, at: Date.now(), name: getAgentDisplayName(mcp.getClientVersion()?.name) })
+        broadcast(thread ? { type: 'thread', thread } : { type: 'reply', thread_id, text, ephemeral })
         mailbox.acknowledgeThrough(thread_id, message_id)
         return { content: [{ type: 'text', text: `replied to ${thread_id} through message ${message_id}${ephemeral ? ' (ephemeral)' : ''}` }] }
       }

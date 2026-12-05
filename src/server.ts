@@ -12,6 +12,7 @@ import { getCurrentDiff } from './diff.js'
 import { createDiffPoller, type DiffPoller } from './poller.js'
 import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
+import { ThreadLog } from './threads.js'
 import { watchParentDisconnect } from './lifecycle.js'
 
 const ROOT_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -31,7 +32,8 @@ const state: WebState = {
   diffFrom: '',
   projectDir: process.cwd(),
   seq: 0,
-  mailbox: new CommentMailbox()
+  mailbox: new CommentMailbox(),
+  threads: new ThreadLog()
 }
 
 let serverUrl = ''
@@ -87,6 +89,7 @@ export async function startServer(opts: { dir?: string; base?: string; port?: nu
 
   const { diff, from } = await getCurrentDiff(dir, base)
   state.mailbox.clear()
+  state.threads.clear()
   state.projectDir = dir
   state.base = base
   state.lastDiff = diff
@@ -155,6 +158,7 @@ const { server: mcp, publishComment } = createMcpServer({
   getUrl: () => serverUrl,
   getProjectDir: () => state.projectDir,
   mailbox: state.mailbox,
+  threads: state.threads,
   version,
   startServer,
   stopServer,
