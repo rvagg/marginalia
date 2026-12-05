@@ -1,5 +1,5 @@
 import { createAnchor, locateAnchor } from './anchor.js'
-import { sortFileDiffs } from './file-order.js'
+import { compareTreePaths, sortFileDiffs } from './file-order.js'
 
 (function () {
   'use strict'
@@ -9,6 +9,9 @@ import { sortFileDiffs } from './file-order.js'
   const ICON_CHEVRON = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg>'
   const ICON_SQUARE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.5 2.75C2.5 2.61193 2.61193 2.5 2.75 2.5H13.25C13.3881 2.5 13.5 2.61193 13.5 2.75V13.25C13.5 13.3881 13.3881 13.5 13.25 13.5H2.75C2.61193 13.5 2.5 13.3881 2.5 13.25V2.75ZM2.75 1C1.7835 1 1 1.7835 1 2.75V13.25C1 14.2165 1.7835 15 2.75 15H13.25C14.2165 15 15 14.2165 15 13.25V2.75C15 1.7835 14.2165 1 13.25 1H2.75Z"/></svg>'
   const ICON_CHECKBOX = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.75 1h10.5c.967 0 1.75.783 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.783 1.783 1 2.75 1Zm9.03 5.28a.749.749 0 1 0-1.06-1.06L6.75 9.189 5.28 7.72a.749.749 0 1 0-1.06 1.06l2 2a.749.749 0 0 0 1.06 0Z"/></svg>'
+  const ICON_DISCUSSION = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1.75 1h8.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 10.25 10H7.061l-2.574 2.573A1.458 1.458 0 0 1 2 11.543V10h-.25A1.75 1.75 0 0 1 0 8.25v-5.5C0 1.784.784 1 1.75 1ZM1.5 2.75v5.5c0 .138.112.25.25.25h1a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h3.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25h-8.5a.25.25 0 0 0-.25.25Zm13 2a.25.25 0 0 0-.25-.25h-.5a.75.75 0 0 1 0-1.5h.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 14.25 12H14v1.543a1.458 1.458 0 0 1-2.487 1.03L9.22 12.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.22 2.22v-2.19a.75.75 0 0 1 .75-.75h1a.25.25 0 0 0 .25-.25Z"/></svg>'
+  const ICON_FOLD = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M10.896 2H8.75V.75a.75.75 0 0 0-1.5 0V2H5.104a.25.25 0 0 0-.177.427l2.896 2.896a.25.25 0 0 0 .354 0l2.896-2.896A.25.25 0 0 0 10.896 2ZM8.75 15.25a.75.75 0 0 1-1.5 0V14H5.104a.25.25 0 0 1-.177-.427l2.896-2.896a.25.25 0 0 1 .354 0l2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25Zm-6.5-6.5a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"/></svg>'
+  const ICON_X = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>'
   const ICON_COPY = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>'
 
   // --- Theme ---
@@ -41,7 +44,6 @@ import { sortFileDiffs } from './file-order.js'
   const viewedFiles = {} // filename -> diff hash (to detect changes)
   const collapsedFiles = {}
   let pendingPermission = null
-  let chatExpanded = false
   let agentName = 'agent'
 
   // --- Elements ---
@@ -56,9 +58,11 @@ import { sortFileDiffs } from './file-order.js'
   const permissionText = document.getElementById('permission-text')
   const permissionApprove = document.getElementById('permission-approve')
   const permissionDeny = document.getElementById('permission-deny')
-  const chatToggle = document.getElementById('chat-toggle')
-  const chatIndicator = document.getElementById('chat-indicator')
-  const chatHistory = document.getElementById('chat-history')
+  const commentsPanel = document.getElementById('comments-panel')
+  const commentsList = document.getElementById('comments-list')
+  const commentsToggle = document.getElementById('comments-toggle')
+  const commentsCount = document.getElementById('comments-count')
+  const minimizeToggle = document.getElementById('minimize-toggle')
   const generalInput = document.getElementById('general-input')
   const generalSend = document.getElementById('general-send')
   const baseInput = document.getElementById('base-input')
@@ -69,7 +73,7 @@ import { sortFileDiffs } from './file-order.js'
 
   const contextContainer = document.createElement('div')
   contextContainer.id = 'context-snippets'
-  diffContainer.parentNode.insertBefore(contextContainer, diffContainer)
+  document.getElementById('workspace').before(contextContainer)
 
   function addContextSnippet(msg) {
     const snippet = document.createElement('div')
@@ -702,32 +706,37 @@ import { sortFileDiffs } from './file-order.js'
   // --- Comment threads ---
 
   // The server keeps each thread's record: its messages and whether it is
-  // resolved. Collapse state, reply drafts and placement stay in this page.
-  function applyThread(record) {
+  // resolved. Placement, collapse state and reply drafts stay in this page.
+  function applyThread(record, { quiet = false } = {}) {
     const local = threads[record.id]
     const thread = local ?? {
+      id: record.id,
       target: record.anchor ? { side: record.side, anchor: record.anchor } : null,
       el: null,
+      bubble: null,
       collapsed: record.resolved,
+      panelCollapsed: record.resolved,
       reply: null,
-      chatShown: 0
+      shown: false,
+      count: 0
     }
-    if (local && local.resolved !== record.resolved) thread.collapsed = record.resolved
-    else if (local && !record.resolved && record.messages.length > local.count) thread.collapsed = false
+    const grew = record.messages.length > thread.count
+    if (local && local.resolved !== record.resolved) {
+      thread.collapsed = thread.panelCollapsed = record.resolved
+    } else if (local && grew && !record.resolved) {
+      thread.collapsed = thread.panelCollapsed = false
+    }
+    const agentReplied = local && grew && record.messages.at(-1).from === 'assistant'
     thread.file = record.file
     thread.messages = record.messages
     thread.resolved = record.resolved
     thread.count = record.messages.length
     threads[record.id] = thread
-
-    if (!thread.file) {
-      for (const m of thread.messages.slice(thread.chatShown)) addChatMessage(m.from === 'user' ? 'you' : m.name, m.text)
-      thread.chatShown = thread.messages.length
-    } else if (thread.el) {
-      renderThreadEl(thread)
-    } else {
-      injectThread(record.id)
-    }
+    if (local) renderThread(thread)
+    else placeThread(thread)
+    if (quiet) return
+    renderPanel()
+    if (agentReplied || (!local && !thread.file)) reveal(thread)
   }
 
   // A page load or reconnect brings the server's full set.
@@ -736,50 +745,92 @@ import { sortFileDiffs } from './file-order.js'
     for (const [id, thread] of Object.entries(threads)) {
       if (ids.has(id)) continue
       thread.el?.remove()
+      thread.bubble?.remove()
       delete threads[id]
     }
-    chatHistory.replaceChildren()
-    for (const thread of Object.values(threads)) thread.chatShown = 0
-    for (const record of records) applyThread(record)
+    for (const record of records) applyThread(record, { quiet: true })
+    renderPanel()
   }
 
   // An ephemeral reply shows until the agent's final reply replaces it.
   function showReply(threadId, text, ephemeral) {
+    const message = { from: 'assistant', name: agentName, text, ephemeral, at: Date.now() }
     const thread = threads[threadId]
-    if (!thread?.file) {
-      addChatMessage(agentName, text, ephemeral)
+    if (!thread) {
+      // A thread the server has no record of, such as one from before a restart.
+      applyThread({ id: threadId, file: null, resolved: false, messages: [message] })
       return
     }
-    thread.messages = [...thread.messages.filter(m => !m.ephemeral), { from: 'assistant', name: agentName, text, ephemeral, at: Date.now() }]
-    thread.collapsed = false
-    renderThreadEl(thread)
+    thread.messages = [...thread.messages.filter(m => !m.ephemeral), message]
+    thread.collapsed = thread.panelCollapsed = false
+    renderThread(thread)
+    renderPanel()
+    reveal(thread)
   }
 
-  function injectThread(threadId) {
-    const thread = threads[threadId]
-    if (!thread || !thread.file) return
+  // Bring a thread into view when the agent answers, wherever it lives.
+  function reveal(thread) {
+    if (thread.where === 'line' && minimized && !thread.shown) {
+      thread.shown = true
+      placeThread(thread)
+    }
+    if (thread.where === 'line' || thread.where === 'file') return
+    openPanel()
+    panelCards.get(thread.id)?.scrollIntoView({ block: 'nearest' })
+  }
 
-    // A line comment follows its line; a file comment, or one whose line
-    // changed, sits at the top of the file's diff.
-    let anchor = thread.target && placeTarget(thread.file, thread.target)
-    thread.outdated = Boolean(thread.target) && !anchor
-    const insertBefore = !anchor
-    if (!anchor) anchor = fileTopRow(thread.file)
-    if (!anchor) return
-
+  // Puts a thread in the diff, or records why it can't go there: thread.where
+  // is line, file, outdated (its line changed), gone (its file left the diff)
+  // or general. As on GitHub, only the panel shows outdated threads.
+  function placeThread(thread) {
+    thread.el?.remove()
+    thread.bubble?.remove()
+    thread.bubble = null
+    if (!thread.file) {
+      thread.where = 'general'
+      return
+    }
+    const top = fileTopRow(thread.file)
+    if (!top) {
+      thread.where = 'gone'
+      return
+    }
+    const row = thread.target && placeTarget(thread.file, thread.target)
+    if (thread.target && !row) {
+      thread.where = 'outdated'
+      return
+    }
+    thread.where = row ? 'line' : 'file'
+    if (row && minimized) {
+      thread.bubble = bubble(thread)
+      row.querySelector('td:not(.d2h-code-linenumber) .d2h-code-line')?.append(thread.bubble)
+      if (!thread.shown) return
+    }
     if (!thread.el) {
       const { tr } = commentRow('comment-thread-row')
-      tr.dataset.threadId = threadId
+      tr.dataset.threadId = thread.id
       thread.el = tr
     }
-    tintGutter(thread.el.firstChild, insertBefore ? null : anchor)
+    tintGutter(thread.el.firstChild, row)
+    renderThread(thread)
+    if (row) row.after(thread.el)
+    else top.before(thread.el)
+  }
 
-    renderThreadEl(thread)
-
-    const existing = diffContainer.querySelector(`[data-thread-id="${threadId}"]`)
-    if (existing) existing.remove()
-    if (insertBefore) anchor.before(thread.el)
-    else anchor.after(thread.el)
+  // Minimized, a line's thread is a bubble at the end of the line; it opens
+  // and closes the thread there.
+  function bubble(thread) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'mg-bubble' + (thread.shown ? ' pressed' : '')
+    btn.title = thread.shown ? 'Hide conversation' : 'Show conversation'
+    btn.innerHTML = avatar(thread.messages[0]) + `<span>${thread.messages.length}</span>`
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      thread.shown = !thread.shown
+      placeThread(thread)
+    })
+    return btn
   }
 
   function renderMarkdown(text) {
@@ -804,29 +855,46 @@ import { sortFileDiffs } from './file-order.js'
     for (const el of document.querySelectorAll('.mg-time[data-at]')) el.textContent = relativeTime(Number(el.dataset.at))
   }, 30000)
 
+  function authorName(m) {
+    return m.from === 'user' ? 'you' : (m.name ?? agentName)
+  }
+
+  function avatar(m) {
+    return `<span class="mg-avatar mg-avatar-${m.from}">${escapeHtml(authorName(m)[0].toUpperCase())}</span>`
+  }
+
   function renderMessage(m) {
-    const name = m.from === 'user' ? 'you' : m.name
     const time = m.at ? `<span class="mg-time" data-at="${m.at}" title="${new Date(m.at).toLocaleString()}">${relativeTime(m.at)}</span>` : ''
     return `<div class="mg-comment${m.ephemeral ? ' mg-comment-ephemeral' : ''}">` +
-      `<div class="mg-comment-header"><span class="mg-avatar mg-avatar-${m.from}">${escapeHtml(name[0].toUpperCase())}</span>` +
-      `<strong>${escapeHtml(name)}</strong>${time}</div>` +
+      `<div class="mg-comment-header">${avatar(m)}<strong>${escapeHtml(authorName(m))}</strong>${time}</div>` +
       `<div class="mg-md mg-comment-body">${renderMarkdown(m.text)}</div></div>`
   }
 
-  // A thread as a GitHub-style card. thread.reply holds an open reply's draft
-  // so it survives re-rendering.
-  function threadCard(thread, threadId) {
+  // A thread as a GitHub-style card, inline in the diff or in the panel. Each
+  // view collapses on its own; thread.reply holds an open reply's draft for both.
+  function threadCard(thread, view) {
+    const collapsedKey = view === 'panel' ? 'panelCollapsed' : 'collapsed'
+    const collapsed = thread[collapsedKey]
     const card = document.createElement('div')
-    card.className = 'mg-thread' + (thread.collapsed ? ' mg-thread-collapsed' : '')
-    const title = thread.target ? `Comment on line <strong>${lineLabel(thread.target)}</strong>` : 'Comment on file'
-    const code = thread.outdated
+    card.className = 'mg-thread' + (collapsed ? ' mg-thread-collapsed' : '')
+    let title
+    if (view === 'inline') {
+      title = thread.target ? `Comment on line <strong>${lineLabel(thread.target)}</strong>` : 'Comment on file'
+    } else if (thread.file) {
+      title = `<button type="button" class="mg-thread-file" data-action="jump" title="Show in diff">${escapeHtml(thread.file)}</button>` +
+        `<span>${thread.target ? 'Line ' + thread.target.anchor.line : 'File'}</span>`
+    } else {
+      title = 'General comment'
+    }
+    const code = view === 'panel' && thread.target
       ? `<pre class="mg-thread-code"><span>${thread.target.anchor.line}</span>${escapeHtml(thread.target.anchor.text)}</pre>`
       : ''
     card.innerHTML =
       '<div class="mg-thread-header">' +
-        `<button type="button" class="mg-icon-btn mg-chevron" aria-expanded="${!thread.collapsed}" title="${thread.collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
+        `<button type="button" class="mg-icon-btn mg-chevron" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
         `<span class="mg-thread-title">${title}</span>` +
-        (thread.outdated ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
+        (thread.where === 'outdated' ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
+        (thread.where === 'gone' ? '<span class="mg-label" title="The file is no longer in the diff">Not in diff</span>' : '') +
         (thread.resolved ? '<span class="mg-label">Resolved</span>' : '') +
       '</div>' +
       '<div class="mg-thread-body">' + code + thread.messages.map(renderMessage).join('') +
@@ -834,14 +902,18 @@ import { sortFileDiffs } from './file-order.js'
       '</div>' +
       `<div class="mg-thread-footer"><button type="button" class="mg-btn" data-action="resolve">${thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}</button></div>`
 
-    const rerender = () => renderThreadEl(thread)
+    const rerender = () => {
+      renderThread(thread)
+      renderPanel()
+    }
     card.querySelector('.mg-chevron').addEventListener('click', () => {
-      thread.collapsed = !thread.collapsed
+      thread[collapsedKey] = !collapsed
       rerender()
     })
     card.querySelector('[data-action="resolve"]').addEventListener('click', () => {
-      send({ type: 'resolve', thread_id: threadId, resolved: !thread.resolved })
+      send({ type: 'resolve', thread_id: thread.id, resolved: !thread.resolved })
     })
+    card.querySelector('[data-action="jump"]')?.addEventListener('click', () => showInDiff(thread))
 
     const replyEl = card.querySelector('.mg-thread-reply')
     if (thread.reply == null) {
@@ -850,7 +922,7 @@ import { sortFileDiffs } from './file-order.js'
       trigger.className = 'mg-reply-trigger'
       trigger.textContent = 'Write a reply'
       trigger.addEventListener('click', () => {
-        thread.reply = { text: '', focused: true }
+        thread.reply = { text: '', focusIn: view }
         rerender()
       })
       replyEl.append(trigger)
@@ -865,6 +937,7 @@ import { sortFileDiffs } from './file-order.js'
     const input = replyEl.querySelector('textarea')
     input.value = thread.reply.text
     input.addEventListener('input', () => { thread.reply.text = input.value })
+    input.addEventListener('focus', () => { thread.reply.focusIn = view })
     const close = () => {
       thread.reply = null
       rerender()
@@ -872,7 +945,7 @@ import { sortFileDiffs } from './file-order.js'
     const sendReply = () => {
       const text = input.value.trim()
       if (!text) return
-      send({ type: 'thread_reply', thread_id: threadId, text })
+      send({ type: 'thread_reply', thread_id: thread.id, text })
       close()
     }
     replyEl.querySelector('[data-action="reply"]').addEventListener('click', sendReply)
@@ -884,21 +957,41 @@ import { sortFileDiffs } from './file-order.js'
     return card
   }
 
-  function renderThreadEl(thread) {
-    if (!thread.el) return
-    const cell = thread.el.lastChild
-    const prev = cell.querySelector('.thread-reply-input')
-    if (prev && thread.reply) thread.reply.focused = document.activeElement === prev
-    const card = threadCard(thread, thread.el.dataset.threadId)
-    cell.replaceChildren(card)
-    const input = card.querySelector('.thread-reply-input')
-    if (input && thread.reply?.focused) input.focus()
+  // Replaces host's card, keeping the reply box focused if it was.
+  function mountCard(thread, view, host) {
+    const focused = document.activeElement?.classList.contains('thread-reply-input') && host.contains(document.activeElement)
+    const card = threadCard(thread, view)
+    host.replaceChildren(card)
+    if (focused || thread.reply?.focusIn === view) {
+      const input = card.querySelector('.thread-reply-input')
+      if (input && (focused || document.activeElement === document.body || !document.activeElement)) input.focus()
+    }
+  }
+
+  function renderThread(thread) {
+    if (thread.bubble) {
+      const fresh = bubble(thread)
+      thread.bubble.replaceWith(fresh)
+      thread.bubble = fresh
+    }
+    if (thread.el) mountCard(thread, 'inline', thread.el.lastChild)
   }
 
   function reinjectThreads() {
-    for (const threadId of Object.keys(threads)) {
-      if (threads[threadId].file) injectThread(threadId)
+    for (const thread of Object.values(threads)) placeThread(thread)
+    renderPanel()
+  }
+
+  function showInDiff(thread) {
+    if (thread.where !== 'line' && thread.where !== 'file') return
+    if (minimized && !thread.shown) {
+      thread.shown = true
+      placeThread(thread)
     }
+    thread.collapsed = false
+    renderThread(thread)
+    thread.el?.scrollIntoView({ block: 'center', behavior: 'instant' })
+    if (window.matchMedia('(max-width: 1000px)').matches) closePanel()
   }
 
   function fileTopRow(file) {
@@ -915,6 +1008,101 @@ import { sortFileDiffs } from './file-order.js'
     target.anchor = createAnchor(lines.texts, found.line)
     return lines.rows.get(found.line)
   }
+
+  // --- Comments panel ---
+
+  const panelCards = new Map()
+  let panelFilter = 'unresolved'
+  let minimized = localStorage.getItem('marginalia-minimize') === '1'
+
+  commentsToggle.insertAdjacentHTML('afterbegin', ICON_DISCUSSION)
+  minimizeToggle.innerHTML = ICON_FOLD
+  document.getElementById('comments-close').innerHTML = ICON_X
+
+  // General threads first, then threads in file tree and line order.
+  function panelOrder(a, b) {
+    if (!a.file || !b.file) return (a.file ? 1 : 0) - (b.file ? 1 : 0) || a.messages[0].at - b.messages[0].at
+    return compareTreePaths(a.file, b.file) || (a.target?.anchor.line ?? 0) - (b.target?.anchor.line ?? 0)
+  }
+
+  function renderPanel() {
+    const all = Object.values(threads).sort(panelOrder)
+    const unresolved = all.filter(t => !t.resolved)
+    commentsCount.textContent = unresolved.length || ''
+    commentsToggle.title = `${unresolved.length} unresolved conversation${unresolved.length === 1 ? '' : 's'}`
+    if (commentsPanel.classList.contains('hidden')) return
+
+    for (const seg of commentsPanel.querySelectorAll('.mg-segment')) {
+      seg.classList.toggle('selected', seg.dataset.filter === panelFilter)
+      seg.querySelector('.mg-counter').textContent = seg.dataset.filter === 'all' ? all.length : unresolved.length
+    }
+    const shown = panelFilter === 'all' ? all : unresolved
+    commentsPanel.querySelector('.mg-panel-summary').textContent =
+      all.length ? `Showing ${shown.length} of ${all.length} conversation${all.length === 1 ? '' : 's'}` : ''
+
+    const active = document.activeElement
+    const focusId = active?.classList.contains('thread-reply-input') && commentsList.contains(active)
+      ? active.closest('[data-thread-id]')?.dataset.threadId
+      : null
+    panelCards.clear()
+    commentsList.replaceChildren()
+    for (const thread of shown) {
+      const wrap = document.createElement('div')
+      wrap.dataset.threadId = thread.id
+      mountCard(thread, 'panel', wrap)
+      panelCards.set(thread.id, wrap)
+      commentsList.append(wrap)
+    }
+    if (focusId) panelCards.get(focusId)?.querySelector('.thread-reply-input')?.focus()
+    if (!shown.length) {
+      const empty = document.createElement('p')
+      empty.className = 'mg-panel-empty'
+      empty.textContent = all.length ? 'No unresolved conversations' : 'No conversations yet'
+      commentsList.append(empty)
+    }
+  }
+
+  function openPanel() {
+    if (!commentsPanel.classList.contains('hidden')) return
+    commentsPanel.classList.remove('hidden')
+    commentsToggle.setAttribute('aria-pressed', 'true')
+    localStorage.setItem('marginalia-panel', '1')
+    renderPanel()
+  }
+
+  function closePanel() {
+    commentsPanel.classList.add('hidden')
+    commentsToggle.setAttribute('aria-pressed', 'false')
+    localStorage.removeItem('marginalia-panel')
+  }
+
+  commentsToggle.addEventListener('click', () => {
+    if (commentsPanel.classList.contains('hidden')) openPanel()
+    else closePanel()
+  })
+  document.getElementById('comments-close').addEventListener('click', closePanel)
+  for (const seg of commentsPanel.querySelectorAll('.mg-segment')) {
+    seg.addEventListener('click', () => {
+      panelFilter = seg.dataset.filter
+      renderPanel()
+    })
+  }
+  if (localStorage.getItem('marginalia-panel') === '1') openPanel()
+
+  function showMinimized() {
+    minimizeToggle.setAttribute('aria-pressed', String(minimized))
+    minimizeToggle.title = minimized ? 'Show comments in the diff' : 'Minimize comments'
+  }
+
+  minimizeToggle.addEventListener('click', () => {
+    minimized = !minimized
+    if (minimized) localStorage.setItem('marginalia-minimize', '1')
+    else localStorage.removeItem('marginalia-minimize')
+    for (const thread of Object.values(threads)) thread.shown = false
+    showMinimized()
+    reinjectThreads()
+  })
+  showMinimized()
 
   // --- Permission relay ---
 
@@ -944,14 +1132,7 @@ import { sortFileDiffs } from './file-order.js'
     pendingPermission = null
   })
 
-  // --- Chat footer ---
-
-  chatToggle.addEventListener('click', (e) => {
-    if (e.target === generalInput || e.target === generalSend) return
-    chatExpanded = !chatExpanded
-    chatHistory.classList.toggle('hidden', !chatExpanded)
-    chatIndicator.textContent = chatExpanded ? '-' : '+'
-  })
+  // --- General comments ---
 
   function sendGeneral() {
     const text = generalInput.value.trim()
@@ -967,28 +1148,6 @@ import { sortFileDiffs } from './file-order.js'
       sendGeneral()
     }
   })
-
-  const MAX_CHAT_MESSAGES = 50
-
-  function addChatMessage(from, text, ephemeral) {
-    if (!ephemeral) {
-      chatHistory.querySelectorAll('.chat-ephemeral').forEach(el => el.remove())
-    }
-    const div = document.createElement('div')
-    div.className = 'chat-message chat-' + (from === 'you' ? 'you' : 'assistant') + (ephemeral ? ' chat-ephemeral' : '')
-    const content = renderMarkdown(text)
-    div.innerHTML = `<strong>${escapeHtml(from)}</strong><div class="mg-md">${content}</div>`
-    chatHistory.appendChild(div)
-    while (chatHistory.children.length > MAX_CHAT_MESSAGES) {
-      chatHistory.removeChild(chatHistory.firstChild)
-    }
-    chatHistory.scrollTop = chatHistory.scrollHeight
-    if (!chatExpanded) {
-      chatExpanded = true
-      chatHistory.classList.remove('hidden')
-      chatIndicator.textContent = '-'
-    }
-  }
 
   // --- Util ---
 
