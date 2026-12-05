@@ -366,13 +366,13 @@ body { display: flex; flex-direction: column; }
 
 /* --- Comment rows and thread cards --- */
 
-.mg-comment-row td {
+.mg-comment-row > td {
   padding: 0 !important;
   border: none !important;
   background: var(--mg-bg) !important;
 }
-.mg-comment-row td.mg-row-gutter-ins { background: var(--mg-diff-ins-gutter-bg) !important; }
-.mg-comment-row td.mg-row-gutter-del { background: var(--mg-diff-del-gutter-bg) !important; }
+.mg-comment-row > td.mg-row-gutter-ins { background: var(--mg-diff-ins-gutter-bg) !important; }
+.mg-comment-row > td.mg-row-gutter-del { background: var(--mg-diff-del-gutter-bg) !important; }
 
 .mg-thread {
   max-width: 760px;
@@ -479,18 +479,45 @@ body { display: flex; flex-direction: column; }
 }
 .comment-dismiss:hover { color: var(--mg-text); }
 
-/* Shared markdown content styles */
+/* --- Markdown --- */
 
-.mg-md { white-space: normal; line-height: 1.3; color: var(--mg-text) !important; }
-.mg-md strong { color: var(--mg-text); }
-.mg-md p { margin: 0.1em 0; }
-.mg-md ul, .mg-md ol { padding-left: 1.4em; margin: 0; line-height: 1.2; }
-.mg-md li { margin: 0; padding: 0; }
-.mg-md li > p { margin: 0; display: inline; }
-.mg-md code { background: var(--mg-surface); padding: 1px 3px; border-radius: 3px; font-family: var(--mg-mono); font-size: 13px; }
-.mg-md pre { background: var(--mg-surface); padding: 4px 6px; border-radius: 4px; overflow-x: auto; margin: 2px 0; line-height: 1.2; }
-.mg-md pre code { background: none; padding: 0; }
-
+/* Comment bodies, after GitHub's markdown-body. */
+.mg-md { font-size: 14px; line-height: 1.5; color: var(--mg-text); overflow-wrap: break-word; }
+.mg-md > :first-child { margin-top: 0; }
+.mg-md > :last-child { margin-bottom: 0; }
+.mg-md p, .mg-md ul, .mg-md ol, .mg-md blockquote, .mg-md pre, .mg-md table, .mg-md details { margin: 0 0 16px; }
+.mg-md h1, .mg-md h2, .mg-md h3, .mg-md h4, .mg-md h5, .mg-md h6 { margin: 24px 0 16px; font-weight: 600; line-height: 1.25; }
+.mg-md h1 { font-size: 2em; padding-bottom: 0.3em; border-bottom: 1px solid var(--mg-border-light); }
+.mg-md h2 { font-size: 1.5em; padding-bottom: 0.3em; border-bottom: 1px solid var(--mg-border-light); }
+.mg-md h3 { font-size: 1.25em; }
+.mg-md h4 { font-size: 1em; }
+.mg-md h5 { font-size: 0.875em; }
+.mg-md h6 { font-size: 0.85em; color: var(--mg-text-muted); }
+.mg-md strong { font-weight: 600; }
+.mg-md a { color: var(--mg-accent); text-decoration: underline; text-underline-offset: 0.2rem; }
+.mg-md ul, .mg-md ol { padding-left: 2em; }
+.mg-md ul ul, .mg-md ul ol, .mg-md ol ol, .mg-md ol ul { margin: 0; }
+.mg-md li + li, .mg-md li > p { margin-top: 0.25em; }
+.mg-md li:has(> input[type="checkbox"]) { list-style: none; }
+.mg-md li > input[type="checkbox"] { margin: 0 0.2em 0.25em -1.4em; vertical-align: middle; }
+.mg-md blockquote { padding: 0 1em; color: var(--mg-text-muted); border-left: 0.25em solid var(--mg-border); }
+.mg-md hr { height: 0.25em; margin: 24px 0; border: 0; background: var(--mg-border); }
+.mg-md code {
+  padding: 0.2em 0.4em; border-radius: 6px;
+  font-family: var(--mg-mono); font-size: 85%; white-space: break-spaces;
+  background: var(--mg-control-hover);
+}
+.mg-md pre {
+  padding: 16px; border-radius: 6px; overflow: auto;
+  font-size: 85%; line-height: 1.45;
+  background: var(--mg-surface);
+}
+.mg-md pre code { padding: 0; font-size: 100%; white-space: pre; background: transparent; }
+.mg-md table { display: block; width: max-content; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.mg-md th, .mg-md td { padding: 6px 13px; border: 1px solid var(--mg-border); }
+.mg-md th { font-weight: 600; }
+.mg-md tr:nth-child(2n) { background: var(--mg-surface); }
+.mg-md img { max-width: 100%; }
 
 /* --- Comments panel --- */
 
