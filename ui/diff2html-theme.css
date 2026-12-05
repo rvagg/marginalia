@@ -18,15 +18,19 @@
 .d2h-file-header {
   background: var(--mg-surface) !important;
   border-bottom: 1px solid var(--mg-border) !important;
-  padding: 8px 12px !important;
+  padding: 6px 8px !important;
   height: auto !important;
+  border-radius: 6px 6px 0 0 !important;
   position: sticky !important;
   top: 0 !important;
   z-index: 2 !important;
 }
 
-.d2h-file-name-wrapper { background: transparent !important; font-size: 13px !important; }
-.d2h-file-name { color: var(--mg-text) !important; font-family: var(--mg-mono) !important; font-size: 12px !important; }
+.d2h-file-name-wrapper { background: transparent !important; font-size: 13px !important; align-items: center !important; }
+/* GitHub's header shows neither a file icon nor a change badge. */
+.d2h-file-name-wrapper > .d2h-icon, .d2h-file-name-wrapper .d2h-tag { display: none !important; }
+.d2h-file-name { color: var(--mg-text) !important; font-family: var(--mg-mono) !important; font-size: 12px !important; margin-left: 4px !important; flex: 0 1 auto !important; min-width: 0 !important; }
+.d2h-file-name-wrapper { min-width: 0 !important; }
 .d2h-file-stats { font-size: 12px !important; }
 .d2h-file-collapse { display: none !important; }
 .d2h-file-diff { border: none !important; overflow: hidden !important; }
@@ -73,8 +77,8 @@
 /* Flex keeps the +/- prefix fixed while long code wraps beside it. */
 .d2h-code-line { display: flex !important; padding: 0 !important; width: 100% !important; box-sizing: border-box !important; }
 .d2h-code-line-prefix { flex: 0 0 20px !important; box-sizing: border-box !important; padding: 0 0 0 8px !important; line-height: 20px !important; }
-.d2h-code-line-ctn { flex: 1 1 auto !important; min-width: 0 !important; font-family: var(--mg-mono) !important; font-size: 12px !important; line-height: 20px !important; padding: 0 8px 0 0 !important; white-space: pre-wrap !important; word-wrap: break-word !important; overflow-wrap: break-word !important; }
-td.d2h-info .d2h-code-line { padding-left: 20px !important; }
+.d2h-code-line-ctn { flex: 1 1 auto !important; min-width: 0 !important; font-family: var(--mg-mono) !important; font-size: 12px !important; line-height: 20px !important; padding: 0 8px 0 0 !important; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
+td.d2h-info .d2h-code-line { padding-left: 20px !important; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
 [data-theme="light"] .d2h-code-line-ctn { color: var(--mg-text) !important; }
 
 /* --- Row colours: GitHub's palette ---
@@ -132,5 +136,4 @@ td.d2h-code-linenumber.d2h-info { background: var(--mg-diff-hunk-gutter-bg) !imp
 /* --- Viewed / collapsed --- */
 
 .d2h-file-wrapper.mg-collapsed .d2h-file-diff { display: none !important; }
-.d2h-file-wrapper.mg-collapsed { opacity: 0.7; }
-.d2h-file-wrapper.mg-collapsed .d2h-file-header { border-bottom: none !important; }
+.d2h-file-wrapper.mg-collapsed .d2h-file-header { border-bottom: none !important; border-radius: 6px !important; }
