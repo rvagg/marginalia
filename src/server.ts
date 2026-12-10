@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Server as HttpServer } from 'node:http'
@@ -14,6 +16,7 @@ import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
 import { ThreadLog } from './threads.js'
 import { watchParentDisconnect } from './lifecycle.js'
+import { browserUrls, isValidToken } from './access.js'
 
 const ROOT_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const { version } = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf-8'))
@@ -23,6 +26,7 @@ const DEFAULT_PORT = parseInt(process.env.MARGINALIA_PORT ?? '0', 10)
 const DEFAULT_HOST = process.env.MARGINALIA_HOST ?? '127.0.0.1'
 const DEFAULT_BASE = process.env.MARGINALIA_BASE || undefined
 const AUTO_START = process.env.MARGINALIA_AUTO_START === '1'
+const FIXED_TOKEN = process.env.MARGINALIA_TOKEN || undefined
 
 // Shared state
 
@@ -33,7 +37,8 @@ const state: WebState = {
   projectDir: process.cwd(),
   seq: 0,
   mailbox: new CommentMailbox(),
-  threads: new ThreadLog()
+  threads: new ThreadLog(),
+  token: ''
 }
 
 let serverUrl = ''
@@ -51,7 +56,7 @@ function broadcast(msg: Record<string, unknown>): void {
 
 const MAX_PORT_ATTEMPTS = 10
 
-function tryListen(port: number, host: string, attempt: number): Promise<{ server: HttpServer; url: string }> {
+function tryListen(port: number, host: string, attempt: number): Promise<{ server: HttpServer; host: string; port: number }> {
   return new Promise((resolve, reject) => {
     const server = createHttpServer(UI_DIR, state, mcp, publishComment, setBase)
 
@@ -72,12 +77,16 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ serve
       const addr = server.address()
       const boundPort = typeof addr === 'object' && addr ? addr.port : port
       const boundHost = typeof addr === 'object' && addr ? addr.address : host
-      resolve({ server, url: `http://${boundHost}:${boundPort}` })
+      resolve({ server, host: boundHost, port: boundPort })
     })
   })
 }
 
 export async function startServer(opts: { dir?: string; base?: string; port?: number; host?: string } = {}): Promise<string> {
+  if (FIXED_TOKEN !== undefined && !isValidToken(FIXED_TOKEN)) {
+    throw new Error('MARGINALIA_TOKEN must be at least 16 characters of A-Z, a-z, 0-9, _ or -')
+  }
+
   if (httpServer) {
     await stopServer()
   }
@@ -94,10 +103,11 @@ export async function startServer(opts: { dir?: string; base?: string; port?: nu
   state.base = base
   state.lastDiff = diff
   state.diffFrom = from
+  state.token = FIXED_TOKEN ?? randomBytes(18).toString('base64url')
 
   const result = await tryListen(port, host, 1)
   httpServer = result.server
-  serverUrl = result.url
+  serverUrl = browserUrls(result.host, result.port, state.token, networkInterfaces())
 
   poller = createDiffPoller({
     intervalMs: 500,
@@ -115,7 +125,8 @@ export async function startServer(opts: { dir?: string; base?: string; port?: nu
   })
   poller.start()
 
-  process.stderr.write(`marginalia: ${serverUrl}\n`)
+  // The token stays out of the client's logs.
+  process.stderr.write(`marginalia: listening on ${result.host}:${result.port}\n`)
   process.stderr.write(`marginalia: watching ${dir}${base ? ` against ${base}` : ''}\n`)
 
   return serverUrl

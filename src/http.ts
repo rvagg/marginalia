@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
 import { listBaseSuggestions } from './refs.js'
@@ -42,6 +43,8 @@ export interface WebState {
   seq: number
   mailbox: CommentMailbox
   threads: ThreadLog
+  // Grants browsers on other machines access; see access.ts.
+  token: string
 }
 
 async function serveStatic(res: ServerResponse, filePath: string): Promise<void> {
@@ -50,7 +53,8 @@ async function serveStatic(res: ServerResponse, filePath: string): Promise<void>
     const ext = filePath.substring(filePath.lastIndexOf('.'))
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
-      'Cache-Control': 'no-cache'
+      'Cache-Control': 'no-cache',
+      'Referrer-Policy': 'no-referrer'
     })
     res.end(content)
   } catch {
@@ -61,7 +65,7 @@ async function serveStatic(res: ServerResponse, filePath: string): Promise<void>
 
 function handleHttpRequest(uiDir: string, state: WebState) {
   return async (req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
+    const url = new URL(req.url ?? '/', 'http://x')
 
     if (url.pathname === '/') {
       return serveStatic(res, join(uiDir, 'index.html'))
@@ -70,6 +74,18 @@ function handleHttpRequest(uiDir: string, state: WebState) {
     const staticFile = url.pathname.replace(/^\//, '')
     if (/^[\w.-]+\.(css|js)$/.test(staticFile)) {
       return serveStatic(res, join(uiDir, staticFile))
+    }
+
+    if (url.pathname.startsWith('/api/') && checkAccess(req, state.token) === 'deny') {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('forbidden: ask the agent for the marginalia URL\n')
+      return
+    }
+
+    if (url.pathname === '/api/access') {
+      res.writeHead(204)
+      res.end()
+      return
     }
 
     if (url.pathname === '/api/diff') {
@@ -223,12 +239,15 @@ export function createHttpServer(
   setBase: SetBaseFn
 ) {
   const httpServer = createServer(handleHttpRequest(uiDir, state))
-  const wss = new WebSocketServer({ server: httpServer })
-  wss.on('connection', (ws: WebSocket) => handleWebSocketConnection(ws, state, mcp, publishComment, setBase))
-  // Swallow WSS errors that propagate from the underlying HTTP server
-  // (e.g. EADDRINUSE during listen). The HTTP server's own error handler
-  // is responsible for the actual error flow; we just need WSS to not
-  // crash the process with an unhandled 'error' event.
-  wss.on('error', () => {})
+  // The browser offers its token as a second subprotocol; only the plain one is echoed back.
+  const wss = new WebSocketServer({ noServer: true, handleProtocols: protocols => protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false })
+  // Refused before the handshake completes, so a stranger never receives init.
+  httpServer.on('upgrade', (req, socket, head) => {
+    if (checkAccess(req, state.token) === 'deny') {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, state, mcp, publishComment, setBase))
+  })
   return httpServer
 }
