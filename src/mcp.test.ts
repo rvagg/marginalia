@@ -28,6 +28,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
+    notRunning: () => 'marginalia is not running',
     isRunning: () => true
   })
   const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
@@ -93,6 +94,7 @@ test('poll_comments remains a draining fallback', async () => {
     version: 'test',
     startServer: async () => '',
     stopServer: async () => {},
+    notRunning: () => 'restarted at 14:02',
     isRunning: () => false
   })
   const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
@@ -119,6 +121,18 @@ test('poll_comments remains a draining fallback', async () => {
     assert.equal(second.content[0]?.type, 'text')
     assert.match(first.content[0]?.type === 'text' ? first.content[0].text : '', /Fallback comment/)
     assert.equal(second.content[0]?.type === 'text' ? second.content[0].text : '', '(no pending comments)')
+
+    // Without a review, tools relay why rather than a bare refusal.
+    const args: Record<string, Record<string, unknown>> = {
+      get_url: {},
+      stop: {},
+      reply: { thread_id: 't_1', message_id: 1, text: 'hi' },
+      show_context: { file: 'a.js', startLine: 1, endLine: 2 }
+    }
+    for (const [name, arguments_] of Object.entries(args)) {
+      const idle = CallToolResultSchema.parse(await client.callTool({ name, arguments: arguments_ }))
+      assert.deepEqual(idle.content, [{ type: 'text', text: 'restarted at 14:02' }], name)
+    }
   } finally {
     await client.close()
     await server.close()
@@ -139,6 +153,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
+    notRunning: () => 'marginalia is not running',
     isRunning: () => true
   })
   const client = new Client({ name: 'Claude Code', version: '1.0.0' })

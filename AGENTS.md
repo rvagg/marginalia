@@ -66,7 +66,9 @@ The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool a
 
 - `MARGINALIA_TOKEN`: token for browsers on other machines, default random per start; at least 16 base64url characters.
 
-`start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin.
+`start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A restart keeps the running review until the new diff succeeds.
+
+`src/poller.ts` polls every 500ms, or at the first step (1, 2, 5, 10, 30s) of at least three times the last diff's duration, so a large repository isn't diffed nonstop. With no browser connected it checks every 500ms. A base change polls at once. The browser status shows a slower pace, and a failing diff as an alert.
 
 ### Access
 

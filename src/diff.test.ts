@@ -140,3 +140,10 @@ test('getCurrentDiff rejects a base that is not a commit', async () => {
     await assert.rejects(() => getCurrentDiff(dir, '--output=x'), /is not a commit/)
   })
 })
+
+test('getCurrentDiff rejects a diff over 10 MB with a clear error', async () => {
+  await withRepo(async (dir) => {
+    await writeFile(join(dir, 'huge.txt'), 'x'.repeat(100).concat('\n').repeat(110_000))
+    await assert.rejects(getCurrentDiff(dir), /the diff is larger than 10 MB; review against a closer base/)
+  })
+})

@@ -2,7 +2,7 @@
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -17,6 +17,7 @@ import { CommentMailbox } from './comments.js'
 import { ThreadLog } from './threads.js'
 import { watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken } from './access.js'
+import { describeIdle, type IdleHistory } from './idle.js'
 
 const ROOT_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const { version } = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf-8'))
@@ -38,8 +39,12 @@ const state: WebState = {
   seq: 0,
   mailbox: new CommentMailbox(),
   threads: new ThreadLog(),
-  token: ''
+  token: '',
+  poll: { everyMs: 0, error: null }
 }
+
+// Tells the agent why there's no review, so it can explain rather than guess.
+const idle: IdleHistory = { processStartedAt: Date.now() }
 
 let serverUrl = ''
 let httpServer: HttpServer | null = null
@@ -82,13 +87,22 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ serve
   })
 }
 
-export async function startServer(opts: { dir?: string; base?: string; port?: number; host?: string } = {}): Promise<string> {
+type StartOptions = { dir?: string; base?: string; port?: number; host?: string }
+
+export async function startServer(opts: StartOptions = {}): Promise<string> {
+  try {
+    const url = await startReview(opts)
+    delete idle.failedStart
+    return url
+  } catch (err) {
+    idle.failedStart = { error: err instanceof Error ? err.message : String(err), at: Date.now() }
+    throw err
+  }
+}
+
+async function startReview(opts: StartOptions): Promise<string> {
   if (FIXED_TOKEN !== undefined && !isValidToken(FIXED_TOKEN)) {
     throw new Error('MARGINALIA_TOKEN must be at least 16 characters of A-Z, a-z, 0-9, _ or -')
-  }
-
-  if (httpServer) {
-    await stopServer()
   }
 
   const dir = opts.dir ?? process.cwd()
@@ -96,7 +110,13 @@ export async function startServer(opts: { dir?: string; base?: string; port?: nu
   const host = opts.host ?? DEFAULT_HOST
   const base = opts.base ?? DEFAULT_BASE
 
+  // A running review stays up until the new one's diff succeeds.
+  const diffStartedAt = Date.now()
   const { diff, from } = await getCurrentDiff(dir, base)
+  const diffSeconds = (Date.now() - diffStartedAt) / 1000
+  if (httpServer) {
+    await stopServer()
+  }
   state.mailbox.clear()
   state.threads.clear()
   state.projectDir = dir
@@ -121,15 +141,21 @@ export async function startServer(opts: { dir?: string; base?: string; port?: nu
     },
     hasClients: () => state.clients.size > 0,
     broadcast,
-    log: (msg) => { process.stderr.write(msg) }
+    log: (msg) => { process.stderr.write(msg) },
+    onStatus: (status) => {
+      state.poll = status
+      broadcast({ type: 'poll', ...status })
+    }
   })
+  state.poll = { everyMs: 500, error: null }
   poller.start()
 
   // The token stays out of the client's logs.
   process.stderr.write(`marginalia: listening on ${result.host}:${result.port}\n`)
-  process.stderr.write(`marginalia: watching ${dir}${base ? ` against ${base}` : ''}\n`)
+  process.stderr.write(`marginalia: watching ${dir}${base ? ` against ${base}` : ''}, first diff took ${diffSeconds.toFixed(1)}s\n`)
 
-  return serverUrl
+  // A slow repository explains a slow start, and slower live updates.
+  return diffSeconds >= 2 ? `${serverUrl}\n(the diff took ${diffSeconds.toFixed(1)}s; live updates will be paced to match)` : serverUrl
 }
 
 let baseRequest = 0
@@ -143,6 +169,8 @@ async function setBase(base: string | undefined): Promise<void> {
   state.lastDiff = diff
   state.diffFrom = from
   broadcast({ type: 'diff', diff, base: base ?? null })
+  // Refresh the poll status, which may report the old base's failure.
+  poller?.kick()
 }
 
 export async function stopServer(): Promise<void> {
@@ -151,6 +179,7 @@ export async function stopServer(): Promise<void> {
     poller = null
   }
   if (httpServer) {
+    idle.stopped = { dir: state.projectDir, at: Date.now() }
     for (const ws of state.clients) ws.close()
     state.clients.clear()
     await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
@@ -173,15 +202,35 @@ const { server: mcp, publishComment } = createMcpServer({
   version,
   startServer,
   stopServer,
+  notRunning: () => describeIdle(idle, Date.now()),
   isRunning: () => httpServer !== null
 })
 
 // Start
 
+// Every exit the process can observe says why in the client's log, so a
+// vanished server can be explained. Writes are synchronous: on macOS a pipe
+// write is asynchronous and would be lost to the exit that follows.
+let exitLogged = false
+function logExit(reason: string): void {
+  if (exitLogged) return
+  exitLogged = true
+  try { writeSync(2, `marginalia: exiting: ${reason}\n`) } catch {}
+}
+
 function exitOnParentDisconnect(): void {
-  watchParentDisconnect(process.stdin, process.stdout, process.stderr, () => {
+  watchParentDisconnect(process.stdin, process.stdout, process.stderr, (reason) => {
+    logExit(reason)
     void stopServer().finally(() => process.exit(0))
   })
+  // Logged, then re-raised: the handler is gone, so the default disposition kills the process as before.
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+    process.once(signal, () => {
+      logExit(signal)
+      process.kill(process.pid, signal)
+    })
+  }
+  process.on('exit', (code) => { logExit(`code ${code}`) })
 }
 
 async function main(): Promise<void> {

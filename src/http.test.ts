@@ -28,7 +28,8 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     seq: 0,
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
-    token: 'secret'
+    token: 'secret',
+    poll: { everyMs: 500, error: null }
   }
   const published: Array<Record<string, string>> = []
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
@@ -60,6 +61,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
   try {
     const a = await connect()
     const b = await connect()
+    assert.deepEqual(a.init.poll, { everyMs: 500, error: null })
     const anchor = { line: 3, text: 'x', before: [], after: [] }
     a.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 3, side: 'right', text: 'Why?', anchor }))
     const [seenByA, seenByB] = await Promise.all([a.next('thread'), b.next('thread')])
@@ -103,7 +105,8 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     seq: 0,
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
-    token: 'secret-token-1234'
+    token: 'secret-token-1234',
+    poll: { everyMs: 500, error: null }
   }
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
   const http = createHttpServer('.', state, mcp, () => {}, async () => {})

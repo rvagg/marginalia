@@ -6,6 +6,9 @@ import { promisify } from 'node:util'
 
 const execFile = promisify(execFileCb)
 
+// Past this a browser can't usefully render the diff anyway.
+const MAX_DIFF_BYTES = 10 * 1024 * 1024
+
 let emptyTreeHash: string | null = null
 
 async function getEmptyTreeHash(opts: { cwd: string }): Promise<string> {
@@ -27,10 +30,11 @@ export interface DiffResult {
  * Without `base` the diff starts at HEAD, or the empty tree before the first
  * commit. With `base` it starts at the merge-base of `base` and HEAD, as a
  * GitHub pull request does, so a commit on the current branch is used as is.
- * Rejects when `base` doesn't name a commit or shares no history with HEAD.
+ * Rejects when `base` doesn't name a commit or shares no history with HEAD,
+ * or when the diff exceeds MAX_DIFF_BYTES.
  */
 export async function getCurrentDiff(projectDir: string, base?: string): Promise<DiffResult> {
-  const opts = { cwd: projectDir, maxBuffer: 10 * 1024 * 1024 }
+  const opts = { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES }
   const from = base === undefined ? await defaultBase(opts) : await mergeBase(base, opts)
 
   // Stage everything (including untracked, respecting .gitignore) into
@@ -49,8 +53,15 @@ export async function getCurrentDiff(projectDir: string, base?: string): Promise
     await seedIndex(tmpIndex, opts)
     // A split index would write its shared part into the real git dir.
     await execFile('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
-    const { stdout } = await execFile('git', ['diff', '--cached', from], tmpOpts)
-    return { diff: stdout, from }
+    try {
+      const { stdout } = await execFile('git', ['diff', '--cached', from], tmpOpts)
+      return { diff: stdout, from }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+        throw new Error(`the diff is larger than ${MAX_DIFF_BYTES / 1024 / 1024} MB; review against a closer base`)
+      }
+      throw err
+    }
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
   }
