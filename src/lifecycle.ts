@@ -7,20 +7,20 @@ export function watchParentDisconnect(
   input: ParentInput,
   output: ParentOutput,
   errorOutput: ParentOutput,
-  onDisconnect: () => void
+  onDisconnect: (reason: string) => void
 ): void {
   let disconnected = false
-  const disconnect = () => {
+  const disconnect = (reason: string) => () => {
     if (disconnected) return
     disconnected = true
-    onDisconnect()
+    onDisconnect(reason)
   }
 
-  input.once('end', disconnect)
-  input.once('close', disconnect)
-  input.once('error', disconnect)
-  output.once('error', disconnect)
-  errorOutput.once('error', disconnect)
+  input.once('end', disconnect('parent closed stdin'))
+  input.once('close', disconnect('stdin closed'))
+  input.once('error', disconnect('stdin failed'))
+  output.once('error', disconnect('stdout failed'))
+  errorOutput.once('error', disconnect('stderr failed'))
 
-  if (input.readableEnded || input.destroyed) disconnect()
+  if (input.readableEnded || input.destroyed) disconnect('stdin already closed')()
 }

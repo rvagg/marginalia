@@ -9,6 +9,7 @@
   --mg-accent: #0969da;
   --mg-text: #1f2328;
   --mg-text-muted: #59636e;
+  --mg-danger: #d1242f;
   --mg-comment-bg: #f6f8fa;
   --mg-comment-user: #0969da;
   --mg-comment-assistant: #3fb950;
@@ -62,6 +63,7 @@
   --mg-accent: #4493f8;
   --mg-text: #f0f6fc;
   --mg-text-muted: #9198a1;
+  --mg-danger: #f85149;
   --mg-comment-bg: #161b22;
   --mg-comment-user: #58a6ff;
   --mg-comment-assistant: #3fb950;
@@ -135,7 +137,9 @@ body { display: flex; flex-direction: column; }
 #header .brand { font-weight: 600; }
 #header .sep { color: var(--mg-border); }
 #header #project-dir { color: var(--mg-text); font-size: 14px; font-weight: 400; }
-#header #status { color: var(--mg-text-muted); margin-left: auto; }
+#header #status { color: var(--mg-text-muted); margin-left: auto; min-width: 0; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A stale or refused view is worth the reviewer's attention. */
+#header #status.mg-status-alert { color: var(--mg-danger); }
 
 #base { color: var(--mg-text-muted); user-select: none; }
 #base-input {
@@ -187,6 +191,7 @@ body { display: flex; flex-direction: column; }
   #base-input { max-width: 10ch; }
   #header { gap: 4px; padding: 0 8px; }
   #header .brand, #header .sep, #header #status { display: none; }
+  #header #status.mg-status-alert { display: block; max-width: 24ch; }
   #minimize-toggle { margin-left: auto; }
 }
 

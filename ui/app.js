@@ -301,19 +301,32 @@ import { buildTree } from './file-tree.js'
     history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '') + location.hash)
   }
 
+  // A slow repository is polled less often, and a failing diff leaves the view stale: say so.
+  function setStatus(text, alert = false) {
+    statusEl.textContent = text
+    statusEl.title = text
+    statusEl.classList.toggle('mg-status-alert', alert)
+  }
+
+  function showPoll(poll) {
+    if (!poll) return
+    if (poll.error) setStatus('diff failed: ' + poll.error, true)
+    else setStatus(poll.everyMs >= 1000 ? `watching, every ${Math.round(poll.everyMs / 1000)}s` : 'watching')
+  }
+
   let ws
   function connect() {
     const token = localStorage.getItem(TOKEN_KEY)
     ws = new WebSocket('ws://' + location.host + '/', token ? ['marginalia', 'marginalia.' + token] : ['marginalia'])
-    ws.onopen = () => { statusEl.textContent = 'watching' }
+    ws.onopen = () => { setStatus('watching') }
     ws.onclose = () => {
-      statusEl.textContent = 'disconnected'
+      setStatus('disconnected')
       // A refused handshake looks like any other close; ask the server which it was.
       const token = localStorage.getItem(TOKEN_KEY)
       fetch('/api/access', token ? { headers: { Authorization: 'Bearer ' + token } } : {}).then((res) => {
         if (res.status !== 403) return
         localStorage.removeItem(TOKEN_KEY)
-        statusEl.textContent = 'not authorised: open the URL the agent gives you'
+        setStatus('not authorised: open the URL the agent gives you', true)
       }, () => {})
       setTimeout(connect, 2000)
     }
@@ -326,6 +339,10 @@ import { buildTree } from './file-tree.js'
           agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
           renderDiff(msg.diff)
           loadThreads(msg.threads ?? [])
+          showPoll(msg.poll)
+          break
+        case 'poll':
+          showPoll(msg)
           break
         case 'diff':
           if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
@@ -357,7 +374,7 @@ import { buildTree } from './file-tree.js'
           if (msg.thread.messages.at(-1)?.from === 'assistant') dismissPermission()
           break
         case 'status':
-          statusEl.textContent = msg.text
+          setStatus(msg.text)
           dismissPermission()
           break
         case 'permission':

@@ -190,7 +190,7 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - "Viewed" toggle to collapse reviewed files (auto-expands if the file changes)
 - Copy file path button
 - Permission relay for approving or denying Claude Code tool use from the browser
-- Live diff updates via 500ms polling
+- Live diff updates, polling every 500ms, or less often in a repository where a diff takes longer
 - Review against another branch, tag or commit from the header ("start marginalia against main" works too); like a pull request, the diff starts at the merge-base with HEAD
 - Usable on a phone
 

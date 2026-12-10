@@ -6,6 +6,7 @@ import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
 import { listBaseSuggestions } from './refs.js'
+import type { PollStatus } from './poller.js'
 import type { Thread, ThreadLog } from './threads.js'
 
 const MIME_TYPES: Record<string, string> = {
@@ -45,6 +46,7 @@ export interface WebState {
   threads: ThreadLog
   // Grants browsers on other machines access; see access.ts.
   token: string
+  poll: PollStatus
 }
 
 async function serveStatic(res: ServerResponse, filePath: string): Promise<void> {
@@ -226,7 +228,7 @@ function handleWebSocketConnection(
 ) {
   state.clients.add(ws)
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list() }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }

@@ -23,6 +23,8 @@ interface McpOptions {
   mailbox: CommentMailbox
   threads: ThreadLog
   version: string
+  /** Why no review is running, for the agent to relay. */
+  notRunning: () => string
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
   stopServer: () => Promise<void>
   isRunning: () => boolean
@@ -68,7 +70,7 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 }
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, isRunning } = opts
+  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -218,14 +220,14 @@ export function createMcpServer(opts: McpOptions) {
       }
       case 'stop': {
         if (!isRunning()) {
-          return { content: [{ type: 'text', text: 'marginalia is not running' }] }
+          return { content: [{ type: 'text', text: notRunning() }] }
         }
         await stopServer()
         return { content: [{ type: 'text', text: 'marginalia stopped' }] }
       }
       case 'reply': {
         if (!isRunning()) {
-          return { content: [{ type: 'text', text: 'marginalia is not running, start it first' }] }
+          return { content: [{ type: 'text', text: notRunning() }] }
         }
         const parsed = parseArgs(ReplyArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
@@ -240,13 +242,13 @@ export function createMcpServer(opts: McpOptions) {
       }
       case 'get_url': {
         if (!isRunning()) {
-          return { content: [{ type: 'text', text: 'marginalia is not running' }] }
+          return { content: [{ type: 'text', text: notRunning() }] }
         }
         return { content: [{ type: 'text', text: getUrl() }] }
       }
       case 'show_context': {
         if (!isRunning()) {
-          return { content: [{ type: 'text', text: 'marginalia is not running, start it first' }] }
+          return { content: [{ type: 'text', text: notRunning() }] }
         }
         const parsed = parseArgs(ShowContextArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }

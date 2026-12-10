@@ -117,3 +117,105 @@ test('diff poller drops a diff computed against a replaced base', async () => {
   assert.deepEqual(lastDiff, { diff: 'against staging', from: 'staging-sha' })
   assert.deepEqual(broadcasts[0], { type: 'diff', diff: 'against staging', base: 'staging' })
 })
+
+// A poller whose diffs take `costMs` on a fake clock, with pace steps small enough to wait for in real time.
+function pacedPoller(over: Partial<Parameters<typeof createDiffPoller>[0]> & { costMs: () => number, fail?: () => string | null }) {
+  let clock = 0
+  const statuses: Array<{ everyMs: number, error: string | null }> = []
+  const logs: string[] = []
+  let calls = 0
+  const poller = createDiffPoller({
+    intervalMs: 5,
+    paceStepsMs: [10, 20, 40],
+    getProjectDir: () => '.',
+    getBase: () => undefined,
+    getCurrentDiff: async () => {
+      calls++
+      clock += over.costMs()
+      const error = over.fail?.()
+      if (error) throw new Error(error)
+      return { diff: '', from: '' }
+    },
+    getLastDiff: () => ({ diff: '', from: '' }),
+    setLastDiff: () => {},
+    hasClients: () => true,
+    broadcast: () => {},
+    log: msg => { logs.push(msg) },
+    onStatus: status => { statuses.push(status) },
+    now: () => clock,
+    ...over
+  })
+  return { poller, statuses, logs, calls: () => calls }
+}
+
+test('a slow diff steps the pace, and jitter within a step reports nothing', async () => {
+  const costs = [1, 4, 5, 6, 5, 4, 6]
+  let i = 0
+  const { poller, statuses, logs, calls } = pacedPoller({ costMs: () => costs[Math.min(i++, costs.length - 1)]! })
+  poller.start()
+  await waitFor(() => calls() >= 7)
+  poller.stop()
+  // 1ms fits the fastest pace; 4 to 6ms all wait for the 20ms step (12 to 18ms targets).
+  assert.deepEqual(statuses, [{ everyMs: 20, error: null }])
+  assert.deepEqual(logs, ['marginalia: diff took 0.0s, polling every 0.0s\n'])
+})
+
+test('a slow diff is capped at the last step', async () => {
+  const { poller, statuses, calls } = pacedPoller({ costMs: () => 1000 })
+  poller.start()
+  await waitFor(() => calls() >= 1 && statuses.length > 0)
+  poller.stop()
+  assert.deepEqual(statuses, [{ everyMs: 40, error: null }])
+})
+
+test('an error is reported once until it clears, whatever temporary index it names', async () => {
+  let n = 0
+  let failing = true
+  const { poller, statuses, logs, calls } = pacedPoller({
+    costMs: () => 0,
+    fail: () => failing ? `fatal: Unable to create '/tmp/marginalia-${++n}abc/index.lock': File exists.\nmore detail` : null
+  })
+  poller.start()
+  await waitFor(() => calls() >= 3)
+  failing = false
+  await waitFor(() => statuses.length >= 2)
+  poller.stop()
+  assert.deepEqual(statuses, [
+    { everyMs: 5, error: "fatal: Unable to create '<temporary index>': File exists." },
+    { everyMs: 5, error: null }
+  ])
+  assert.equal(logs.length, 1)
+})
+
+test('a poll against a replaced base reports neither its error nor its pace', async () => {
+  let base: string | undefined = 'main'
+  const { poller, statuses, calls } = pacedPoller({
+    getBase: () => base,
+    costMs: () => 1000,
+    fail: () => {
+      if (base !== 'main') return null
+      base = 'closer'
+      return 'the diff is larger than 10 MB'
+    }
+  })
+  poller.start()
+  await waitFor(() => calls() >= 2 && statuses.length >= 1)
+  poller.stop()
+  assert.deepEqual(statuses, [{ everyMs: 40, error: null }])
+})
+
+test('without a browser the poller checks at the fastest pace, and kick polls at once', async () => {
+  let clients = false
+  const { poller, calls } = pacedPoller({ costMs: () => 1000, hasClients: () => clients })
+  poller.start()
+  await delay(20)
+  assert.equal(calls(), 0)
+  clients = true
+  // The fastest pace (5ms), not the stretched one, finds the new browser.
+  await waitFor(() => calls() === 1, 50)
+  // Now paced at 40ms; a kick doesn't wait for it.
+  await delay(5)
+  poller.kick()
+  await waitFor(() => calls() === 2, 30)
+  poller.stop()
+})
