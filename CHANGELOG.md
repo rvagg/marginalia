@@ -1,3 +1,9 @@
+## [0.3.1](https://github.com/rvagg/marginalia/compare/v0.3.0...v0.3.1) (2026-12-10)
+
+### Bug Fixes
+
+* explain a missing server and pace polling for large repos ([#82](https://github.com/rvagg/marginalia/issues/82)) ([bb8bbaa](https://github.com/rvagg/marginalia/commit/bb8bbaa6360fb1ab5167893e2d7a9adeea1c129e))
+
 ## [0.3.0](https://github.com/rvagg/marginalia/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 ### Features
