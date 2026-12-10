@@ -291,12 +291,30 @@ import { buildTree } from './file-tree.js'
 
   // --- WebSocket ---
 
+  // A token for browsers on other machines arrives once as ?t=. localStorage
+  // scopes it to this origin; the address bar drops it.
+  const TOKEN_KEY = 'marginalia-token'
+  const params = new URLSearchParams(location.search)
+  if (params.has('t')) {
+    localStorage.setItem(TOKEN_KEY, params.get('t'))
+    params.delete('t')
+    history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '') + location.hash)
+  }
+
   let ws
   function connect() {
-    ws = new WebSocket('ws://' + location.host + '/')
+    const token = localStorage.getItem(TOKEN_KEY)
+    ws = new WebSocket('ws://' + location.host + '/', token ? ['marginalia', 'marginalia.' + token] : ['marginalia'])
     ws.onopen = () => { statusEl.textContent = 'watching' }
     ws.onclose = () => {
       statusEl.textContent = 'disconnected'
+      // A refused handshake looks like any other close; ask the server which it was.
+      const token = localStorage.getItem(TOKEN_KEY)
+      fetch('/api/access', token ? { headers: { Authorization: 'Bearer ' + token } } : {}).then((res) => {
+        if (res.status !== 403) return
+        localStorage.removeItem(TOKEN_KEY)
+        statusEl.textContent = 'not authorised: open the URL the agent gives you'
+      }, () => {})
       setTimeout(connect, 2000)
     }
     ws.onmessage = (e) => {

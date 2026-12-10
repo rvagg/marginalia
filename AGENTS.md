@@ -64,7 +64,13 @@ The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool a
 - `MARGINALIA_BASE`: default diff base, default `HEAD`.
 - `MARGINALIA_AUTO_START`: set to `1` to start against the session working directory.
 
-If binding to `0.0.0.0`, report a usable browser address such as `127.0.0.1:<port>` for local access. The process must exit when its parent closes stdin.
+- `MARGINALIA_TOKEN`: token for browsers on other machines, default random per start; at least 16 base64url characters.
+
+`start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin.
+
+### Access
+
+`src/access.ts` decides every API request and WebSocket upgrade; static UI files are public. A browser request must be same-origin: any other `Sec-Fetch-Site` or a foreign `Origin` is refused, whatever else it carries. A loopback peer using a loopback hostname needs no token. Anything else needs the token, as `?t=`, `Authorization: Bearer`, or the WebSocket subprotocol `marginalia.<token>`. The page keeps the token in `localStorage`, never a cookie, which would reach every service on the host. Refuse the WebSocket at the upgrade, before `init` sends any thread. Keep the token out of stderr, which lands in client logs.
 
 ## MCP surface
 

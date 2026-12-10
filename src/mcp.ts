@@ -85,7 +85,7 @@ export function createMcpServer(opts: McpOptions) {
         'Marginalia is a live code review UI.',
         'Use the start tool to launch the review server. All parameters are optional.',
         'Do NOT guess or fill in parameters the user did not specify. Use defaults unless the user explicitly provides a directory, port, or host.',
-        'After starting, tell the user the URL so they can open it in their browser.',
+        'After starting, give the user the URLs exactly as returned: one for this machine and, when listening beyond loopback, one with a ?t= token for other machines. get_url returns them again.',
         'If the user says "start marginalia on foo/" that means dir=foo/. If they say "on 0.0.0.0" that means host=0.0.0.0. If they say "against main" that means base=main. Only set what they mention.',
         `Code review comments arrive as <channel source="marginalia" ...> through channel notifications, the ${COMMENTS_RESOURCE_URI} resource, or poll_comments.`,
         'An inline comment names its file, line and side, and code holds the text of the commented line. A comment on a range of lines also has start_line and start_side for its first line; line and side name its last, and code holds every line. side="right" is the new version: an added or unchanged line, numbered as in the working tree. side="left" is the old version: a deleted line, numbered as in HEAD, or in the commit named by base when the comment carries one, so read it there (git show <commit>:<file>), not in the working tree.',

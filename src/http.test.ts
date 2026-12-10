@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { WebSocket } from 'ws'
@@ -26,7 +27,8 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     projectDir: '.',
     seq: 0,
     mailbox: new CommentMailbox(),
-    threads: new ThreadLog()
+    threads: new ThreadLog(),
+    token: 'secret'
   }
   const published: Array<Record<string, string>> = []
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
@@ -88,6 +90,61 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.deepEqual(reloaded.init.threads.map((t: any) => [t.id, t.resolved, t.messages.length]), [['t_1', true, 1], ['t_2', false, 1], ['t_3', false, 1]])
   } finally {
     for (const ws of sockets) ws.close()
+    await new Promise<void>(resolve => http.close(() => resolve()))
+  }
+})
+
+test('strangers are refused before the WebSocket opens and the API runs', async () => {
+  const state: WebState = {
+    clients: new Set(),
+    lastDiff: '',
+    diffFrom: '',
+    projectDir: '.',
+    seq: 0,
+    mailbox: new CommentMailbox(),
+    threads: new ThreadLog(),
+    token: 'secret-token-1234'
+  }
+  const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
+  const http = createHttpServer('.', state, mcp, () => {}, async () => {})
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
+  const { port } = http.address() as AddressInfo
+  const base = `http://127.0.0.1:${port}`
+
+  // Resolves with the handshake status, and the protocol the server chose.
+  const handshake = (protocols: string[], headers: Record<string, string>) => new Promise<string>((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`, protocols, { headers })
+    ws.on('open', () => { resolve(`101 ${ws.protocol}`); ws.close() })
+    ws.on('unexpected-response', (_req, res) => resolve(String(res.statusCode)))
+    ws.on('error', () => {})
+  })
+
+  try {
+    assert.equal(await handshake(['marginalia'], { origin: 'https://evil.example' }), '403')
+    assert.equal(await handshake(['marginalia'], { origin: base }), '101 marginalia')
+    // A LAN hostname needs the token, which the server never echoes back.
+    const lan = { host: `192.168.1.5:${port}`, origin: `http://192.168.1.5:${port}` }
+    assert.equal(await handshake(['marginalia'], lan), '403')
+    assert.equal(await handshake(['marginalia', 'marginalia.wrong-token-12345'], lan), '403')
+    assert.equal(await handshake(['marginalia', 'marginalia.secret-token-1234'], lan), '101 marginalia')
+
+    state.mailbox.add({ content: 'keep me', meta: { thread_id: 't_1' } })
+    const sameSite = await fetch(`${base}/api/pending-comments`, { headers: { 'sec-fetch-site': 'same-site' } })
+    assert.equal(sameSite.status, 403)
+    assert.match(state.mailbox.read(), /keep me/)
+    const drained = await fetch(`${base}/api/pending-comments`)
+    assert.equal(drained.status, 200)
+    assert.match(await drained.text(), /keep me/)
+    assert.equal(state.mailbox.read(), '')
+
+    assert.equal((await fetch(`${base}/api/access`)).status, 204)
+    const lanStatus = (path: string, headers: Record<string, string> = {}) => new Promise<number>((resolve, reject) => {
+      request({ port, path, headers: { host: `192.168.1.5:${port}`, ...headers } }, res => { res.resume(); resolve(res.statusCode ?? 0) }).on('error', reject).end()
+    })
+    assert.equal(await lanStatus('/api/access'), 403)
+    assert.equal(await lanStatus('/api/access', { authorization: 'Bearer secret-token-1234' }), 204)
+  } finally {
+    for (const ws of state.clients) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))
   }
 })

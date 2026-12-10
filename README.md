@@ -120,7 +120,7 @@ In Codex, ask:
 
 > "start marginalia"
 
-Codex calls the `start` tool and reports the URL. When using `MARGINALIA_HOST=0.0.0.0`, open `http://127.0.0.1:3456` locally; `0.0.0.0` is the listen address, not the browser address.
+Codex calls the `start` tool and reports the URL. With `MARGINALIA_HOST=0.0.0.0` it reports `http://127.0.0.1:3456` for this machine, and an address with a token for other machines.
 
 If Codex is sandboxing local commands, allow the MCP launch command so marginalia can bind its HTTP/WebSocket port. This rule goes in `~/.codex/rules/default.rules`, not `~/.codex/config.toml`. For the local checkout example above, add:
 
@@ -162,8 +162,13 @@ The agent calls the `start` tool, picks a port, and gives you the URL. Only para
 | `MARGINALIA_HOST` | `127.0.0.1` | Default listen address (use `0.0.0.0` for remote access) |
 | `MARGINALIA_BASE` | `HEAD` | Default branch, tag or commit to review against |
 | `MARGINALIA_AUTO_START` | off | Set to `1` to start the server automatically on the session's working directory |
+| `MARGINALIA_TOKEN` | random per start | Token for browsers on other machines (16+ characters of `A-Za-z0-9_-`); set it to keep one URL across restarts |
 
-marginalia doesn't authenticate browser connections yet. Anyone who can reach its port can read the diff and the conversation, comment to the agent, and answer its permission prompts. Keep the default `127.0.0.1` unless you trust everything on your network.
+### Access
+
+A browser on the same machine needs no token: marginalia accepts `localhost` and loopback addresses, and refuses requests from other web pages, including pages on other ports of this machine. A browser on another machine needs the token, which `start` and `get_url` include in the URL they report, as `?t=...`. The page keeps it in that origin's local storage and removes it from the address bar, so the plain URL keeps working in that browser until marginalia restarts with a new token. Scripts can send it as `?t=` or `Authorization: Bearer`.
+
+Anyone with the token can read the diff and the conversation, comment to the agent, and answer its permission prompts. marginalia serves plain HTTP, so on a network you don't trust, keep the default `127.0.0.1` and reach it through an SSH tunnel (`ssh -L 3456:127.0.0.1:3456 host`), which needs no token.
 
 ## Multiple sessions
 
