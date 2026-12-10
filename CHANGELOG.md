@@ -1,3 +1,9 @@
+## [0.3.0](https://github.com/rvagg/marginalia/compare/v0.2.0...v0.3.0) (2026-12-10)
+
+### Features
+
+* require a token for browsers on other machines ([#80](https://github.com/rvagg/marginalia/issues/80)) ([69bbe42](https://github.com/rvagg/marginalia/commit/69bbe427be7f8bf6616118d851f94d607409ab7e)), closes [#59](https://github.com/rvagg/marginalia/issues/59)
+
 ## [0.2.0](https://github.com/rvagg/marginalia/compare/v0.1.2...v0.2.0) (2026-12-05)
 
 ### Features
