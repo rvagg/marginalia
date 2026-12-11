@@ -1,3 +1,9 @@
+## [0.4.0](https://github.com/rvagg/marginalia/compare/v0.3.2...v0.4.0) (2026-12-11)
+
+### Features
+
+* keep unsent comments and show when the review is gone ([#85](https://github.com/rvagg/marginalia/issues/85)) ([9ee608a](https://github.com/rvagg/marginalia/commit/9ee608ad4b802624cd2e796e5cbd2d569d2a9e84)), closes [#64](https://github.com/rvagg/marginalia/issues/64) [#65](https://github.com/rvagg/marginalia/issues/65)
+
 ## [0.3.2](https://github.com/rvagg/marginalia/compare/v0.3.1...v0.3.2) (2026-12-11)
 
 ### Bug Fixes
