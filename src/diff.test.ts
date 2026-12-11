@@ -17,7 +17,7 @@ async function withRepo(fn: (dir: string) => Promise<void>): Promise<void> {
     await execFile('git', ['config', 'user.name', 'Marginalia Test'], { cwd: dir })
     await fn(dir)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
 }
 
@@ -56,7 +56,7 @@ test('getCurrentDiff rejects outside a git repository', async () => {
   try {
     await assert.rejects(() => getCurrentDiff(dir))
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
 })
 

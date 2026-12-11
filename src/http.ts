@@ -6,6 +6,8 @@ import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
 import { listBaseSuggestions } from './refs.js'
+import { vendorFile } from './vendor.js'
+import { MAX_DIFF_BYTES } from './diff.js'
 import type { PollStatus } from './poller.js'
 import type { Thread, ThreadLog } from './threads.js'
 
@@ -22,6 +24,11 @@ const MIME_TYPES: Record<string, string> = {
 const MAX_CODE_ATTR = 1000
 
 const MAX_CLIENT_ID = 64
+// A comment reaches the agent's context and every tab; the page applies the same cap.
+const MAX_COMMENT_BYTES = 64 * 1024
+// A comment's anchor carries its line and context, which can be most of the
+// largest diff served; a frame beyond this closes the connection.
+const MAX_FRAME_BYTES = MAX_DIFF_BYTES + 1024 * 1024
 const MAX_RECEIVED = 1000
 
 interface Anchor { line: number, text: string, before: string[], after: string[] }
@@ -56,6 +63,19 @@ export interface WebState {
   received: Set<string>
 }
 
+// The page talks only to this server: comment Markdown can't load or send
+// anything elsewhere. Inline styles stay, as diff2html and the page set them.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'"
+].join('; ')
+
 async function serveStatic(res: ServerResponse, filePath: string): Promise<void> {
   try {
     const content = await readFile(filePath)
@@ -63,7 +83,8 @@ async function serveStatic(res: ServerResponse, filePath: string): Promise<void>
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
       'Cache-Control': 'no-cache',
-      'Referrer-Policy': 'no-referrer'
+      'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': CONTENT_SECURITY_POLICY
     })
     res.end(content)
   } catch {
@@ -79,6 +100,9 @@ function handleHttpRequest(uiDir: string, state: WebState) {
     if (url.pathname === '/') {
       return serveStatic(res, join(uiDir, 'index.html'))
     }
+
+    const vendor = url.pathname.startsWith('/vendor/') && vendorFile(url.pathname.slice('/vendor/'.length))
+    if (vendor) return serveStatic(res, vendor)
 
     const staticFile = url.pathname.replace(/^\//, '')
     if (/^[\w.-]+\.(css|js)$/.test(staticFile)) {
@@ -127,6 +151,7 @@ export type SetBaseFn = (base: string | undefined) => Promise<void>
 
 // A reviewer's comment, reply or general comment. Returns why it was refused, if it was.
 function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<string, unknown>): string | undefined {
+  if (Buffer.byteLength(String(msg.text)) > MAX_COMMENT_BYTES) return `the comment is over ${MAX_COMMENT_BYTES / 1024} KB`
   switch (msg.type) {
     case 'comment': {
       const threadId = `t_${++state.seq}`
@@ -212,6 +237,10 @@ function handleWebSocketMessage(
       ws.send(JSON.stringify({ type: 'ack', client_id: clientId, ...(error && { error }) }))
       break
     }
+    // Lets the page notice a connection that died while it had nothing to send.
+    case 'ping':
+      ws.send(JSON.stringify({ type: 'pong' }))
+      break
     // The reviewer's own housekeeping: the agent is not told.
     case 'resolve': {
       const thread = state.threads.setResolved(String(msg.thread_id), msg.resolved === true)
@@ -273,7 +302,7 @@ export function createHttpServer(
 ) {
   const httpServer = createServer(handleHttpRequest(uiDir, state))
   // The browser offers its token as a second subprotocol; only the plain one is echoed back.
-  const wss = new WebSocketServer({ noServer: true, handleProtocols: protocols => protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, handleProtocols: protocols => protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false })
   // Refused before the handshake completes, so a stranger never receives init.
   httpServer.on('upgrade', (req, socket, head) => {
     if (checkAccess(req, state.token) === 'deny') {

@@ -104,6 +104,13 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     a.ws.send(JSON.stringify({ type: 'thread_reply', thread_id: 't_99', text: 'Lost?', client_id: 'c2' }))
     assert.deepEqual(await a.next('ack'), { type: 'ack', client_id: 'c2', error: "this thread isn't in the current review" })
     assert.equal(published.length, 4)
+
+    a.ws.send(JSON.stringify({ type: 'general', text: 'x'.repeat(64 * 1024 + 1), client_id: 'c3' }))
+    assert.deepEqual(await a.next('ack'), { type: 'ack', client_id: 'c3', error: 'the comment is over 64 KB' })
+    assert.equal(published.length, 4)
+
+    a.ws.send(JSON.stringify({ type: 'ping' }))
+    await a.next('pong')
   } finally {
     for (const ws of sockets) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))
@@ -162,6 +169,14 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     })
     assert.equal(await lanStatus('/api/access'), 403)
     assert.equal(await lanStatus('/api/access', { authorization: 'Bearer secret-token-1234' }), 204)
+
+    // Libraries come from the installed packages, and only the listed files.
+    const vendor = await fetch(`${base}/vendor/marked.umd.js`)
+    assert.equal(vendor.status, 200)
+    assert.match(await vendor.text(), /marked/)
+    assert.match(vendor.headers.get('content-security-policy') ?? '', /img-src 'self' data:/)
+    assert.equal((await fetch(`${base}/vendor/package.json`)).status, 404)
+    assert.equal((await fetch(`${base}/vendor/..%2Fpackage.json`)).status, 404)
   } finally {
     for (const ws of state.clients) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))

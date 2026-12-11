@@ -26,6 +26,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "diff2html": "3.8.1",
+    "highlight.js": "11.12.0",
+    "marked": "18.4.0",
     "ws": "^8.21.1",
     "zod": "^4.4.3"
   },

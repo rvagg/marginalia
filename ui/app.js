@@ -476,22 +476,51 @@ import { buildTree } from './file-tree.js'
     return [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('')
   }
 
+  // The server's cap on a comment's text, checked here so the reviewer hears at once.
+  const MAX_COMMENT_BYTES = 64 * 1024
+
   // Before init, an open socket may belong to a different review.
   function transmit(entry) {
+    const msg = { ...entry.compose(entry.text), client_id: entry.id }
+    if (new TextEncoder().encode(msg.text).length > MAX_COMMENT_BYTES) {
+      return settle(entry, 'failed', `the comment is over ${MAX_COMMENT_BYTES / 1024} KB`)
+    }
     if (!ready || ws?.readyState !== WebSocket.OPEN) return settle(entry, 'unconfirmed')
     entry.state = 'sending'
     entry.error = null
-    ws.send(JSON.stringify({ ...entry.compose(entry.text), client_id: entry.id }))
+    ws.send(JSON.stringify(msg))
     entry.view(entry)
+    awaitReply(() => entry.state !== 'sending')
+  }
+
+  // Drops the connection when answered() stays false and the socket stays
+  // silent for ACK_TIMEOUT_MS. A busy or throttled page runs this late; the
+  // reply may be queued behind it, so it waits again rather than drop.
+  function awaitReply(answered) {
     const socket = ws
+    let due = Date.now() + ACK_TIMEOUT_MS
     const check = () => {
-      if (entry.state !== 'sending' || ws !== socket) return
+      if (answered() || ws !== socket) return
+      const late = Date.now() - due > 1000
       const quiet = Date.now() - lastHeard
-      if (quiet < ACK_TIMEOUT_MS) setTimeout(check, ACK_TIMEOUT_MS - quiet)
-      else dropConnection()
+      if (late || quiet < ACK_TIMEOUT_MS) {
+        due = Date.now() + ACK_TIMEOUT_MS
+        setTimeout(check, ACK_TIMEOUT_MS)
+      } else {
+        dropConnection()
+      }
     }
     setTimeout(check, ACK_TIMEOUT_MS)
   }
+
+  // A connection that dies while nothing is being sent shows within a ping.
+  const PING_MS = 30000
+  setInterval(() => {
+    if (!ready || ws.readyState !== WebSocket.OPEN) return
+    const sentAt = Date.now()
+    ws.send(JSON.stringify({ type: 'ping' }))
+    awaitReply(() => lastHeard >= sentAt)
+  }, PING_MS)
 
   function settle(entry, state, error = null) {
     entry.state = state
@@ -632,7 +661,6 @@ import { buildTree } from './file-tree.js'
     const openInputs = saveOpenInputs()
 
     diff2htmlUi.draw()
-    diff2htmlUi.highlightCode()
     groupChangeRuns()
     indexDiff()
 
@@ -1352,11 +1380,26 @@ import { buildTree } from './file-tree.js'
     const safe = (url) => {
       try { return SAFE_PROTOCOLS.has(new URL(url, location.href).protocol) } catch { return false }
     }
-    for (const a of template.content.querySelectorAll('a[href]')) {
-      if (!safe(a.getAttribute('href'))) a.replaceWith(...a.childNodes)
-    }
+    // An image is a link to it, so nothing loads until the reviewer asks.
     for (const img of template.content.querySelectorAll('img')) {
-      if (!safe(img.getAttribute('src') ?? '')) img.replaceWith(img.getAttribute('alt') ?? '')
+      const label = 'Image: ' + (img.getAttribute('alt') || 'untitled')
+      const src = img.getAttribute('src')
+      if (!src) {
+        img.replaceWith(label)
+        continue
+      }
+      const link = document.createElement('a')
+      link.href = src
+      link.textContent = label
+      img.replaceWith(link)
+    }
+    for (const a of template.content.querySelectorAll('a[href]')) {
+      if (!safe(a.getAttribute('href'))) {
+        a.replaceWith(...a.childNodes)
+        continue
+      }
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
     }
     return template.innerHTML
   }

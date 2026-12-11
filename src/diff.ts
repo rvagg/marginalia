@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 const execFile = promisify(execFileCb)
 
 // Past this a browser can't usefully render the diff anyway.
-const MAX_DIFF_BYTES = 10 * 1024 * 1024
+export const MAX_DIFF_BYTES = 10 * 1024 * 1024
 
 let emptyTreeHash: string | null = null
 
