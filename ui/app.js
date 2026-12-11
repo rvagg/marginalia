@@ -78,6 +78,8 @@ import { buildTree } from './file-tree.js'
   const minimizeToggle = document.getElementById('minimize-toggle')
   const generalInput = document.getElementById('general-input')
   const generalSend = document.getElementById('general-send')
+  const unsentBtn = document.getElementById('unsent')
+  const chatToggle = document.getElementById('chat-toggle')
   const baseInput = document.getElementById('base-input')
   const baseSuggestions = document.getElementById('base-suggestions')
   const basePick = document.getElementById('base-pick')
@@ -315,83 +317,269 @@ import { buildTree } from './file-tree.js'
   }
 
   let ws
+  // The review this page is showing; another one means its threads are gone.
+  let instance = null
+  // Set once this socket's init names the review a submission would reach.
+  let ready = false
+  let disconnectedAt = null
+  // When the page last handled a message; a long render mustn't pass for a dead socket.
+  let lastHeard = 0
+  // A review that stays away this long has most likely stopped for good.
+  const GONE_MS = 10000
+  const CONNECT_TIMEOUT_MS = 5000
+
   function connect() {
     const token = localStorage.getItem(TOKEN_KEY)
     ws = new WebSocket('ws://' + location.host + '/', token ? ['marginalia', 'marginalia.' + token] : ['marginalia'])
-    ws.onopen = () => { setStatus('watching') }
-    ws.onclose = () => {
-      setStatus('disconnected')
-      // A refused handshake looks like any other close; ask the server which it was.
-      const token = localStorage.getItem(TOKEN_KEY)
-      fetch('/api/access', token ? { headers: { Authorization: 'Bearer ' + token } } : {}).then((res) => {
-        if (res.status !== 403) return
-        localStorage.removeItem(TOKEN_KEY)
-        setStatus('not authorised: open the URL the agent gives you', true)
-      }, () => {})
-      setTimeout(connect, 2000)
+    // A frozen server accepts the connection and never answers.
+    const socket = ws
+    setTimeout(() => {
+      if (ws === socket && socket.readyState === WebSocket.CONNECTING) dropConnection()
+    }, CONNECT_TIMEOUT_MS)
+    ws.onopen = () => {
+      disconnectedAt = null
+      document.body.classList.remove('mg-offline')
+      setStatus('watching')
     }
+    ws.onclose = disconnected
     ws.onmessage = (e) => {
-      const msg = JSON.parse(e.data)
-      switch (msg.type) {
-        case 'init':
-          projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
-          showBase(msg.base ?? null)
-          agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
-          renderDiff(msg.diff)
-          loadThreads(msg.threads ?? [])
-          showPoll(msg.poll)
-          break
-        case 'poll':
-          showPoll(msg)
-          break
-        case 'diff':
-          if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
-          renderDiff(msg.diff)
-          dismissPermission()
-          break
-        case 'base_suggestions':
-          showBaseSuggestions(msg.suggestions)
-          if (pickPending) {
-            pickPending = false
-            // Browsers without a datalist picker still leave the input focused.
-            try { baseInput.showPicker() } catch {}
-          }
-          break
-        case 'base_error':
-          showBaseError(msg.error)
-          break
-        case 'permission_dismiss':
-          dismissPermission()
-          break
-        case 'reply':
-          showReply(msg.thread_id, msg.text, msg.ephemeral)
-          dismissPermission()
-          break
-        case 'thread':
-          applyThread(msg.thread)
-          // The agent moving on means its prompt was answered elsewhere; the
-          // reviewer's own comments say nothing about it.
-          if (msg.thread.messages.at(-1)?.from === 'assistant') dismissPermission()
-          break
-        case 'status':
-          setStatus(msg.text)
-          dismissPermission()
-          break
-        case 'permission':
-          showPermission(msg)
-          break
-        case 'context':
-          addContextSnippet(msg)
-          break
+      lastHeard = Date.now()
+      handleMessage(JSON.parse(e.data))
+      lastHeard = Date.now()
+    }
+  }
+
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case 'init': {
+        const restarted = instance !== null && msg.instance !== instance
+        instance = msg.instance
+        if (restarted) forgetThreads()
+        projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
+        showBase(msg.base ?? null)
+        agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
+        renderDiff(msg.diff)
+        loadThreads(msg.threads ?? [])
+        showPoll(msg.poll)
+        ready = true
+        resendUnsent(restarted)
+        break
       }
+      case 'ack': {
+        const entry = outbox.get(msg.client_id)
+        if (entry) settle(entry, msg.error ? 'failed' : 'sent', msg.error)
+        break
+      }
+      case 'poll':
+        showPoll(msg)
+        break
+      case 'diff':
+        if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
+        renderDiff(msg.diff)
+        dismissPermission()
+        break
+      case 'base_suggestions':
+        showBaseSuggestions(msg.suggestions)
+        if (pickPending) {
+          pickPending = false
+          // Browsers without a datalist picker still leave the input focused.
+          try { baseInput.showPicker() } catch {}
+        }
+        break
+      case 'base_error':
+        showBaseError(msg.error)
+        break
+      case 'permission_dismiss':
+        dismissPermission()
+        break
+      case 'reply':
+        showReply(msg.thread_id, msg.text, msg.ephemeral)
+        dismissPermission()
+        break
+      case 'thread':
+        applyThread(msg.thread)
+        // The agent moving on means its prompt was answered elsewhere; the
+        // reviewer's own comments say nothing about it.
+        if (msg.thread.messages.at(-1)?.from === 'assistant') dismissPermission()
+        break
+      case 'status':
+        setStatus(msg.text)
+        dismissPermission()
+        break
+      case 'permission':
+        showPermission(msg)
+        break
+      case 'context':
+        addContextSnippet(msg)
+        break
     }
   }
   connect()
 
+  function disconnected() {
+    ready = false
+    disconnectedAt ??= Date.now()
+    document.body.classList.add('mg-offline')
+    for (const entry of outbox.values()) {
+      if (entry.state === 'sending') settle(entry, 'unconfirmed')
+    }
+    const gone = Date.now() - disconnectedAt >= GONE_MS
+    setStatus(gone ? 'disconnected: ask the agent for a new URL' : 'disconnected, retrying', true)
+    // A refused handshake looks like any other close; ask the server which it was.
+    const token = localStorage.getItem(TOKEN_KEY)
+    fetch('/api/access', token ? { headers: { Authorization: 'Bearer ' + token } } : {}).then((res) => {
+      if (res.status !== 403) return
+      localStorage.removeItem(TOKEN_KEY)
+      setStatus('not authorised: open the URL the agent gives you', true)
+    }, () => {})
+    setTimeout(connect, 2000)
+  }
+
+  // A socket that went quiet, as after the computer sleeps, may never close by itself.
+  function dropConnection() {
+    ws.onopen = null
+    ws.onclose = null
+    ws.onmessage = null
+    ws.close()
+    disconnected()
+  }
+
+  // Housekeeping that the reviewer can simply redo; comments go through submit().
   function send(msg) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg))
     }
+  }
+
+  // --- Submissions ---
+
+  // A comment, reply or general comment stays in its box until the server
+  // acknowledges it. A connection lost meanwhile leaves the outcome unknown:
+  // the server may have it. The box then stays locked, and sending again
+  // reuses the client_id, which the server handles once. Only a refusal or a
+  // restarted review frees the text for editing and a new submission.
+  const ACK_TIMEOUT_MS = 5000
+  // client_id -> { id, text, compose, label, view, state, error }; state is
+  // 'sending', 'unconfirmed', 'failed' or 'sent'.
+  const outbox = new Map()
+
+  // compose(text) builds the message; view(entry) shows its progress in its box.
+  function submit(text, compose, label, view) {
+    const entry = { id: newClientId(), text, compose, label, view, state: 'sending', error: null }
+    outbox.set(entry.id, entry)
+    // After the caller has kept the id, so its view recognises the entry.
+    queueMicrotask(() => transmit(entry))
+    return entry.id
+  }
+
+  function newClientId() {
+    return [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+
+  // Before init, an open socket may belong to a different review.
+  function transmit(entry) {
+    if (!ready || ws?.readyState !== WebSocket.OPEN) return settle(entry, 'unconfirmed')
+    entry.state = 'sending'
+    entry.error = null
+    ws.send(JSON.stringify({ ...entry.compose(entry.text), client_id: entry.id }))
+    entry.view(entry)
+    const socket = ws
+    const check = () => {
+      if (entry.state !== 'sending' || ws !== socket) return
+      const quiet = Date.now() - lastHeard
+      if (quiet < ACK_TIMEOUT_MS) setTimeout(check, ACK_TIMEOUT_MS - quiet)
+      else dropConnection()
+    }
+    setTimeout(check, ACK_TIMEOUT_MS)
+  }
+
+  function settle(entry, state, error = null) {
+    entry.state = state
+    entry.error = error
+    if (state === 'sent') {
+      outbox.delete(entry.id)
+      heldDrafts = heldDrafts.filter((draft) => draft.pending !== entry.id)
+    }
+    entry.view(entry)
+    showUnsent()
+  }
+
+  function discard(id) {
+    if (outbox.delete(id)) showUnsent()
+  }
+
+  // Sends a box's text, or its unconfirmed submission again under the same id.
+  // Returns the id the box should keep.
+  function submitFrom(pending, text, compose, label, view) {
+    const entry = outbox.get(pending)
+    if (entry?.state === 'unconfirmed') {
+      transmit(entry)
+      return pending
+    }
+    if (entry?.state === 'sending') return pending
+    discard(pending)
+    return submit(text, compose, label, view)
+  }
+
+  // An edit after a refusal is what a copy should carry; emptied, it's abandoned.
+  function revise(id, text) {
+    const entry = outbox.get(id)
+    if (entry?.state !== 'failed') return
+    if (text) entry.text = text
+    else discard(id)
+  }
+
+  function resendUnsent(restarted) {
+    for (const entry of outbox.values()) {
+      if (entry.state !== 'unconfirmed') continue
+      if (restarted) settle(entry, 'failed', 'the review restarted')
+      else transmit(entry)
+    }
+  }
+
+  // Shows a submission's progress in its box; returns { locked, busy }: the
+  // text can't change while the server may have it, and can't be sent while in flight.
+  function showSendState(box, entry) {
+    const el = box.querySelector('.mg-send-state')
+    const state = entry?.state
+    el.textContent = state === 'sending' ? 'Sending...'
+      : state === 'unconfirmed' ? 'Not confirmed: disconnected'
+        : state === 'failed' ? 'Not sent: ' + entry.error : ''
+    el.classList.toggle('mg-send-failed', state === 'unconfirmed' || state === 'failed')
+    return { locked: state === 'sending' || state === 'unconfirmed', busy: state === 'sending' }
+  }
+
+  function showUnsent() {
+    const count = [...outbox.values()].filter((entry) => entry.state !== 'sending').length
+    unsentBtn.textContent = `Copy unsent (${count})`
+    unsentBtn.classList.toggle('hidden', count === 0)
+  }
+
+  unsentBtn.addEventListener('click', () => {
+    const text = [...outbox.values()]
+      .filter((entry) => entry.state !== 'sending')
+      .map((entry) => `${entry.label}:\n\n${entry.text}`)
+      .join('\n\n---\n\n')
+    copyToClipboard(text).then(() => {
+      unsentBtn.textContent = 'Copied'
+      setTimeout(showUnsent, 1500)
+    }, () => {})
+  })
+
+  // Thread ids are only unique within a review. An unsent reply draft goes
+  // to the outbox, so it can still be copied.
+  function forgetThreads() {
+    for (const [id, thread] of Object.entries(threads)) {
+      const text = thread.reply?.text.trim()
+      if (text && !outbox.has(thread.reply.pending)) {
+        const entry = { id: newClientId(), text, compose: null, label: replyLabel(thread), view: () => {}, state: 'failed', error: 'the review restarted' }
+        outbox.set(entry.id, entry)
+      }
+      thread.el?.remove()
+      thread.bubble?.remove()
+      delete threads[id]
+    }
+    showUnsent()
   }
 
   // --- Diff Rendering ---
@@ -669,7 +857,8 @@ import { buildTree } from './file-tree.js'
         target: input.target,
         text: textarea.value,
         focused: document.activeElement === textarea,
-        selection: [textarea.selectionStart, textarea.selectionEnd]
+        selection: [textarea.selectionStart, textarea.selectionEnd],
+        pending: input.pending
       })
     })
     return inputs
@@ -695,6 +884,7 @@ import { buildTree } from './file-tree.js'
         if (target) inputRow.markChanged()
       }
       inputRow.restore(text, focused, selection)
+      if (draft.pending) inputRow.bind(draft.pending)
     }
   }
 
@@ -801,6 +991,14 @@ import { buildTree } from './file-tree.js'
     return target.start ? `lines <strong>${label(target.start)}</strong> to <strong>${label(target)}</strong>` : `line <strong>${label(target)}</strong>`
   }
 
+  function plainLineLabel(target) {
+    return lineLabel(target).replace(/<\/?strong>/g, '')
+  }
+
+  function replyLabel(thread) {
+    return 'Reply on ' + (thread.file ? thread.file + (thread.target ? ', ' + plainLineLabel(thread.target) : '') : 'a general comment')
+  }
+
   function createCommentInputRow(file, target) {
     const isFileLevel = !target
     const { tr, gutter, cell } = commentRow('comment-input-row')
@@ -817,6 +1015,7 @@ import { buildTree } from './file-tree.js'
           <textarea class="mg-textarea" rows="4" placeholder="${isFileLevel ? 'Comment on this file' : 'Leave a comment'}"></textarea>
           <div class="mg-md mg-preview hidden"></div>
           <div class="comment-input-actions">
+            <span class="mg-send-state" role="status"></span>
             <button type="button" class="mg-btn" data-action="cancel">Cancel</button>
             <button type="button" class="mg-btn mg-btn-primary" data-action="submit">Comment</button>
           </div>
@@ -826,34 +1025,52 @@ import { buildTree } from './file-tree.js'
 
     const textarea = cell.querySelector('textarea')
     const preview = cell.querySelector('.mg-preview')
-    commentInputs.set(tr, { file, target, textarea })
+    const submitBtn = cell.querySelector('[data-action="submit"]')
+    // pending: the client_id of this box's submission, until the server has it.
+    const input = { file, target, textarea, pending: null }
+    commentInputs.set(tr, input)
     let onCleanup = null
     // Set when the commented line changed or left the diff; its line number
     // no longer names that code, so the comment goes to the file instead.
     let changed = false
 
     function cleanup() {
+      discard(input.pending)
       tr.remove()
       if (onCleanup) onCleanup()
     }
 
-    function submit() {
-      const text = textarea.value.trim()
-      if (!text) return
-      if (isFileLevel) {
-        send({ type: 'comment', file, line: 0, side: 'right', text })
-      } else if (changed) {
+    function compose(text) {
+      if (isFileLevel) return { type: 'comment', file, line: 0, side: 'right', text }
+      if (changed) {
         const where = target.start ? `former lines ${target.start.anchor.line} to ${target.anchor.line}` : `former line ${target.anchor.line}`
         const quoted = `On ${where}:\n\n\`\`\`\n${target.code ?? target.anchor.text}\n\`\`\`\n\n${text}`
-        send({ type: 'comment', file, line: 0, side: 'right', text: quoted })
-      } else {
-        send({
-          type: 'comment', file, line: target.anchor.line, side: target.side, text, anchor: target.anchor,
-          ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
-        })
+        return { type: 'comment', file, line: 0, side: 'right', text: quoted }
       }
-      cleanup()
+      return {
+        type: 'comment', file, line: target.anchor.line, side: target.side, text, anchor: target.anchor,
+        ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
+      }
     }
+
+    function show(entry) {
+      if (entry.state === 'sent') return cleanup()
+      const { locked, busy } = showSendState(cell, entry)
+      textarea.readOnly = locked
+      submitBtn.disabled = busy
+    }
+
+    function submitComment() {
+      const text = textarea.value.trim()
+      if (!text) return
+      const label = file + (isFileLevel ? '' : ', ' + plainLineLabel(target))
+      input.pending = submitFrom(input.pending, text, compose, label, show)
+    }
+
+    textarea.addEventListener('input', () => {
+      revise(input.pending, textarea.value.trim())
+      showSendState(cell, outbox.get(input.pending))
+    })
 
     function showTab(tab) {
       for (const t of cell.querySelectorAll('.mg-tab')) t.classList.toggle('selected', t.dataset.tab === tab)
@@ -866,11 +1083,11 @@ import { buildTree } from './file-tree.js'
     for (const t of cell.querySelectorAll('.mg-tab')) t.addEventListener('click', () => showTab(t.dataset.tab))
 
     textarea.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitComment() }
       if (e.key === 'Escape') cleanup()
     })
 
-    cell.querySelector('[data-action="submit"]').addEventListener('click', submit)
+    submitBtn.addEventListener('click', submitComment)
     cell.querySelector('[data-action="cancel"]').addEventListener('click', cleanup)
 
     return {
@@ -890,6 +1107,15 @@ import { buildTree } from './file-tree.js'
         if (!focused) return
         textarea.focus()
         textarea.setSelectionRange(start, end)
+      },
+      // Takes over a submission made from this box before a re-render.
+      bind(pending) {
+        const entry = outbox.get(pending)
+        if (!entry) return
+        input.pending = pending
+        entry.compose = compose
+        entry.view = show
+        show(entry)
       },
       set onCleanup(fn) { onCleanup = fn }
     }
@@ -1243,29 +1469,40 @@ import { buildTree } from './file-tree.js'
 
     replyEl.innerHTML = '<textarea rows="3" class="mg-textarea thread-reply-input" placeholder="Write a reply"></textarea>' +
       '<div class="comment-input-actions">' +
+        '<span class="mg-send-state" role="status"></span>' +
         '<button type="button" class="mg-btn" data-action="cancel">Cancel</button>' +
         '<button type="button" class="mg-btn mg-btn-primary" data-action="reply">Reply</button>' +
       '</div>'
     const input = replyEl.querySelector('textarea')
+    const replyBtn = replyEl.querySelector('[data-action="reply"]')
     input.value = thread.reply.text
+    const { locked, busy } = showSendState(replyEl, outbox.get(thread.reply.pending))
+    input.readOnly = locked
+    replyBtn.disabled = busy
     // A re-render rebuilds the box; the caret goes back where it was.
     const keep = () => {
       if (!thread.reply) return
       thread.reply.text = input.value
       thread.reply.caret = [input.selectionStart, input.selectionEnd]
+      revise(thread.reply.pending, input.value.trim())
+      showSendState(replyEl, outbox.get(thread.reply.pending))
     }
     for (const type of ['input', 'keyup', 'mouseup', 'select']) input.addEventListener(type, keep)
     const close = () => {
+      discard(thread.reply?.pending)
       thread.reply = null
       rerender()
     }
     const sendReply = () => {
       const text = input.value.trim()
       if (!text) return
-      send({ type: 'thread_reply', thread_id: thread.id, text })
-      close()
+      const compose = (t) => ({ type: 'thread_reply', thread_id: thread.id, text: t })
+      thread.reply.pending = submitFrom(thread.reply.pending, text, compose, replyLabel(thread), (entry) => {
+        if (entry.state === 'sent' && thread.reply?.pending === entry.id) thread.reply = null
+        rerender()
+      })
     }
-    replyEl.querySelector('[data-action="reply"]').addEventListener('click', sendReply)
+    replyBtn.addEventListener('click', sendReply)
     replyEl.querySelector('[data-action="cancel"]').addEventListener('click', close)
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendReply() }
@@ -1457,12 +1694,35 @@ import { buildTree } from './file-tree.js'
 
   // --- General comments ---
 
+  let generalPending = null
+
   function sendGeneral() {
     const text = generalInput.value.trim()
     if (!text) return
-    send({ type: 'general', text })
-    generalInput.value = ''
+    generalPending = submitFrom(generalPending, text, (t) => ({ type: 'general', text: t }), 'General comment', (entry) => {
+      if (entry.id !== generalPending) return
+      if (entry.state === 'sent') {
+        generalPending = null
+        generalInput.value = ''
+      }
+      const { locked, busy } = showSendState(chatToggle, entry)
+      generalInput.readOnly = locked
+      generalSend.disabled = busy
+    })
   }
+
+  generalInput.addEventListener('input', () => {
+    revise(generalPending, generalInput.value.trim())
+    showSendState(chatToggle, outbox.get(generalPending))
+  })
+
+  // Leaving would lose what the server doesn't have yet, Copy unsent included.
+  window.addEventListener('beforeunload', (e) => {
+    const drafts = [...document.querySelectorAll('.comment-input-row textarea, .thread-reply-input')]
+    const unsaved = outbox.size > 0 || generalInput.value.trim() || heldDrafts.some((draft) => draft.text.trim()) ||
+      drafts.some((t) => t.value.trim()) || Object.values(threads).some((thread) => thread.reply?.text.trim())
+    if (unsaved) e.preventDefault()
+  })
 
   generalSend.addEventListener('click', sendGeneral)
   generalInput.addEventListener('keydown', (e) => {

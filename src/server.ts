@@ -40,7 +40,9 @@ const state: WebState = {
   mailbox: new CommentMailbox(),
   threads: new ThreadLog(),
   token: '',
-  poll: { everyMs: 0, error: null }
+  poll: { everyMs: 0, error: null },
+  instance: '',
+  received: new Set()
 }
 
 // Tells the agent why there's no review, so it can explain rather than guess.
@@ -119,6 +121,8 @@ async function startReview(opts: StartOptions): Promise<string> {
   }
   state.mailbox.clear()
   state.threads.clear()
+  state.received.clear()
+  state.instance = randomBytes(9).toString('base64url')
   state.projectDir = dir
   state.base = base
   state.lastDiff = diff
@@ -180,7 +184,11 @@ export async function stopServer(): Promise<void> {
   }
   if (httpServer) {
     idle.stopped = { dir: state.projectDir, at: Date.now() }
-    for (const ws of state.clients) ws.close()
+    for (const ws of state.clients) {
+      // A submission still arriving would reach the agent unacknowledged; the page keeps it as unsent.
+      ws.removeAllListeners('message')
+      ws.close()
+    }
     state.clients.clear()
     await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
     httpServer = null
