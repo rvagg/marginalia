@@ -413,7 +413,7 @@ import { buildTree } from './file-tree.js'
 
     emptyState.classList.add('hidden')
     diffText = sortFileDiffs(diffText)
-    const scrollTop = diffContainer.scrollTop
+    const view = captureView()
 
     // Split diff into per-file chunks to detect changes
     const currentFileDiffs = {}
@@ -452,7 +452,55 @@ import { buildTree } from './file-tree.js'
     attachGutterHandlers()
     reinjectThreads()
     restoreOpenInputs(openInputs)
-    diffContainer.scrollTop = scrollTop
+    restoreView(view)
+  }
+
+  // --- View anchoring across re-renders ---
+
+  // What the reader is looking at, held at the same height through a diff
+  // update: the box being typed in, else the line at the top of the view.
+  function captureView() {
+    const top = diffContainer.getBoundingClientRect().top
+    const offset = (el) => el.getBoundingClientRect().top - top
+    const view = { scrollTop: diffContainer.scrollTop, focus: null, line: null }
+
+    const row = diffContainer.contains(document.activeElement) ? document.activeElement.closest('tr') : null
+    if (row?.dataset.threadId) view.focus = { thread: row.dataset.threadId, offset: offset(row) }
+    else if (row?.classList.contains('comment-input-row')) view.focus = { input: true, offset: offset(row) }
+
+    const lineRow = topLineRow(top)
+    const file = lineRow?.closest('.d2h-file-wrapper')?.querySelector('.d2h-file-name')?.textContent.trim()
+    const info = lineRow && parseLineInfo(lineRow.querySelector('.d2h-code-linenumber'))
+    const anchor = info && diffIndex.has(file) && createAnchor(diffIndex.get(file)[info.side].texts, info.line)
+    if (anchor) view.line = { file, target: { side: info.side, anchor }, offset: offset(lineRow) }
+    return view
+  }
+
+  function restoreView(view) {
+    diffContainer.scrollTop = view.scrollTop
+    const top = diffContainer.getBoundingClientRect().top
+    const hold = (el, offset) => {
+      if (!el?.isConnected) return false
+      diffContainer.scrollTop += el.getBoundingClientRect().top - top - offset
+      return true
+    }
+    const { focus, line } = view
+    if (focus?.thread && hold(threads[focus.thread]?.el, focus.offset)) return
+    if (focus?.input && hold(document.activeElement?.closest('.comment-input-row'), focus.offset)) return
+    if (line) hold(placeTarget(line.file, line.target), line.offset)
+  }
+
+  // The first diff line at the top of the view, under any sticky header;
+  // a comment row there counts as the line above it.
+  function topLineRow(top) {
+    const { left, width } = diffContainer.getBoundingClientRect()
+    let row = null
+    for (const el of document.elementsFromPoint(left + width / 2, top + 1)) {
+      row = el.closest('.d2h-diff-tbody > tr')
+      if (row) break
+    }
+    while (row && !row.querySelector('.d2h-code-linenumber')) row = row.previousElementSibling
+    return row ?? null
   }
 
   // file -> { wrapper, left, right }; each side holds line -> text and line -> row.
