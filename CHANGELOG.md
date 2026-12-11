@@ -1,3 +1,9 @@
+## [0.3.2](https://github.com/rvagg/marginalia/compare/v0.3.1...v0.3.2) (2026-12-11)
+
+### Bug Fixes
+
+* **ui:** keep the view stable while typing during diff updates ([#84](https://github.com/rvagg/marginalia/issues/84)) ([63792df](https://github.com/rvagg/marginalia/commit/63792df428a874a2884f9866e65bf0c2acf92a6e)), closes [#67](https://github.com/rvagg/marginalia/issues/67)
+
 ## [0.3.1](https://github.com/rvagg/marginalia/compare/v0.3.0...v0.3.1) (2026-12-10)
 
 ### Bug Fixes
