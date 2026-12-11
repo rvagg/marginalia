@@ -21,6 +21,9 @@ const MIME_TYPES: Record<string, string> = {
 // The commented code goes to the agent as an attribute; a long range or minified line shouldn't flood it.
 const MAX_CODE_ATTR = 1000
 
+const MAX_CLIENT_ID = 64
+const MAX_RECEIVED = 1000
+
 interface Anchor { line: number, text: string, before: string[], after: string[] }
 
 // A line as the browser anchored it. Threads replay anchors to every tab, so
@@ -47,6 +50,10 @@ export interface WebState {
   // Grants browsers on other machines access; see access.ts.
   token: string
   poll: PollStatus
+  // Names one review; a page that reconnects to another one keeps its unsent drafts.
+  instance: string
+  // client_ids of handled submissions, so a resent one is acknowledged but not repeated.
+  received: Set<string>
 }
 
 async function serveStatic(res: ServerResponse, filePath: string): Promise<void> {
@@ -118,21 +125,8 @@ function sendThread(state: WebState, thread: Thread): void {
 export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
 export type SetBaseFn = (base: string | undefined) => Promise<void>
 
-function handleWebSocketMessage(
-  ws: WebSocket,
-  state: WebState,
-  mcp: McpServer,
-  publishComment: PublishCommentFn,
-  setBase: SetBaseFn,
-  raw: Buffer
-) {
-  let msg: Record<string, unknown>
-  try {
-    msg = JSON.parse(raw.toString())
-  } catch {
-    return
-  }
-
+// A reviewer's comment, reply or general comment. Returns why it was refused, if it was.
+function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<string, unknown>): string | undefined {
   switch (msg.type) {
     case 'comment': {
       const threadId = `t_${++state.seq}`
@@ -169,8 +163,9 @@ function handleWebSocketMessage(
     case 'thread_reply': {
       const threadId = String(msg.thread_id)
       const thread = state.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
+      if (!thread) return "this thread isn't in the current review"
       publishComment(String(msg.text), { type: 'thread_reply', thread_id: threadId })
-      if (thread) sendThread(state, thread)
+      sendThread(state, thread)
       break
     }
     case 'general': {
@@ -179,6 +174,42 @@ function handleWebSocketMessage(
       const thread = state.threads.open({ id: threadId, file: null }, String(msg.text))
       publishComment(String(msg.text), meta)
       sendThread(state, thread)
+      break
+    }
+  }
+  return undefined
+}
+
+// Keeps the most recent client_ids; a resend follows its original within seconds.
+function remember(received: Set<string>, clientId: string): void {
+  received.add(clientId)
+  if (received.size > MAX_RECEIVED) received.delete(received.values().next().value!)
+}
+
+function handleWebSocketMessage(
+  ws: WebSocket,
+  state: WebState,
+  mcp: McpServer,
+  publishComment: PublishCommentFn,
+  setBase: SetBaseFn,
+  raw: Buffer
+) {
+  let msg: Record<string, unknown>
+  try {
+    msg = JSON.parse(raw.toString())
+  } catch {
+    return
+  }
+
+  switch (msg.type) {
+    case 'comment':
+    case 'thread_reply':
+    case 'general': {
+      const clientId = typeof msg.client_id === 'string' && msg.client_id.length <= MAX_CLIENT_ID ? msg.client_id : undefined
+      const error = clientId !== undefined && state.received.has(clientId) ? undefined : submit(state, publishComment, msg)
+      if (clientId === undefined) break
+      if (!error) remember(state.received, clientId)
+      ws.send(JSON.stringify({ type: 'ack', client_id: clientId, ...(error && { error }) }))
       break
     }
     // The reviewer's own housekeeping: the agent is not told.
@@ -228,7 +259,7 @@ function handleWebSocketConnection(
 ) {
   state.clients.add(ws)
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll, instance: state.instance }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }

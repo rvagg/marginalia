@@ -23,6 +23,7 @@
   <datalist id="base-suggestions"></datalist>
   <span class="sep">&middot;</span>
   <span id="status">connecting...</span>
+  <button id="unsent" class="small secondary hidden" title="Copy what the server didn't receive, to paste into a new review"></button>
   <button id="minimize-toggle" class="mg-icon-btn" title="Minimize comments" aria-pressed="false"></button>
   <button id="comments-toggle" title="Comments" aria-pressed="false"><span id="comments-count"></span></button>
   <button id="theme-toggle" title="Toggle dark mode"></button>
@@ -71,6 +72,7 @@
 <footer id="chat-footer">
   <div id="chat-toggle">
     <input type="text" id="general-input" placeholder="General comment">
+    <span class="mg-send-state" role="status"></span>
     <button id="general-send" class="small">Send</button>
   </div>
 </footer>

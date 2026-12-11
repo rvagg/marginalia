@@ -33,6 +33,8 @@ Resource reads are non-destructive. `poll_comments` and `GET /api/pending-commen
 
 Do not broadcast both live signals for one comment. Clients may support both and would receive duplicates.
 
+A browser comment, reply or general comment carries a `client_id`. The server handles each `client_id` once and acknowledges it with `ack`, including an `error` when refused, such as a reply to a thread outside the current review. The page keeps the text in its box until the ack. After a lost connection the outcome is unknown, so the box stays locked and any resend reuses its `client_id`; only a refusal or a restarted review frees the text. The page resends after a reconnect to the same review, named by `instance` in `init`, and otherwise offers the unsent text to copy; a new review receives it only when the reviewer submits it again.
+
 ### Review replies
 
 When operating through Marginalia:
