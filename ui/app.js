@@ -169,6 +169,7 @@ import { buildTree } from './file-tree.js'
           `<span class="mg-tree-status mg-tree-${status}" title="${statusLabel}">${statusIcon}</span>`
         li.addEventListener('click', () => {
           entry?.wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
+          jumpTop = diffContainer.scrollTop
           setActiveFile(node.path)
           if (!wideLayout.matches) setTreeOpen(false)
         })
@@ -197,12 +198,17 @@ import { buildTree } from './file-tree.js'
     }
   }
 
-  // The active file is the one whose section holds the top of the view.
+  // The active file is the one whose section holds the top of the view, or
+  // the file picked in the tree until the view moves from where that left it:
+  // a short file near the end can't reach the top.
   let scrollFrame = 0
+  let jumpTop = null
   diffContainer.addEventListener('scroll', () => {
     if (scrollFrame) return
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = 0
+      if (diffContainer.scrollTop === jumpTop) return
+      jumpTop = null
       const top = diffContainer.getBoundingClientRect().top + 1
       let current = null
       for (const [file, entry] of diffIndex) {
@@ -834,6 +840,8 @@ import { buildTree } from './file-tree.js'
       const viewedBtn = document.createElement('button')
       viewedBtn.type = 'button'
       viewedBtn.className = 'mg-viewed-toggle'
+      // Narrow layouts hide the text, which would leave the button unnamed.
+      viewedBtn.setAttribute('aria-label', 'Viewed')
       const showViewed = (viewed) => {
         viewedBtn.classList.toggle('viewed', viewed)
         viewedBtn.setAttribute('aria-pressed', String(viewed))
@@ -851,10 +859,13 @@ import { buildTree } from './file-tree.js'
 
       const commentBtn = iconButton('mg-file-comment', ICON_COMMENT, 'Comment on file', () => {
         const diffBody = wrapper.querySelector('.d2h-diff-tbody')
-        const firstRow = diffBody?.querySelector('tr')
+        const firstRow = diffBody?.querySelector('tr:not(.mg-comment-row)')
         if (!firstRow) return
-        if (firstRow.previousElementSibling?.classList.contains('comment-input-row')) return
         setCollapsed(false)
+        // A file's comment box sits above its first line, among its file threads.
+        for (let row = firstRow.previousElementSibling; row; row = row.previousElementSibling) {
+          if (row.classList.contains('comment-input-row')) return row.querySelector('textarea')?.focus()
+        }
         openFileCommentInput(diffBody, firstRow, fileName)
       })
 
@@ -1249,7 +1260,10 @@ import { buildTree } from './file-tree.js'
     }
     const agentReplied = local && grew && record.messages.at(-1).from === 'assistant'
     thread.file = record.file
-    thread.messages = record.messages
+    // An ephemeral status keeps its place until the agent's next message.
+    const status = local?.messages.find(m => m.ephemeral)
+    const answered = record.messages.slice(thread.count).some(m => m.from === 'assistant')
+    thread.messages = status && !answered ? record.messages.toSpliced(status.after, 0, status) : record.messages
     thread.resolved = record.resolved
     thread.count = record.messages.length
     threads[record.id] = thread
@@ -1275,8 +1289,8 @@ import { buildTree } from './file-tree.js'
 
   // An ephemeral reply shows until the agent's final reply replaces it.
   function showReply(threadId, text, ephemeral) {
-    const message = { from: 'assistant', name: agentName, text, ephemeral, at: Date.now() }
     const thread = threads[threadId]
+    const message = { from: 'assistant', name: agentName, text, ephemeral, after: thread?.count ?? 0, at: Date.now() }
     if (!thread) {
       // A thread the server has no record of, such as one from before a restart.
       applyThread({ id: threadId, file: null, resolved: false, messages: [message] })
