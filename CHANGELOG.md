@@ -1,3 +1,9 @@
+## [0.5.1](https://github.com/rvagg/marginalia/compare/v0.5.0...v0.5.1) (2026-12-12)
+
+### Bug Fixes
+
+* **ui:** keep agent status, single file comment box, tree highlight, Viewed label ([#88](https://github.com/rvagg/marginalia/issues/88)) ([95e02ba](https://github.com/rvagg/marginalia/commit/95e02ba6698758a82881c8e25d05fb4e3ca75339)), closes [#66](https://github.com/rvagg/marginalia/issues/66) [#69](https://github.com/rvagg/marginalia/issues/69) [#70](https://github.com/rvagg/marginalia/issues/70) [#75](https://github.com/rvagg/marginalia/issues/75)
+
 ## [0.5.0](https://github.com/rvagg/marginalia/compare/v0.4.0...v0.5.0) (2026-12-12)
 
 ### Features
