@@ -1,3 +1,13 @@
+## [0.6.0](https://github.com/rvagg/marginalia/compare/v0.5.1...v0.6.0) (2026-12-12)
+
+### Features
+
+* **ui:** show file mode changes ([#90](https://github.com/rvagg/marginalia/issues/90)) ([059246c](https://github.com/rvagg/marginalia/commit/059246cbbe45b843247906991526c736406f0590)), closes [#86](https://github.com/rvagg/marginalia/issues/86)
+
+### Trivial Changes
+
+* **deps-dev:** refresh npm and undici in the lockfile ([#89](https://github.com/rvagg/marginalia/issues/89)) ([d3cc7c1](https://github.com/rvagg/marginalia/commit/d3cc7c1ca9a5312c98e30bf4e545810ad0319b3a))
+
 ## [0.5.1](https://github.com/rvagg/marginalia/compare/v0.5.0...v0.5.1) (2026-12-12)
 
 ### Bug Fixes
