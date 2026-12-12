@@ -1,3 +1,9 @@
+## [0.5.0](https://github.com/rvagg/marginalia/compare/v0.4.0...v0.5.0) (2026-12-12)
+
+### Features
+
+* serve UI libraries locally and harden comment rendering ([#87](https://github.com/rvagg/marginalia/issues/87)) ([f0cd29f](https://github.com/rvagg/marginalia/commit/f0cd29fdd23fc134eaf995c06f80b51c0f0eb2a2)), closes [#60](https://github.com/rvagg/marginalia/issues/60) [#71](https://github.com/rvagg/marginalia/issues/71) [#76](https://github.com/rvagg/marginalia/issues/76)
+
 ## [0.4.0](https://github.com/rvagg/marginalia/compare/v0.3.2...v0.4.0) (2026-12-11)
 
 ### Features
