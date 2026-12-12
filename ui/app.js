@@ -640,7 +640,7 @@ import { buildTree } from './file-tree.js'
 
     // Split diff into per-file chunks to detect changes
     const currentFileDiffs = {}
-    const chunks = diffText.split(/(?=^diff --git )/m)
+    const chunks = diffText.split(/(?=^diff --git )/m).filter(chunk => chunk.startsWith('diff --git '))
     for (const chunk of chunks) {
       const nameMatch = chunk.match(/^diff --git a\/(.+?) b\//)
       if (nameMatch) currentFileDiffs[nameMatch[1]] = chunk
@@ -670,7 +670,7 @@ import { buildTree } from './file-tree.js'
     groupChangeRuns()
     indexDiff()
 
-    buildFileHeaders()
+    buildFileHeaders(chunks.map(modeChange))
     attachGutterHandlers()
     reinjectThreads()
     restoreOpenInputs(openInputs)
@@ -812,11 +812,22 @@ import { buildTree } from './file-tree.js'
     return stat
   }
 
-  function buildFileHeaders() {
-    for (const wrapper of diffContainer.querySelectorAll('.d2h-file-wrapper')) {
+  // A diff header's mode lines can't be mistaken for content, which starts
+  // with a space, + or -.
+  function modeChange(chunk) {
+    const from = chunk.match(/^old mode (\d+)$/m)?.[1]
+    const to = chunk.match(/^new mode (\d+)$/m)?.[1]
+    return from && to ? { from, to } : null
+  }
+
+  // modes holds each file's mode change or null, in diff order, which is the
+  // order diff2html draws the files.
+  function buildFileHeaders(modes) {
+    for (const [i, wrapper] of diffContainer.querySelectorAll('.d2h-file-wrapper').entries()) {
       const fileName = wrapper.querySelector('.d2h-file-name')?.textContent?.trim()
       const header = wrapper.querySelector('.d2h-file-name-wrapper')
       if (!fileName || !header || header.querySelector('.mg-viewed-toggle')) continue
+      if (modes[i]) showModeChange(wrapper, header, modes[i])
 
       const setCollapsed = (collapsed) => {
         wrapper.classList.toggle('mg-collapsed', collapsed)
@@ -875,6 +886,16 @@ import { buildTree } from './file-tree.js'
       showViewed(Boolean(viewedFiles[fileName]))
       setCollapsed(Boolean(collapsedFiles[fileName] ?? viewedFiles[fileName]))
     }
+  }
+
+  function showModeChange(wrapper, header, { from, to }) {
+    const label = document.createElement('span')
+    label.className = 'mg-file-mode'
+    label.title = 'File mode changed'
+    label.textContent = `${from} \u2192 ${to}`
+    header.querySelector('.d2h-file-name').after(label)
+    const empty = wrapper.querySelector('.d2h-info .d2h-code-line')
+    if (empty?.textContent.trim() === 'File without changes') empty.textContent = 'File mode changed'
   }
 
   // --- Comment input persistence across re-renders ---

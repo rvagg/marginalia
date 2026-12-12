@@ -413,6 +413,7 @@ body { display: flex; flex-direction: column; }
 .mg-viewed-toggle:hover { background: var(--mg-btn-hover-bg); }
 .mg-viewed-toggle.viewed, .mg-viewed-toggle.viewed svg { color: var(--mg-accent); }
 .mg-file-comment { margin-left: 8px; }
+.mg-file-mode { margin-left: 8px; font-family: var(--mg-mono); font-size: 12px; color: var(--mg-text-muted); white-space: nowrap; }
 
 @media (max-width: 600px) {
   .mg-diffstat-bar, .mg-viewed-toggle span { display: none; }
