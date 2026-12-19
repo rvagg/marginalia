@@ -1,3 +1,9 @@
+## [0.8.0](https://github.com/rvagg/marginalia/compare/v0.7.0...v0.8.0) (2026-12-19)
+
+### Features
+
+* **ui:** highlight code blocks in comments ([#94](https://github.com/rvagg/marginalia/issues/94)) ([b718ff9](https://github.com/rvagg/marginalia/commit/b718ff9ed1a05f31a61b28c23376201b2ffa4448)), closes [#62](https://github.com/rvagg/marginalia/issues/62)
+
 ## [0.7.0](https://github.com/rvagg/marginalia/compare/v0.6.0...v0.7.0) (2026-12-19)
 
 ### Features
