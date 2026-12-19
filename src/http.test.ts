@@ -20,6 +20,7 @@ test('agent display name is bounded', () => {
 })
 
 test('threads reach every tab, survive a reload and resolve without telling the agent', async () => {
+  let activity = 0
   const state: WebState = {
     clients: new Set(),
     lastDiff: '',
@@ -33,6 +34,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     instance: 'i1',
     title: 'Hardening',
     session: '1019b442-4fc0-4b12-84f7-37ac7fd57da1',
+    noteActivity: () => { activity++ },
     received: new Set()
   }
   const published: Array<Record<string, string>> = []
@@ -113,8 +115,16 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.deepEqual(await a.next('ack'), { type: 'ack', client_id: 'c3', error: 'the comment is over 64 KB' })
     assert.equal(published.length, 4)
 
+    // A heartbeat only shows that a tab is open, which isn't activity.
+    const beforePing = activity
     a.ws.send(JSON.stringify({ type: 'ping' }))
     await a.next('pong')
+    assert.equal(activity, beforePing)
+    const c = await connect()
+    assert.equal(activity, beforePing + 1)
+    c.ws.send(JSON.stringify({ type: 'general', text: 'Still here', client_id: 'c4' }))
+    await c.next('ack')
+    assert.equal(activity, beforePing + 2)
   } finally {
     for (const ws of sockets) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))
@@ -135,6 +145,7 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     instance: 'i1',
     title: '',
     session: null,
+    noteActivity: () => {},
     received: new Set()
   }
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })

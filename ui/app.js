@@ -335,6 +335,8 @@ import { buildTree } from './file-tree.js'
   let lastHeard = 0
   // A review that stays away this long has most likely stopped for good.
   const GONE_MS = 10000
+  // Why the server stopped the review, when it said so before closing.
+  let stoppedWhy = null
   const CONNECT_TIMEOUT_MS = 5000
 
   function connect() {
@@ -347,6 +349,7 @@ import { buildTree } from './file-tree.js'
     }, CONNECT_TIMEOUT_MS)
     ws.onopen = () => {
       disconnectedAt = null
+      stoppedWhy = null
       document.body.classList.remove('mg-offline')
       setStatus('watching')
     }
@@ -414,6 +417,9 @@ import { buildTree } from './file-tree.js'
           try { baseInput.showPicker() } catch {}
         }
         break
+      case 'stopped':
+        stoppedWhy = typeof msg.why === 'string' ? msg.why : null
+        break
       case 'title':
         showSession(msg.title)
         break
@@ -455,7 +461,8 @@ import { buildTree } from './file-tree.js'
       if (entry.state === 'sending') settle(entry, 'unconfirmed')
     }
     const gone = Date.now() - disconnectedAt >= GONE_MS
-    setStatus(gone ? 'disconnected: ask the agent for a new URL' : 'disconnected, retrying', true)
+    setStatus(stoppedWhy ? `stopped ${stoppedWhy}: ask the agent to start it again`
+      : gone ? 'disconnected: ask the agent for a new URL' : 'disconnected, retrying', true)
     // A refused handshake looks like any other close; ask the server which it was.
     const token = localStorage.getItem(TOKEN_KEY)
     fetch('/api/access', token ? { headers: { Authorization: 'Bearer ' + token } } : {}).then((res) => {

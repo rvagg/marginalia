@@ -29,6 +29,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
     setTitle: () => {},
+    noteActivity: () => {},
     notRunning: () => 'marginalia is not running',
     isRunning: () => true
   })
@@ -85,6 +86,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
 })
 
 test('poll_comments remains a draining fallback', async () => {
+  let activity = 0
   const mailbox = new CommentMailbox()
   const { server, publishComment } = createMcpServer({
     broadcast: () => {},
@@ -96,6 +98,7 @@ test('poll_comments remains a draining fallback', async () => {
     startServer: async () => '',
     stopServer: async () => {},
     setTitle: () => {},
+    noteActivity: () => { activity++ },
     notRunning: () => 'restarted at 14:02',
     isRunning: () => false
   })
@@ -122,7 +125,9 @@ test('poll_comments remains a draining fallback', async () => {
     assert.equal(first.content[0]?.type, 'text')
     assert.equal(second.content[0]?.type, 'text')
     assert.match(first.content[0]?.type === 'text' ? first.content[0].text : '', /Fallback comment/)
-    assert.equal(second.content[0]?.type === 'text' ? second.content[0].text : '', '(no pending comments)')
+    assert.equal(second.content[0]?.type === 'text' ? second.content[0].text : '', 'restarted at 14:02')
+    // A client polling on a loop would otherwise keep an idle review alive.
+    assert.equal(activity, 0)
 
     // Without a review, tools relay why rather than a bare refusal.
     const args: Record<string, Record<string, unknown>> = {
@@ -135,6 +140,7 @@ test('poll_comments remains a draining fallback', async () => {
       const idle = CallToolResultSchema.parse(await client.callTool({ name, arguments: arguments_ }))
       assert.deepEqual(idle.content, [{ type: 'text', text: 'restarted at 14:02' }], name)
     }
+    assert.equal(activity, Object.keys(args).length)
   } finally {
     await client.close()
     await server.close()
@@ -156,6 +162,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
     setTitle: () => {},
+    noteActivity: () => {},
     notRunning: () => 'marginalia is not running',
     isRunning: () => true
   })
@@ -197,6 +204,7 @@ test('start passes a title, and set_title renames without a running review', asy
     startServer: async (opts) => { starts.push(opts); return 'http://127.0.0.1:3456' },
     stopServer: async () => {},
     setTitle: title => { titles.push(title) },
+    noteActivity: () => {},
     notRunning: () => 'not running',
     isRunning: () => false
   })

@@ -18,4 +18,6 @@ test('a stopped review and a failed start say what happened and when', () => {
   assert.match(describeIdle({ processStartedAt: 0, stopped: { dir: '/repo', at: 0 }, failedStart: { error: 'x', at: 0 } }, 3 * 24 * 60 * MIN),
     /failed 3 days ago: x; the review of \/repo stopped 3 days ago\./)
   assert.match(describeIdle({ processStartedAt: 0, stopped: { dir: '/r', at: 0 } }, MIN), /stopped 1 minute ago/)
+  assert.equal(describeIdle({ processStartedAt: 0, stopped: { dir: '/r', at: 0, why: 'after 12 hours without activity' } }, 2 * 60 * MIN),
+    'marginalia is not running: the review of /r stopped 2 hours ago after 12 hours without activity. Call start to begin a review.')
 })

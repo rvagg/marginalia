@@ -18,6 +18,7 @@ import { ThreadLog } from './threads.js'
 import { watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken } from './access.js'
 import { describeIdle, type IdleHistory } from './idle.js'
+import { formatDuration, parseDuration, watchIdle, type IdleWatch } from './idle-stop.js'
 
 const ROOT_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const { version } = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf-8'))
@@ -28,6 +29,7 @@ const DEFAULT_HOST = process.env.MARGINALIA_HOST ?? '127.0.0.1'
 const DEFAULT_BASE = process.env.MARGINALIA_BASE || undefined
 const AUTO_START = process.env.MARGINALIA_AUTO_START === '1'
 const FIXED_TOKEN = process.env.MARGINALIA_TOKEN || undefined
+const IDLE_STOP = process.env.MARGINALIA_IDLE_STOP || undefined
 
 // Shared state
 
@@ -45,6 +47,7 @@ const state: WebState = {
   title: '',
   // Claude Code names its session to the servers it starts.
   session: process.env.CLAUDE_CODE_SESSION_ID || null,
+  noteActivity: () => { idleWatch?.touch() },
   received: new Set()
 }
 
@@ -54,6 +57,7 @@ const idle: IdleHistory = { processStartedAt: Date.now() }
 let serverUrl = ''
 let httpServer: HttpServer | null = null
 let poller: DiffPoller | null = null
+let idleWatch: IdleWatch | null = null
 
 function broadcast(msg: Record<string, unknown>): void {
   const data = JSON.stringify(msg)
@@ -109,6 +113,10 @@ async function startReview(opts: StartOptions): Promise<string> {
   if (FIXED_TOKEN !== undefined && !isValidToken(FIXED_TOKEN)) {
     throw new Error('MARGINALIA_TOKEN must be at least 16 characters of A-Z, a-z, 0-9, _ or -')
   }
+  const idleStopMs = IDLE_STOP === undefined ? undefined : parseDuration(IDLE_STOP)
+  if (IDLE_STOP !== undefined && idleStopMs === undefined) {
+    throw new Error('MARGINALIA_IDLE_STOP must be a whole number and a unit, such as 30m, 12h or 2d')
+  }
 
   const dir = opts.dir ?? process.cwd()
   const port = opts.port ?? DEFAULT_PORT
@@ -146,6 +154,7 @@ async function startReview(opts: StartOptions): Promise<string> {
     setLastDiff: ({ diff, from }) => {
       state.lastDiff = diff
       state.diffFrom = from
+      state.noteActivity()
     },
     hasClients: () => state.clients.size > 0,
     broadcast,
@@ -157,6 +166,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   })
   state.poll = { everyMs: 500, error: null }
   poller.start()
+  if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => { void stopIdle(idleStopMs) })
 
   // The token stays out of the client's logs.
   process.stderr.write(`marginalia: listening on ${result.host}:${result.port}\n`)
@@ -187,21 +197,33 @@ function setTitle(title: string): void {
   broadcast({ type: 'title', title })
 }
 
-export async function stopServer(): Promise<void> {
+// The page hears why before its connection closes; the agent hears it from its next tool call.
+async function stopIdle(afterMs: number): Promise<void> {
+  const why = `after ${formatDuration(afterMs)} without activity`
+  process.stderr.write(`marginalia: stopping the review of ${state.projectDir} ${why}\n`)
+  broadcast({ type: 'stopped', why })
+  await stopServer(why)
+}
+
+export async function stopServer(why?: string): Promise<void> {
+  idleWatch?.cancel()
+  idleWatch = null
   if (poller) {
     poller.stop()
     poller = null
   }
   if (httpServer) {
-    idle.stopped = { dir: state.projectDir, at: Date.now() }
+    // Tools see the review as stopped from here, not once the last connection has closed.
+    const server = httpServer
+    httpServer = null
+    idle.stopped = { dir: state.projectDir, at: Date.now(), ...(why && { why }) }
     for (const ws of state.clients) {
       // A submission still arriving would reach the agent unacknowledged; the page keeps it as unsent.
       ws.removeAllListeners('message')
       ws.close()
     }
     state.clients.clear()
-    await new Promise<void>((resolve) => httpServer!.close(() => resolve()))
-    httpServer = null
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
   serverUrl = ''
   state.lastDiff = ''
@@ -221,6 +243,7 @@ const { server: mcp, publishComment } = createMcpServer({
   startServer,
   stopServer,
   setTitle,
+  noteActivity: state.noteActivity,
   notRunning: () => describeIdle(idle, Date.now()),
   isRunning: () => httpServer !== null
 })
