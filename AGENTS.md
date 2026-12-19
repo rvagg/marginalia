@@ -53,7 +53,7 @@ When operating through Marginalia:
 
 The browser code is vanilla JavaScript and is served directly. UI changes do not require a TypeScript build, and static assets use `Cache-Control: no-cache`.
 
-The page loads only from its own server. diff2html, marked and highlight.js are exact-pinned dependencies, served under `/vendor/` from the list in `src/vendor.ts`. A Content-Security-Policy limits scripts, connections and images to the server, so comment Markdown can't make outbound requests; images in comments render as links. A comment's text is capped at 64 KB, on the page and the server.
+The page loads only from its own server. diff2html, marked and highlight.js are exact-pinned dependencies, served under `/vendor/` from the list in `src/vendor.ts`. highlight.js's code arrives inside diff2html's UI bundle, which exposes it only as a `Diff2HtmlUI` instance's `hljs`; comment code blocks use that copy, and highlight.js's own package supplies just the stylesheets. A Content-Security-Policy limits scripts, connections and images to the server, so comment Markdown can't make outbound requests; images in comments render as links. A comment's text is capped at 64 KB, on the page and the server.
 
 Keep normal UI rules in `ui/style.css`. Keep diff2html-specific overrides in `ui/diff2html-theme.css`; do not spread library-fighting selectors into the component stylesheet.
 
