@@ -1,3 +1,9 @@
+## [0.9.0](https://github.com/rvagg/marginalia/compare/v0.8.0...v0.9.0) (2026-12-19)
+
+### Features
+
+* stop an idle review after a configurable time ([#95](https://github.com/rvagg/marginalia/issues/95)) ([fd1ada0](https://github.com/rvagg/marginalia/commit/fd1ada0b8c04e46fa88d484be3e412eb2b4b794f)), closes [#92](https://github.com/rvagg/marginalia/issues/92)
+
 ## [0.8.0](https://github.com/rvagg/marginalia/compare/v0.7.0...v0.8.0) (2026-12-19)
 
 ### Features
