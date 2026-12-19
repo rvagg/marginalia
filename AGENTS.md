@@ -29,7 +29,7 @@ Every browser comment enters `CommentMailbox` once. Live delivery then uses one 
 - Without a subscription, Claude Code-compatible clients receive `notifications/claude/channel`.
 - Clients without either mechanism call `poll_comments`.
 
-Resource reads are non-destructive. `poll_comments` and `GET /api/pending-comments` drain the mailbox. A final `reply` acknowledges and removes that thread; an ephemeral reply leaves it pending.
+Resource reads are non-destructive. `poll_comments` and `GET /api/pending-comments` drain the mailbox. Every `reply`, ephemeral or final, acknowledges the thread's comments up to its `message_id` and removes them from the mailbox. Only a final reply joins the thread's record; the page shows an ephemeral one until the agent's next message.
 
 Do not broadcast both live signals for one comment. Clients may support both and would receive duplicates.
 

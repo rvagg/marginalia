@@ -137,3 +137,41 @@ td.d2h-code-linenumber.d2h-info { background: var(--mg-diff-hunk-gutter-bg) !imp
 
 .d2h-file-wrapper.mg-collapsed .d2h-file-diff { display: none !important; }
 .d2h-file-wrapper.mg-collapsed .d2h-file-header { border-bottom: none !important; border-radius: 6px !important; }
+
+/* --- Gutter affordance --- */
+
+.d2h-diff-tbody tr { position: relative; }
+.d2h-diff-tbody tr .d2h-code-linenumber { position: relative !important; }
+
+.d2h-diff-tbody tr .d2h-code-linenumber::after {
+  content: '+';
+  position: absolute;
+  right: -10px; top: 50%;
+  transform: translateY(-50%);
+  width: 20px; height: 20px; line-height: 20px;
+  text-align: center;
+  font-size: 15px !important; font-weight: 700;
+  color: #fff;
+  background: var(--mg-accent);
+  border-radius: 3px;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.1s;
+  z-index: 1;
+}
+
+.d2h-diff-tbody tr:hover .d2h-code-linenumber::after,
+.d2h-diff-tbody tr.mg-range-edge .d2h-code-linenumber::after { opacity: 1; }
+.d2h-diff-tbody tr.d2h-info:hover .d2h-code-linenumber::after { opacity: 0; }
+
+/* Lines being commented on keep their colour and gain a bar under the +,
+   both centred on the border between line numbers and code, as on GitHub. */
+.d2h-diff-tbody tr.mg-commenting td.d2h-code-linenumber::before,
+.d2h-diff-tbody tr.mg-in-range td.d2h-code-linenumber::before {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; right: -2px;
+  width: 4px;
+  background: var(--mg-accent);
+  z-index: 1;
+}
