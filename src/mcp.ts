@@ -26,6 +26,7 @@ interface McpOptions {
   /** Why no review is running, for the agent to relay. */
   notRunning: () => string
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
+  setTitle: (title: string) => void
   stopServer: () => Promise<void>
   isRunning: () => boolean
 }
@@ -36,7 +37,12 @@ const StartArgs = z.object({
   dir: z.string().optional(),
   base: z.string().optional(),
   port: z.number().optional(),
-  host: z.string().optional()
+  host: z.string().optional(),
+  title: z.string().trim().max(120).optional()
+}).strict()
+
+const SetTitleArgs = z.object({
+  title: z.string().trim().max(120)
 }).strict()
 
 const ReplyArgs = z.object({
@@ -70,7 +76,7 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 }
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, notRunning, isRunning } = opts
+  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, setTitle, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -86,7 +92,8 @@ export function createMcpServer(opts: McpOptions) {
       instructions: [
         'Marginalia is a live code review UI.',
         'Use the start tool to launch the review server. All parameters are optional.',
-        'Do NOT guess or fill in parameters the user did not specify. Use defaults unless the user explicitly provides a directory, port, or host.',
+        'Pass a title: a few words naming the work in this session, so the user can tell one review from another. Use the title the user gives, or else write one. Call set_title when the user asks for a new title or the work changes course.',
+        'Do NOT guess or fill in the other parameters. Use defaults unless the user explicitly provides a directory, base, port, or host.',
         'After starting, give the user the URLs exactly as returned: one for this machine and, when listening beyond loopback, one with a ?t= token for other machines. get_url returns them again.',
         'If the user says "start marginalia on foo/" that means dir=foo/. If they say "on 0.0.0.0" that means host=0.0.0.0. If they say "against main" that means base=main. Only set what they mention.',
         `Code review comments arrive as <channel source="marginalia" ...> through channel notifications, the ${COMMENTS_RESOURCE_URI} resource, or poll_comments.`,
@@ -140,15 +147,27 @@ export function createMcpServer(opts: McpOptions) {
     tools: [
       {
         name: 'start',
-        description: 'Start the marginalia review server. All parameters are optional and have sensible defaults. Only set parameters the user explicitly asked for.',
+        description: 'Start the marginalia review server. Give a title; set dir, base, port and host only when the user asked for them.',
         inputSchema: {
           type: 'object' as const,
           properties: {
             dir: { type: 'string', description: 'Directory to watch for changes. Defaults to the current working directory.' },
             base: { type: 'string', description: 'Branch, tag or commit to review against. The diff starts at its merge-base with HEAD, like a pull request. Defaults to HEAD (or MARGINALIA_BASE env var).' },
             port: { type: 'number', description: 'Port number. Defaults to a random available port (or MARGINALIA_PORT env var).' },
-            host: { type: 'string', description: 'Listen address. Defaults to 127.0.0.1 (or MARGINALIA_HOST env var).' }
+            host: { type: 'string', description: 'Listen address. Defaults to 127.0.0.1 (or MARGINALIA_HOST env var).' },
+            title: { type: 'string', description: "A few words naming this session's work, shown in the page and its tab: the user's choice, or yours. Kept when omitted." }
           }
+        }
+      },
+      {
+        name: 'set_title',
+        description: "Rename this session's review, as shown in the page and its tab. An empty title clears it.",
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            title: { type: 'string', description: "A few words naming this session's work" }
+          },
+          required: ['title']
         }
       },
       {
@@ -217,6 +236,12 @@ export function createMcpServer(opts: McpOptions) {
         } catch (err) {
           return { content: [{ type: 'text', text: `failed to start: ${err instanceof Error ? err.message : err}` }] }
         }
+      }
+      case 'set_title': {
+        const parsed = parseArgs(SetTitleArgs, req.params.arguments)
+        if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
+        setTitle(parsed.data.title)
+        return { content: [{ type: 'text', text: parsed.data.title ? `title set to "${parsed.data.title}"` : 'title cleared' }] }
       }
       case 'stop': {
         if (!isRunning()) {
