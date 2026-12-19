@@ -1424,6 +1424,9 @@ import { buildTree } from './file-tree.js'
   // Without the Markdown library, comments show as plain text.
   // eslint-disable-next-line no-undef
   const markdown = typeof marked === 'undefined' ? null : marked
+  // diff2html's bundle carries highlight.js, reachable only through an instance.
+  // eslint-disable-next-line no-undef
+  const hljs = typeof Diff2HtmlUI === 'undefined' ? null : new Diff2HtmlUI(document.createElement('div')).hljs
   markdown?.use({ gfm: true, breaks: true, renderer: { html: ({ text }) => escapeHtml(text) } })
 
   const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
@@ -1460,6 +1463,14 @@ import { buildTree } from './file-tree.js'
       }
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
+    }
+    // As on GitHub, only a fence that names its language is highlighted.
+    for (const code of template.content.querySelectorAll('pre > code[class*="language-"]')) {
+      const language = code.className.match(/\blanguage-(\S+)/)?.[1]
+      if (!hljs || !language || !hljs.getLanguage(language)) continue
+      try {
+        code.innerHTML = hljs.highlight(code.textContent, { language, ignoreIllegals: true }).value
+      } catch {}
     }
     return template.innerHTML
   }

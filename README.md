@@ -187,7 +187,7 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - Threads that survive reloads and sync across tabs; only you resolve them, and a new message reopens them
 - A Comments panel listing every conversation, including outdated ones and those whose file has left the diff
 - Minimize comments to bubbles at the end of their lines
-- GitHub-flavoured Markdown in comments and replies, with Preview
+- GitHub-flavoured Markdown in comments and replies, with Preview and highlighted code blocks
 - Ephemeral status messages ("Looking into this...") that get replaced by real replies
 - "Viewed" toggle to collapse reviewed files (auto-expands if the file changes)
 - Copy file path button
