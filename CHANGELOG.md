@@ -1,3 +1,9 @@
+## [0.7.0](https://github.com/rvagg/marginalia/compare/v0.6.0...v0.7.0) (2026-12-19)
+
+### Features
+
+* show a session title and ID in the page ([#93](https://github.com/rvagg/marginalia/issues/93)) ([fac8dcc](https://github.com/rvagg/marginalia/commit/fac8dcc15239646cb86455b20dffa0d54cd30895)), closes [#91](https://github.com/rvagg/marginalia/issues/91)
+
 ## [0.6.0](https://github.com/rvagg/marginalia/compare/v0.5.1...v0.6.0) (2026-12-12)
 
 ### Features
