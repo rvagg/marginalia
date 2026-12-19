@@ -27,6 +27,8 @@ interface McpOptions {
   notRunning: () => string
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
   setTitle: (title: string) => void
+  /** Called for each tool call but poll_comments, which a client may run on a loop. */
+  noteActivity: () => void
   stopServer: () => Promise<void>
   isRunning: () => boolean
 }
@@ -76,7 +78,7 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 }
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, setTitle, notRunning, isRunning } = opts
+  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -226,6 +228,7 @@ export function createMcpServer(opts: McpOptions) {
   }))
 
   mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
+    if (req.params.name !== 'poll_comments') noteActivity()
     switch (req.params.name) {
       case 'start': {
         const parsed = parseArgs(StartArgs, req.params.arguments ?? {})
@@ -289,8 +292,9 @@ export function createMcpServer(opts: McpOptions) {
         }
       }
       case 'poll_comments': {
-        const comments = mailbox.drain()
-        return { content: [{ type: 'text', text: comments || '(no pending comments)' }] }
+        // A client polling a stopped review learns why once it has drained what's left.
+        const comments = mailbox.drain() || (isRunning() ? '(no pending comments)' : notRunning())
+        return { content: [{ type: 'text', text: comments }] }
       }
       default:
         throw new Error(`unknown tool: ${req.params.name}`)

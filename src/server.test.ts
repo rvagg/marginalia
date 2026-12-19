@@ -4,6 +4,14 @@ import { test } from 'node:test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import { WebSocket } from 'ws'
 import { watchParentDisconnect } from './lifecycle.js'
 
 test('parent stdio failure triggers one disconnect', () => {
@@ -56,4 +64,47 @@ test('closing stdin is logged and exits cleanly', async () => {
   child.stdin.end()
   assert.deepEqual(await exited, [0, null])
   assert.match(stderr(), /marginalia: exiting: parent closed stdin\n/)
+})
+
+test('an idle review stops, says why, and starts again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-idle-'))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  const client = new Client({ name: 'idle-test', version: '1' })
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [fileURLToPath(new URL('./server.js', import.meta.url))],
+    env: { ...process.env, MARGINALIA_IDLE_STOP: '1s', MARGINALIA_PORT: '0', MARGINALIA_HOST: '127.0.0.1' } as Record<string, string>,
+    stderr: 'ignore'
+  }))
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = CallToolResultSchema.parse(await client.callTool({ name, arguments: args }))
+    return result.content[0]?.type === 'text' ? result.content[0].text : ''
+  }
+  // Collects a page's messages until its socket closes; url is start's report.
+  const openPage = async (url: string) => {
+    const ws = new WebSocket(url.replace(/^marginalia started at http/, 'ws'), ['marginalia'])
+    const messages: Array<Record<string, any>> = []
+    ws.on('message', raw => { messages.push(JSON.parse(raw.toString())) })
+    const closed = once(ws, 'close')
+    await once(ws, 'open')
+    if (!messages.length) await once(ws, 'message')
+    return { ws, messages, closed, init: messages[0]! }
+  }
+
+  try {
+    const first = await openPage(await call('start', { dir, title: 'Idle' }))
+    await first.closed
+    assert.deepEqual(first.messages.at(-1), { type: 'stopped', why: 'after 1 second without activity' })
+    assert.match(await call('get_url'), /^marginalia is not running: the review of .+ stopped just now after 1 second without activity\./)
+    assert.match(await call('poll_comments'), /stopped just now after 1 second without activity/)
+
+    const second = await openPage(await call('start', { dir }))
+    assert.equal(second.init.type, 'init')
+    assert.equal(second.init.title, 'Idle')
+    assert.notEqual(second.init.instance, first.init.instance)
+    second.ws.close()
+  } finally {
+    await client.close()
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  }
 })

@@ -1,7 +1,8 @@
 /** What happened to the last review, for explaining why none is running. */
 export interface IdleHistory {
   processStartedAt: number
-  stopped?: { dir: string, at: number }
+  /** why is set when marginalia stopped the review itself, such as "after 12 hours without activity". */
+  stopped?: { dir: string, at: number, why?: string }
   failedStart?: { error: string, at: number }
 }
 
@@ -18,7 +19,7 @@ function ago(ms: number): string {
 export function describeIdle(history: IdleHistory, now: number): string {
   const events: string[] = []
   if (history.failedStart) events.push(`the last start failed ${ago(now - history.failedStart.at)}: ${history.failedStart.error}`)
-  if (history.stopped) events.push(`the review of ${history.stopped.dir} stopped ${ago(now - history.stopped.at)}`)
+  if (history.stopped) events.push(`the review of ${history.stopped.dir} stopped ${ago(now - history.stopped.at)}${history.stopped.why ? ' ' + history.stopped.why : ''}`)
   if (events.length > 0) return `marginalia is not running: ${events.join('; ')}. Call start to begin a review.`
   return `marginalia is not running. This server process started ${ago(now - history.processStartedAt)} and hasn't run a review; ` +
     'if one was running before then, the client restarted the server. Call start to begin one.'

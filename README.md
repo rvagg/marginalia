@@ -165,6 +165,7 @@ The agent also gives the review a title, shown in the page header and the browse
 | `MARGINALIA_BASE` | `HEAD` | Default branch, tag or commit to review against |
 | `MARGINALIA_AUTO_START` | off | Set to `1` to start the server automatically on the session's working directory |
 | `MARGINALIA_TOKEN` | random per start | Token for browsers on other machines (16+ characters of `A-Za-z0-9_-`); set it to keep one URL across restarts |
+| `MARGINALIA_IDLE_STOP` | off | Stop a review after this long without activity, such as `12h`, `30m` or `2d`. Comments, replies, permission decisions, opening the page, a base change, a changed diff and the agent's tool calls count; an open tab on its own doesn't, and nor does `poll_comments`, which a client may call on a loop. The page and the agent are told why |
 
 ### Access
 

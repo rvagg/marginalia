@@ -69,6 +69,9 @@ The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool a
 - `MARGINALIA_AUTO_START`: set to `1` to start against the session working directory.
 
 - `MARGINALIA_TOKEN`: token for browsers on other machines, default random per start; at least 16 base64url characters.
+- `MARGINALIA_IDLE_STOP`: stop the review after this long without activity, such as `12h`; unset means never. An invalid value fails `start`.
+
+`src/idle-stop.ts` waits out the idle stop. Activity is whatever shows the user or agent is still working: a submission, resolve, permission decision or base change from the page, a page connecting, a changed diff, or any tool call but `poll_comments`, which a client may run on a loop. The heartbeat ping isn't activity, so an open tab alone doesn't keep a review alive. When it fires, the page gets a `stopped` message with the reason before its socket closes, and `src/idle.ts` records the reason for the agent's next tool call; `poll_comments` gives it once the mailbox is empty. marginalia doesn't push a channel message, which would wake the agent for a turn nobody asked for.
 
 `start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A restart keeps the running review until the new diff succeeds.
 
