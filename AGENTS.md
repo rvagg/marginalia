@@ -61,7 +61,7 @@ The light theme intentionally tracks GitHub's review palette and proportional UI
 
 ### Lifecycle
 
-The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool accepts optional `dir`, `base`, `port`, and `host` values. Only pass values the user explicitly requests; environment variables and defaults handle the rest.
+The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool accepts optional `dir`, `base`, `port`, `host` and `title` values. Pass `dir`, `base`, `port` and `host` only when the user explicitly requests them; environment variables and defaults handle the rest. Always pass a `title`, a few words naming the session's work: the user's if they give one, otherwise your own. The title belongs to the MCP process, so it outlasts a stop or restart, and the page shows it in its header and tab. With it the header shows the first 8 characters of `CLAUDE_CODE_SESSION_ID`, which Claude Code passes to the servers it starts; a user with several sessions can match it to `claude --resume`.
 
 - `MARGINALIA_PORT`: preferred port, default `0` for an available port.
 - `MARGINALIA_HOST`: listen address, default `127.0.0.1`.
@@ -83,6 +83,7 @@ The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool a
 The server exposes:
 
 - `start`: start review for a directory.
+- `set_title`: rename the session's review in the browser; an empty title clears it.
 - `stop`: stop HTTP and diff polling.
 - `reply`: reply to a browser thread; `ephemeral: true` is transient.
 - `get_url`: return the active browser URL.

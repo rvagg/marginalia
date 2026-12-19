@@ -28,6 +28,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
+    setTitle: () => {},
     notRunning: () => 'marginalia is not running',
     isRunning: () => true
   })
@@ -94,6 +95,7 @@ test('poll_comments remains a draining fallback', async () => {
     version: 'test',
     startServer: async () => '',
     stopServer: async () => {},
+    setTitle: () => {},
     notRunning: () => 'restarted at 14:02',
     isRunning: () => false
   })
@@ -153,6 +155,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
+    setTitle: () => {},
     notRunning: () => 'marginalia is not running',
     isRunning: () => true
   })
@@ -175,6 +178,41 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
       { type: 'reply', thread_id: 't_1', text: 'Checking.', ephemeral: true },
       { type: 'thread', thread }
     ])
+  } finally {
+    await client.close()
+    await server.close()
+  }
+})
+
+test('start passes a title, and set_title renames without a running review', async () => {
+  const starts: unknown[] = []
+  const titles: string[] = []
+  const { server } = createMcpServer({
+    broadcast: () => {},
+    getUrl: () => '',
+    getProjectDir: () => '.',
+    mailbox: new CommentMailbox(),
+    threads: new ThreadLog(),
+    version: 'test',
+    startServer: async (opts) => { starts.push(opts); return 'http://127.0.0.1:3456' },
+    stopServer: async () => {},
+    setTitle: title => { titles.push(title) },
+    notRunning: () => 'not running',
+    isRunning: () => false
+  })
+  const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  try {
+    await client.callTool({ name: 'start', arguments: { title: ' Session titles ' } })
+    assert.deepEqual(starts, [{ title: 'Session titles' }])
+    const renamed = CallToolResultSchema.parse(await client.callTool({ name: 'set_title', arguments: { title: 'Idle stop' } }))
+    await client.callTool({ name: 'set_title', arguments: { title: '' } })
+    assert.deepEqual(titles, ['Idle stop', ''])
+    assert.deepEqual(renamed.content, [{ type: 'text', text: 'title set to "Idle stop"' }])
+    const long = CallToolResultSchema.parse(await client.callTool({ name: 'set_title', arguments: { title: 'x'.repeat(121) } }))
+    assert.match(long.content[0]?.type === 'text' ? long.content[0].text : '', /^error:/)
   } finally {
     await client.close()
     await server.close()

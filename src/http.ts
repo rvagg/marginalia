@@ -59,6 +59,10 @@ export interface WebState {
   poll: PollStatus
   // Names one review; a page that reconnects to another one keeps its unsent drafts.
   instance: string
+  // Names the agent session, for a user with several: a title the agent gives,
+  // and the client's session ID when it passes one.
+  title: string
+  session: string | null
   // client_ids of handled submissions, so a resent one is acknowledged but not repeated.
   received: Set<string>
 }
@@ -288,7 +292,7 @@ function handleWebSocketConnection(
 ) {
   state.clients.add(ws)
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll, instance: state.instance }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }

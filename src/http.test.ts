@@ -31,6 +31,8 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     token: 'secret',
     poll: { everyMs: 500, error: null },
     instance: 'i1',
+    title: 'Hardening',
+    session: '1019b442-4fc0-4b12-84f7-37ac7fd57da1',
     received: new Set()
   }
   const published: Array<Record<string, string>> = []
@@ -93,6 +95,8 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     const reloaded = await connect()
     assert.deepEqual(reloaded.init.threads.map((t: any) => [t.id, t.resolved, t.messages.length]), [['t_1', true, 1], ['t_2', false, 1], ['t_3', false, 1]])
     assert.equal(reloaded.init.instance, 'i1')
+    assert.equal(reloaded.init.title, 'Hardening')
+    assert.equal(reloaded.init.session, '1019b442-4fc0-4b12-84f7-37ac7fd57da1')
 
     const general = JSON.stringify({ type: 'general', text: 'Overall?', client_id: 'c1' })
     a.ws.send(general)
@@ -129,6 +133,8 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     token: 'secret-token-1234',
     poll: { everyMs: 500, error: null },
     instance: 'i1',
+    title: '',
+    session: null,
     received: new Set()
   }
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })

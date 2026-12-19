@@ -66,6 +66,9 @@ import { buildTree } from './file-tree.js'
   const loadingState = document.getElementById('loading-state')
   const emptyState = document.getElementById('empty-state')
   const projectDirEl = document.getElementById('project-dir')
+  const sessionTitleEl = document.getElementById('session-title')
+  const sessionIdEl = document.getElementById('session-id')
+  const sessionSepEl = document.getElementById('session-sep')
   const statusEl = document.getElementById('status')
   const permissionBar = document.getElementById('permission-bar')
   const permissionText = document.getElementById('permission-text')
@@ -355,6 +358,23 @@ import { buildTree } from './file-tree.js'
     }
   }
 
+  // The agent's title and the client's session ID tell one session's review
+  // from another's; the tab falls back to the project's directory name.
+  let projectDir = ''
+  function showSession(title, session) {
+    sessionTitleEl.textContent = title || ''
+    sessionTitleEl.title = title || ''
+    sessionTitleEl.classList.toggle('hidden', !title)
+    if (session !== undefined) {
+      sessionIdEl.textContent = session ? session.slice(0, 8) : ''
+      sessionIdEl.title = session ? 'Session ' + session : ''
+      sessionIdEl.classList.toggle('hidden', !session)
+    }
+    sessionSepEl.classList.toggle('hidden', sessionTitleEl.classList.contains('hidden') && sessionIdEl.classList.contains('hidden'))
+    const name = title || projectDir.split(/[\\/]/).filter(Boolean).pop()
+    document.title = name ? name + ' \u00b7 marginalia' : 'marginalia'
+  }
+
   function handleMessage(msg) {
     switch (msg.type) {
       case 'init': {
@@ -362,6 +382,8 @@ import { buildTree } from './file-tree.js'
         instance = msg.instance
         if (restarted) forgetThreads()
         projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
+        projectDir = msg.projectDir
+        showSession(msg.title, msg.session)
         showBase(msg.base ?? null)
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
         renderDiff(msg.diff)
@@ -391,6 +413,9 @@ import { buildTree } from './file-tree.js'
           // Browsers without a datalist picker still leave the input focused.
           try { baseInput.showPicker() } catch {}
         }
+        break
+      case 'title':
+        showSession(msg.title)
         break
       case 'base_error':
         showBaseError(msg.error)

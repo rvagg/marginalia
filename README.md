@@ -152,7 +152,9 @@ By default, marginalia starts idle. Ask the agent to start it:
 
 > "start marginalia"
 
-The agent calls the `start` tool, picks a port, and gives you the URL. Only parameters you mention are set; everything else uses defaults.
+The agent calls the `start` tool, picks a port, and gives you the URL. Only the directory, base, port and host you mention are set; everything else uses defaults.
+
+The agent also gives the review a title, shown in the page header and the browser tab, so you can tell sessions apart. Name one yourself ("start marginalia, call it hardening") or ask for a new one later. Under Claude Code the header also shows the start of the session ID, as `claude --resume` lists it.
 
 ## Environment variables
 

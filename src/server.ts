@@ -42,6 +42,9 @@ const state: WebState = {
   token: '',
   poll: { everyMs: 0, error: null },
   instance: '',
+  title: '',
+  // Claude Code names its session to the servers it starts.
+  session: process.env.CLAUDE_CODE_SESSION_ID || null,
   received: new Set()
 }
 
@@ -89,7 +92,7 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ serve
   })
 }
 
-type StartOptions = { dir?: string; base?: string; port?: number; host?: string }
+type StartOptions = { dir?: string; base?: string; port?: number; host?: string; title?: string }
 
 export async function startServer(opts: StartOptions = {}): Promise<string> {
   try {
@@ -123,6 +126,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   state.threads.clear()
   state.received.clear()
   state.instance = randomBytes(9).toString('base64url')
+  if (opts.title !== undefined) state.title = opts.title
   state.projectDir = dir
   state.base = base
   state.lastDiff = diff
@@ -177,6 +181,12 @@ async function setBase(base: string | undefined): Promise<void> {
   poller?.kick()
 }
 
+// The title belongs to the session, so it outlasts a stop and a restart.
+function setTitle(title: string): void {
+  state.title = title
+  broadcast({ type: 'title', title })
+}
+
 export async function stopServer(): Promise<void> {
   if (poller) {
     poller.stop()
@@ -210,6 +220,7 @@ const { server: mcp, publishComment } = createMcpServer({
   version,
   startServer,
   stopServer,
+  setTitle,
   notRunning: () => describeIdle(idle, Date.now()),
   isRunning: () => httpServer !== null
 })
