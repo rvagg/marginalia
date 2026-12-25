@@ -1,3 +1,5 @@
+import { locateAnchor } from './anchor.js'
+
 // Reveals a diff's hidden lines by rewriting the diff itself: a revealed line
 // becomes ordinary context, so whatever reads the drawn diff treats it as any
 // other line. Line numbers here are the new file's; an unchanged line's old
@@ -13,8 +15,11 @@ const SMALL_GAP = 20
 // only this much context around each hunk.
 const WHOLE_FILE_LINES = 5000
 const WIDE_CONTEXT = 40
-// Lines of context the server asks git for.
+// Lines of context the server asks git for, and that a comment's lines get.
 const CONTEXT = 3
+// The loosest match that places a comment on a hidden line: its line and both
+// neighbours. One neighbour, as locateAnchor allows, is too common in a whole file.
+const MAX_HIDDEN_FUZZ = 2
 const NO_NEWLINE = '\\ No newline at end of file'
 
 /** The lines of a file's text. */
@@ -75,6 +80,42 @@ export function stepRange({ from, to }, step) {
 export function wholeFileRanges(diff, total) {
   if (total <= WHOLE_FILE_LINES) return [[1, total]]
   return parse(diff).hunks.map((hunk) => [hunk.newStart - WIDE_CONTEXT, newEnd(hunk) + WIDE_CONTEXT])
+}
+
+/**
+ * The ranges that show the comments whose lines a file's diff hides, with
+ * context around each as GitHub gives it. A comment on a line that changed, or
+ * on a range that did or that ends on a deleted line, gets none.
+ * @param {string} diff
+ * @param {string[]} lines the file's new version, from fileLines
+ * @param {CommentTarget[]} targets
+ */
+export function commentRanges(diff, lines, targets) {
+  if (!targets.length) return []
+  const gaps = hiddenGaps(diff, lines.length)
+  // As the page shows them, which is how anchors record them.
+  const texts = new Map(lines.map((line, i) => [i + 1, line.replace(/\r?(\n.*)?$/, '')]))
+  const find = ({ side, anchor }) => {
+    const found = side === 'right' ? locateAnchor(anchor, texts) : null
+    return found && found.fuzz <= MAX_HIDDEN_FUZZ ? found.line : null
+  }
+  // code can have deleted lines among the file's own.
+  const holds = (code, from, to) => {
+    let line = from
+    for (const text of code.split('\n')) if (line <= to && text === texts.get(line)) line++
+    return line > to
+  }
+
+  const ranges = []
+  for (const target of targets) {
+    const to = find(target)
+    const from = target.start ? find(target.start) : to
+    if (from === null || to === null || from > to) continue
+    if (!gaps.some((gap) => gap.from <= to && from <= gap.to)) continue
+    if (target.start && target.code !== undefined && !holds(target.code, from, to)) continue
+    ranges.push([from - CONTEXT, to + CONTEXT])
+  }
+  return ranges
 }
 
 /**

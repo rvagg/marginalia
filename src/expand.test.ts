@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type LineRange } from '../ui/expand.js'
+import { createAnchor } from '../ui/anchor.js'
+import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type LineRange } from '../ui/expand.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'marginalia-expand-'))
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
@@ -118,6 +119,57 @@ test('expanding a whole file shows a long one only around its hunks', () => {
   const diff = gitDiff(text(before), text(edit(before, 1000, 3000)))
   assert.deepEqual(wholeFileRanges(diff, 5000), [[1, 5000]])
   assert.deepEqual(wholeFileRanges(diff, 5001), [[957, 1043], [2957, 3043]])
+})
+
+// A comment as the page anchors it, on one line or from a first to a last.
+function comment(lines: string[], from: number, to = from) {
+  const shown = new Map(lines.map((line, i) => [i + 1, line]))
+  const point = (line: number) => ({ side: 'right' as const, anchor: createAnchor(shown, line)! })
+  return from === to ? point(to) : { ...point(to), start: point(from), code: lines.slice(from - 1, to).join('\n') }
+}
+
+test('a comment on a hidden line gets three lines each side', () => {
+  const before = numbered(200)
+  const now = edit(before, 40, 150)
+  const diff = gitDiff(text(before), text(now))
+  const ranges = (...targets: Array<ReturnType<typeof comment>>) => commentRanges(diff, fileLines(text(now)), targets)
+
+  // As GitHub does it, the island stays apart from the hunk with one line still hidden.
+  assert.deepEqual(ranges(comment(now, 48)), [[45, 51]])
+  assert.deepEqual(headers(expandDiff(diff, fileLines(text(now)), ranges(comment(now, 48)))).map(h => h.slice(0, 17)),
+    ['@@ -37,7 +37,7 @@', '@@ -45,7 +45,7 @@', '@@ -147,7 +147,7 '])
+  assert.deepEqual(ranges(comment(now, 80, 90), comment(now, 200)), [[77, 93], [197, 203]])
+  // The diff shows these already, whole; a range reaching out of a hunk is not.
+  assert.deepEqual(ranges(comment(now, 40), comment(now, 43), comment(now, 38, 42)), [])
+  assert.deepEqual(ranges(comment(now, 42, 50)), [[39, 53]])
+  assert.deepEqual(ranges(), [])
+})
+
+test('a comment on a hidden line is found after edits elsewhere, not after its own line changes', () => {
+  const before = numbered(200)
+  const at80 = comment(before, 80)
+  const range = comment(before, 80, 90)
+  const rangesIn = (now: string[], ...targets: Array<ReturnType<typeof comment>>) =>
+    commentRanges(gitDiff(text(before), text(now)), fileLines(text(now)), targets)
+
+  assert.deepEqual(rangesIn(before.toSpliced(10, 0, 'x', 'y'), at80, range), [[79, 85], [79, 95]])
+  assert.deepEqual(rangesIn(edit(before, 80), at80), [])
+  assert.deepEqual(rangesIn(edit(before, 85), range), [])
+  // Its line gone, a hidden look-alike with one neighbour in common isn't it.
+  const twice = before.with(149, 'line 79').with(150, 'line 80')
+  assert.deepEqual(commentRanges(gitDiff(text(twice), text(edit(twice, 80))), fileLines(text(edit(twice, 80))), [comment(twice, 80)]), [])
+
+  // The page shows neither carriage returns nor git's end-of-file marker.
+  const crlf = fileLines(text(edit(before, 10), '\r\n').slice(0, -2))
+  const diff = gitDiff(text(before, '\r\n').slice(0, -2), text(edit(before, 10), '\r\n').slice(0, -2))
+  assert.deepEqual(commentRanges(diff, crlf, [comment(before, 100), comment(before, 200)]), [[97, 103], [197, 203]])
+})
+
+test('a commented range with a deletion inside is found', () => {
+  const before = numbered(200)
+  const now = before.toSpliced(99, 1)
+  const target = { ...comment(now, 80, 110), code: before.slice(79, 111).join('\n') }
+  assert.deepEqual(commentRanges(gitDiff(text(before), text(now)), fileLines(text(now)), [target]), [[77, 113]])
 })
 
 test('ranges follow their lines through an edit', () => {
