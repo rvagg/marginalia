@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -58,6 +58,24 @@ test('getCurrentDiff rejects outside a git repository', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
+})
+
+test('getCurrentDiff sees an edit made in the same second as a commit', async () => {
+  await withRepo(async (dir) => {
+    const file = join(dir, 'a.txt')
+    const second = new Date('2026-01-01T00:00:00Z')
+    // Leaves size and mtime, set below, as all that git compares.
+    await execFile('git', ['config', 'core.trustctime', 'false'], { cwd: dir })
+    await writeFile(file, 'old\n')
+    await utimes(file, second, second)
+    await execFile('git', ['add', '.'], { cwd: dir })
+    await execFile('git', ['commit', '-m', 'initial'], { cwd: dir })
+    await utimes(join(dir, '.git', 'index'), second, second)
+    await writeFile(file, 'new\n')
+    await utimes(file, second, second)
+
+    assert.match((await getCurrentDiff(dir)).diff, /^\+new$/m)
+  })
 })
 
 test('getCurrentDiff keeps tracked files that match ignore rules', async () => {
