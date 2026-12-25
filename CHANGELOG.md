@@ -1,3 +1,13 @@
+## [0.10.0](https://github.com/rvagg/marginalia/compare/v0.9.2...v0.10.0) (2026-12-25)
+
+### Features
+
+* expand hidden diff context ([#98](https://github.com/rvagg/marginalia/issues/98)) ([23df356](https://github.com/rvagg/marginalia/commit/23df3569f575fd77077ffb2348d1be454e905874)), closes [#61](https://github.com/rvagg/marginalia/issues/61)
+
+### Bug Fixes
+
+* show edits made in the same second as a commit ([#99](https://github.com/rvagg/marginalia/issues/99)) ([904ac69](https://github.com/rvagg/marginalia/commit/904ac69b3bbd50c7b734cab5de58ab95592e5506))
+
 ## [0.9.2](https://github.com/rvagg/marginalia/compare/v0.9.1...v0.9.2) (2026-12-25)
 
 ### Trivial Changes
