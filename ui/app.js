@@ -1,5 +1,5 @@
 import { createAnchor, locateAnchor } from './anchor.js'
-import { expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
+import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { buildTree } from './file-tree.js'
 
@@ -386,6 +386,7 @@ import { buildTree } from './file-tree.js'
     switch (msg.type) {
       case 'init': {
         const restarted = instance !== null && msg.instance !== instance
+        unexpandable.clear()
         instance = msg.instance
         if (restarted) forgetThreads()
         projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
@@ -709,7 +710,7 @@ import { buildTree } from './file-tree.js'
 
     diff2htmlUi.draw()
     groupChangeRuns()
-    indexDiff()
+    indexDiff(chunks)
 
     buildFileHeaders(chunks.map(modeChange))
     addExpanders(chunks, shown)
@@ -727,11 +728,13 @@ import { buildTree } from './file-tree.js'
 
   // The diff the server last sent; a render still waiting on an earlier one gives way.
   let latestDiff = ''
-  // A file's `diff --git` line -> { id, lines, ranges, all }: the blob ID and
-  // lines of its new version, the ranges opened step by step, and whether the
-  // whole file was opened.
+  // A file's `diff --git` line -> { file, id, lines, ranges, all }: its name on
+  // the page, the blob ID and lines of its new version, the ranges opened step
+  // by step, and whether the whole file was opened. A file has one once it is
+  // opened, or searched for a comment's line.
   const expansions = new Map()
-  // Blobs that can't be opened: too large, or not the text the diff shows.
+  // Blobs that can't be opened: too large, not the text the diff shows, or
+  // asked for while disconnected, which a new connection clears.
   const unexpandable = new Set()
 
   const fileKey = (chunk) => chunk.slice(0, chunk.indexOf('\n'))
@@ -751,15 +754,18 @@ import { buildTree } from './file-tree.js'
         const versions = await Promise.all(edited.map(([, chunk]) => fetchNewVersion(chunk)))
         if (latestDiff !== diffText) return
         for (const [i, [expansion, chunk]] of edited.entries()) {
-          const lines = versions[i]
-          if (!lines) continue
-          expansion.ranges = moveRanges(expansion.ranges, expansion.lines, lines)
-          expansion.lines = lines
-          expansion.id = newBlobId(chunk)
+          if (versions[i]) storeVersion(chunk, expansion.file, versions[i])
         }
       }
     }
     renderDiff(diffText)
+  }
+
+  function storeVersion(chunk, file, lines) {
+    const id = newBlobId(chunk)
+    const expansion = expansions.get(fileKey(chunk))
+    if (!expansion) expansions.set(fileKey(chunk), { file, id, lines, ranges: [], all: false })
+    else Object.assign(expansion, { id, lines, ranges: moveRanges(expansion.ranges, expansion.lines, lines) })
   }
 
   async function fetchNewVersion(chunk) {
@@ -769,8 +775,8 @@ import { buildTree } from './file-tree.js'
       const res = await fetchApi('/api/blob/' + id)
       const lines = res.ok ? fileLines((await res.json()).text) : null
       if (lines && fitsDiff(chunk, lines)) return lines
-      unexpandable.add(id)
     } catch {}
+    unexpandable.add(id)
     return null
   }
 
@@ -783,20 +789,67 @@ import { buildTree } from './file-tree.js'
   function expandChunk(chunk) {
     const expansion = expansionOf(chunk)
     if (!expansion) return chunk
-    const { lines, ranges, all } = expansion
-    return expandDiff(chunk, lines, all ? [...ranges, ...wholeFileRanges(chunk, lines.length)] : ranges)
+    const { file, lines, ranges, all } = expansion
+    return expandDiff(chunk, lines, [
+      ...ranges,
+      ...(all ? wholeFileRanges(chunk, lines.length) : []),
+      ...commentRanges(chunk, lines, commentTargets(file))
+    ])
   }
 
-  async function expandFile(chunk, change) {
-    if (!expansionOf(chunk)) {
-      const lines = await fetchNewVersion(chunk)
-      if (!latestDiff.includes(chunk)) return
-      // Another click may have got here first.
-      if (lines && !expansionOf(chunk)) expansions.set(fileKey(chunk), { id: newBlobId(chunk), lines, ranges: [], all: false })
-    }
+  // Gets the lines of a file's new version, unless it can't be opened or the
+  // diff has moved on; returns whether the diff is still the one on the page.
+  async function loadVersion(chunk, file) {
+    if (expansionOf(chunk)) return true
+    const lines = await fetchNewVersion(chunk)
+    if (!latestDiff.includes(chunk)) return false
+    // Another caller may have got here first.
+    if (lines && !expansionOf(chunk)) storeVersion(chunk, file, lines)
+    return true
+  }
+
+  async function expandFile(chunk, file, change) {
+    if (!await loadVersion(chunk, file)) return
     const expansion = expansionOf(chunk)
     if (expansion) change(expansion)
     renderExpanded()
+  }
+
+  // --- Comments on hidden lines ---
+
+  // Their lines show whatever else is open, so a reload or a collapse keeps
+  // them in the diff.
+  function commentTargets(file) {
+    const drafts = [...diffContainer.querySelectorAll('.comment-input-row')].map((row) => commentInputs.get(row))
+    return [...Object.values(threads), ...drafts, ...heldDrafts]
+      .filter((comment) => comment?.file === file && comment.target)
+      .map((comment) => comment.target)
+  }
+
+  // Files to search for a comment's line that the diff doesn't show, or shows
+  // only a near match for.
+  const searches = new Set()
+
+  // Returns whether the file is still to be searched.
+  function searchFile(file) {
+    const chunk = diffIndex.get(file)?.chunk
+    const id = chunk && newBlobId(chunk)
+    if (!id || unexpandable.has(id) || expansionOf(chunk) || !commentTargets(file).length) return false
+    if (!searches.size) queueMicrotask(runSearches)
+    searches.add(file)
+    return true
+  }
+
+  async function runSearches() {
+    const files = [...searches]
+    searches.clear()
+    const found = await Promise.all(files.map(async (file) => {
+      const chunk = diffIndex.get(file)?.chunk
+      if (!chunk || !await loadVersion(chunk, file)) return false
+      const lines = expansionOf(chunk)?.lines
+      return Boolean(lines) && commentRanges(chunk, lines, commentTargets(file)).length > 0
+    }))
+    if (found.includes(true)) renderDiff(latestDiff)
   }
 
   // The render replaces the button just pressed; its successor takes the focus.
@@ -819,10 +872,12 @@ import { buildTree } from './file-tree.js'
   function addExpanders(chunks, shown) {
     for (const [i, wrapper] of fileWrappers().entries()) {
       const chunk = chunks[i]
+      const file = wrapper.querySelector('.d2h-file-name')?.textContent.trim()
       if (unexpandable.has(newBlobId(chunk))) continue
       const expansion = expansionOf(chunk)
       const gaps = hiddenGaps(shown[i], expansion?.lines.length)
-      if (!gaps.length && !expansion) continue
+      const opened = Boolean(expansion && (expansion.all || expansion.ranges.length))
+      if (!gaps.length && !opened) continue
 
       const headerRows = [...wrapper.querySelectorAll('.d2h-diff-tbody > tr')].filter((row) => row.querySelector('td.d2h-info'))
       for (const gap of gaps) {
@@ -830,22 +885,22 @@ import { buildTree } from './file-tree.js'
         for (const step of gap.steps) {
           const [icon, label] = EXPAND_STEPS[step]
           const btn = iconButton('mg-expand', icon, label(gap), () => {
-            void expandFile(chunk, (exp) => { exp.ranges.push(stepRange(gap, step)) })
+            void expandFile(chunk, file, (exp) => { exp.ranges.push(stepRange(gap, step)) })
           })
           btn.dataset.expand = `${i}:${gap.hunk}:${step}`
           row.firstElementChild.append(btn)
         }
       }
 
-      const open = expansion && (expansion.all || !gaps.length)
+      const open = opened && (expansion.all || !gaps.length)
       const fileBtn = iconButton('mg-expand-file', open ? ICON_FOLD : ICON_UNFOLD, open ? 'Collapse unchanged lines' : 'Expand all lines', () => {
         if (open) {
           const inside = wrapper.getBoundingClientRect().top < diffContainer.getBoundingClientRect().top
-          expansions.delete(fileKey(chunk))
+          Object.assign(expansion, { ranges: [], all: false })
           // Collapsed from among its opened lines, the file would leave the view.
           if (!renderExpanded() && inside) fileWrappers()[i].scrollIntoView({ block: 'start', behavior: 'instant' })
         } else {
-          void expandFile(chunk, (exp) => { exp.all = true })
+          void expandFile(chunk, file, (exp) => { exp.all = true })
         }
       })
       fileBtn.dataset.expand = `${i}:file`
@@ -909,16 +964,18 @@ import { buildTree } from './file-tree.js'
     return row ?? null
   }
 
-  // file -> { wrapper, left, right }; each side holds line -> text and line -> row.
+  // file -> { wrapper, chunk, left, right }: chunk is its part of the diff as
+  // sent; each side holds line -> text and line -> row.
   let diffIndex = new Map()
 
-  function indexDiff() {
+  function indexDiff(chunks) {
     diffIndex = new Map()
-    for (const wrapper of fileWrappers()) {
+    for (const [i, wrapper] of fileWrappers().entries()) {
       const file = wrapper.querySelector('.d2h-file-name')?.textContent.trim()
       if (!file) continue
       const entry = {
         wrapper,
+        chunk: chunks[i],
         left: { texts: new Map(), rows: new Map() },
         right: { texts: new Map(), rows: new Map() }
       }
@@ -1840,8 +1897,11 @@ import { buildTree } from './file-tree.js'
     const lines = diffIndex.get(file)?.[target.side]
     if (!lines) return null
     const found = locateAnchor(target.anchor, lines.texts)
+    // Until the file is searched, a near match may stand in for a hidden line,
+    // and mustn't replace its anchor.
+    const provisional = found?.fuzz !== 0 && target.side === 'right' && searchFile(file)
     if (!found) return null
-    target.anchor = createAnchor(lines.texts, found.line)
+    if (!provisional) target.anchor = createAnchor(lines.texts, found.line)
     return lines.rows.get(found.line)
   }
 

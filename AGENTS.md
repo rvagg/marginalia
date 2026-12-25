@@ -56,7 +56,7 @@ The diff always has three lines of context, whatever the user's git config says,
 
 The page opens hidden lines as GitHub does: 21 at a time from a hunk's header row, or a whole file up to 5,000 lines, past which it shows 40 lines around each hunk. It fetches the file's new version from `GET /api/blob/<id>`, which serves only the blob IDs named in the current diff, so the lines always belong to the diff on screen. An opened line becomes a context line in the diff text itself. Comments, anchors and ranges then need no special case, and nor should new code add one: read lines from the drawn diff. A file whose content isn't what the diff shows, as with a `textconv` filter, can't be opened.
 
-Opened lines are page state. They follow edits to the file, and a reload closes them, which leaves a comment on one outdated.
+Opened lines are page state: they follow edits to the file, and a reload closes them. The lines of a comment or an unsent draft stay open regardless, with three lines around them as on GitHub, so a thread is marked outdated only when its line has changed. When a thread's line isn't in the diff, or only nearly matches a line there, the page fetches the file once to search it; until then the thread keeps its original anchor.
 
 ### UI boundaries
 
