@@ -7,7 +7,7 @@ import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index
 import { CommentMailbox } from './comments.js'
 import { listBaseSuggestions } from './refs.js'
 import { vendorFile } from './vendor.js'
-import { MAX_DIFF_BYTES } from './diff.js'
+import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
 import type { PollStatus } from './poller.js'
 import type { Thread, ThreadLog } from './threads.js'
 
@@ -130,6 +130,20 @@ function handleHttpRequest(uiDir: string, state: WebState) {
     if (url.pathname === '/api/diff') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null }))
+      return
+    }
+
+    // The whole of a changed file, for the lines its diff leaves out.
+    if (url.pathname.startsWith('/api/blob/')) {
+      state.noteActivity()
+      try {
+        const text = await readNewVersion(state.projectDir, state.lastDiff, url.pathname.slice('/api/blob/'.length))
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ text }))
+      } catch {
+        res.writeHead(404)
+        res.end('not found')
+      }
       return
     }
 

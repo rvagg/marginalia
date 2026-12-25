@@ -97,6 +97,8 @@ td.d2h-code-linenumber.d2h-ins { background: var(--mg-diff-ins-gutter-bg) !impor
 
 td.d2h-info { background: var(--mg-diff-hunk-bg) !important; }
 td.d2h-code-linenumber.d2h-info { background: var(--mg-diff-hunk-gutter-bg) !important; }
+/* As tall as an expand button, and centred beside two. */
+td.d2h-info:not(.d2h-code-linenumber) { vertical-align: middle !important; line-height: 20px !important; }
 .d2h-info .d2h-code-line, .d2h-info .d2h-code-line-ctn { color: var(--mg-diff-hunk-text) !important; }
 
 /* Character-level highlights within changed lines */
@@ -162,7 +164,7 @@ td.d2h-code-linenumber.d2h-info { background: var(--mg-diff-hunk-gutter-bg) !imp
 
 .d2h-diff-tbody tr:hover .d2h-code-linenumber::after,
 .d2h-diff-tbody tr.mg-range-edge .d2h-code-linenumber::after { opacity: 1; }
-.d2h-diff-tbody tr.d2h-info:hover .d2h-code-linenumber::after { opacity: 0; }
+.d2h-diff-tbody tr .d2h-code-linenumber.d2h-info::after { display: none; }
 
 /* Lines being commented on keep their colour and gain a bar under the +,
    both centred on the border between line numbers and code, as on GitHub. */
