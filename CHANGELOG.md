@@ -1,3 +1,9 @@
+## [0.11.0](https://github.com/rvagg/marginalia/compare/v0.10.0...v0.11.0) (2026-12-25)
+
+### Features
+
+* keep comments on hidden lines in view ([#100](https://github.com/rvagg/marginalia/issues/100)) ([e64c7be](https://github.com/rvagg/marginalia/commit/e64c7be777c255a2b41204b55f6a03285db3b696))
+
 ## [0.10.0](https://github.com/rvagg/marginalia/compare/v0.9.2...v0.10.0) (2026-12-25)
 
 ### Features
