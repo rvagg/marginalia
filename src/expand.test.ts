@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type LineRange } from '../ui/expand.js'
+
+const dir = mkdtempSync(join(tmpdir(), 'marginalia-expand-'))
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+
+// Git's own diff of two texts, with as much context as asked.
+function gitDiff(before: string, now: string, context = 3): string {
+  writeFileSync(join(dir, 'a'), before)
+  writeFileSync(join(dir, 'b'), now)
+  try {
+    execFileSync('git', ['-c', 'core.autocrlf=false', 'diff', '--no-index', '--full-index', `--unified=${context}`, '--inter-hunk-context=0', 'a', 'b'], { cwd: dir, stdio: 'pipe' })
+  } catch (err) {
+    // --no-index exits 1 when the files differ.
+    return (err as { stdout: Buffer }).stdout.toString()
+  }
+  throw new Error('the texts are the same')
+}
+
+const numbered = (count: number) => Array.from({ length: count }, (_, i) => `line ${i + 1}`)
+const text = (lines: string[], eol = '\n') => lines.map(line => line + eol).join('')
+
+function edit(lines: string[], ...at: number[]): string[] {
+  return lines.map((line, i) => at.includes(i + 1) ? line + ' edited' : line)
+}
+
+const headers = (diff: string) => diff.split('\n').filter(line => line.startsWith('@@'))
+// Git names what precedes a hunk; an expanded one starts elsewhere.
+const withoutHeadings = (diff: string) => diff.replace(/^(@@ .+? @@).*$/gm, '$1')
+
+test('a fully expanded diff is the one git makes with unlimited context', () => {
+  const before = numbered(120)
+  const inserted = edit(before, 90).toSpliced(40, 0, 'new 1', 'new 2', 'new 3')
+  const cases: Record<string, [string, string]> = {
+    'edits, an insertion and a deletion': [text(before), text(inserted.toSpliced(70, 2))],
+    'edits at both ends': [text(before), text(edit(before, 1, 120))],
+    'no final newline': [text(before).slice(0, -1), text(edit(before, 60)).slice(0, -1)],
+    'a final newline added': [text(before).slice(0, -1), text(edit(before, 60))],
+    'CRLF line ends': [text(before, '\r\n'), text(edit(before, 60), '\r\n')],
+    'lines that look like diff syntax': [text(['@@ -1 +1 @@', '-- a', '\\ x', ...before]), text(['@@ -1 +1 @@', '-- a', '\\ x', ...edit(before, 60)])]
+  }
+  for (const [name, [old, now]] of Object.entries(cases)) {
+    const lines = fileLines(now)
+    const diff = gitDiff(old, now)
+    assert.ok(fitsDiff(diff, lines), name)
+    const expanded = expandDiff(diff, lines, [[1, lines.length]])
+    assert.equal(withoutHeadings(expanded), withoutHeadings(gitDiff(old, now, 1000)), name)
+    assert.deepEqual(hiddenGaps(expanded, lines.length), [], name)
+  }
+})
+
+test('gaps offer the steps GitHub offers', () => {
+  const before = numbered(200)
+  // Three context lines each side leave 20 lines hidden, then 21.
+  const diff = gitDiff(text(before), text(edit(before, 50, 77, 105)))
+  assert.deepEqual(hiddenGaps(diff), [
+    { hunk: 0, from: 1, to: 46, steps: ['up'] },
+    { hunk: 1, from: 54, to: 73, steps: ['all'] },
+    { hunk: 2, from: 81, to: 101, steps: ['down', 'up'] },
+    { hunk: 3, from: 109, to: null, steps: ['down'] }
+  ])
+  assert.deepEqual(hiddenGaps(diff, 200).at(-1), { hunk: 3, from: 109, to: 200, steps: ['down'] })
+  assert.deepEqual(hiddenGaps(diff, 108).length, 3)
+})
+
+test('a file shown to its end has no gap there', () => {
+  const before = numbered(50)
+  const atEnd = (old: string, now: string) => !hiddenGaps(gitDiff(old, now)).some(gap => gap.to === null)
+  assert.ok(atEnd(text(before), text(edit(before, 48))))
+  assert.ok(atEnd(text(before), text(before.slice(0, -1))))
+  assert.ok(atEnd(text(before).slice(0, -1), text(edit(before, 47)).slice(0, -1)))
+  assert.ok(!atEnd(text(before), text(edit(before, 46))))
+  assert.deepEqual(hiddenGaps(gitDiff('', text(before))), [])
+  assert.deepEqual(hiddenGaps(gitDiff(text(before), '')), [])
+  assert.deepEqual(hiddenGaps('diff --git a/x b/x\nold mode 100644\nnew mode 100755\n'), [])
+})
+
+test('a step opens 21 lines, less where the gap or the file ends', () => {
+  const gap = { hunk: 1, from: 100, to: 200, steps: [] }
+  assert.deepEqual(stepRange(gap, 'down'), [100, 120])
+  assert.deepEqual(stepRange(gap, 'up'), [180, 200])
+  assert.deepEqual(stepRange({ ...gap, to: 110 }, 'down'), [100, 110])
+  assert.deepEqual(stepRange({ ...gap, to: 110 }, 'up'), [100, 110])
+  assert.deepEqual(stepRange({ ...gap, to: 110 }, 'all'), [100, 110])
+  assert.deepEqual(stepRange({ ...gap, to: null }, 'down'), [100, 120])
+})
+
+test('partly opened gaps keep their hunks apart, with old lines numbered from the hunk above', () => {
+  const before = numbered(200)
+  const now = edit(before, 150).toSpliced(50, 0, 'new')
+  const lines = fileLines(text(now))
+  const diff = gitDiff(text(before), text(now))
+  assert.deepEqual(headers(diff), ['@@ -48,6 +48,7 @@ line 47', '@@ -147,7 +148,7 @@ line 146'])
+
+  // Down from the first hunk and up from the second; only an unmoved start keeps its heading.
+  assert.deepEqual(headers(expandDiff(diff, lines, [[55, 75]])), ['@@ -48,27 +48,28 @@ line 47', '@@ -147,7 +148,7 @@ line 146'])
+  assert.deepEqual(headers(expandDiff(diff, lines, [[127, 147]])), ['@@ -48,6 +48,7 @@ line 47', '@@ -126,28 +127,28 @@'])
+
+  // Lines touching neither hunk make one of their own, which opens like any other.
+  const island = expandDiff(diff, lines, [[100, 106]])
+  assert.deepEqual(headers(island), ['@@ -48,6 +48,7 @@ line 47', '@@ -99,7 +100,7 @@', '@@ -147,7 +148,7 @@ line 146'])
+  assert.match(island, /\n line 99\n line 100\n/)
+  assert.deepEqual(hiddenGaps(island, 201).map(({ from, to }) => [from, to]), [[1, 47], [55, 99], [107, 147], [155, 201]])
+
+  // Ranges can overlap each other, the hunks and the ends of the file.
+  const closed = expandDiff(diff, lines, [[120, 500], [50, 130], [-5, 3]])
+  assert.deepEqual(headers(closed), ['@@ -1,3 +1,3 @@', '@@ -48,153 +48,154 @@ line 47'])
+  assert.equal(expandDiff(diff, lines, []), diff)
+})
+
+test('expanding a whole file shows a long one only around its hunks', () => {
+  const before = numbered(5001)
+  const diff = gitDiff(text(before), text(edit(before, 1000, 3000)))
+  assert.deepEqual(wholeFileRanges(diff, 5000), [[1, 5000]])
+  assert.deepEqual(wholeFileRanges(diff, 5001), [[957, 1043], [2957, 3043]])
+})
+
+test('ranges follow their lines through an edit', () => {
+  const before = numbered(100)
+  const move = (after: string[], ...ranges: LineRange[]) => moveRanges(ranges, before, after)
+  assert.deepEqual(move(before.toSpliced(50, 0, 'x', 'y'), [10, 20], [60, 70]), [[10, 20], [62, 72]])
+  assert.deepEqual(move(before.toSpliced(50, 5), [10, 20], [60, 70]), [[10, 20], [55, 65]])
+  // An edit inside a range leaves its ends on their lines.
+  assert.deepEqual(move(before.toSpliced(50, 0, 'x'), [40, 60]), [[40, 61]])
+  assert.deepEqual(move(edit(before, 50), [40, 60]), [[40, 60]])
+  assert.deepEqual(move(before, [40, 60]), [[40, 60]])
+})
+
+test('content the hunks were not made from is refused', () => {
+  const before = numbered(60)
+  const now = edit(before, 30)
+  const diff = gitDiff(text(before), text(now))
+  assert.ok(fitsDiff(diff, fileLines(text(now))))
+  assert.ok(!fitsDiff(diff, fileLines(text(before))))
+  assert.ok(!fitsDiff(diff, []))
+  assert.match(newBlobId(diff) ?? '', /^[0-9a-f]{40}$/)
+  assert.equal(newBlobId('diff --git a/x b/y\nsimilarity index 100%\nrename from x\nrename to y\n'), null)
+})

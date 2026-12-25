@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
-import { getCurrentDiff } from './diff.js'
+import { getCurrentDiff, readNewVersion } from './diff.js'
 
 const execFile = promisify(execFileCb)
 
@@ -145,5 +145,49 @@ test('getCurrentDiff rejects a diff over 10 MB with a clear error', async () => 
   await withRepo(async (dir) => {
     await writeFile(join(dir, 'huge.txt'), 'x'.repeat(100).concat('\n').repeat(110_000))
     await assert.rejects(getCurrentDiff(dir), /the diff is larger than 10 MB; review against a closer base/)
+  })
+})
+
+test('readNewVersion gives the content a diff was made from, and only that', async () => {
+  await withRepo(async (dir) => {
+    await writeFile(join(dir, 'a.txt'), 'old\n')
+    await execFile('git', ['add', '.'], { cwd: dir })
+    await execFile('git', ['commit', '-m', 'initial'], { cwd: dir })
+    await writeFile(join(dir, 'a.txt'), 'new\n')
+    await writeFile(join(dir, 'untracked.txt'), 'untracked\n')
+
+    const { diff } = await getCurrentDiff(dir)
+    const ids = [...diff.matchAll(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/gm)]
+    assert.equal(ids.length, 2)
+    // An edit after the diff doesn't change what the diff's own ID names.
+    await writeFile(join(dir, 'a.txt'), 'newer\n')
+    assert.equal(await readNewVersion(dir, diff, ids[0]![2]!), 'new\n')
+    assert.equal(await readNewVersion(dir, diff, ids[1]![2]!), 'untracked\n')
+
+    await assert.rejects(readNewVersion(dir, diff, ids[0]![1]!), /no new version/)
+    await assert.rejects(readNewVersion(dir, diff, ids[0]![2]!.slice(0, 7)), /no new version/)
+    await assert.rejects(readNewVersion(dir, diff, 'HEAD:a.txt'), /no new version/)
+
+    // JavaScript sees more line breaks than git, so content could pass for an index line.
+    const old = ids[0]![1]!
+    await writeFile(join(dir, 'fake.txt'), ['\r', '\u2028', '\u2029'].map(eol => `x${eol}index 0000000..${old} 100644\n`).join(''))
+    const faked = await getCurrentDiff(dir)
+    assert.ok(faked.diff.includes(`index 0000000..${old} `))
+    await assert.rejects(readNewVersion(dir, faked.diff, old), /no new version/)
+  })
+})
+
+test('getCurrentDiff shows three lines of context whatever git is configured to', async () => {
+  await withRepo(async (dir) => {
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`)
+    await writeFile(join(dir, 'a.txt'), lines.join('\n'))
+    await execFile('git', ['add', '.'], { cwd: dir })
+    await execFile('git', ['commit', '-m', 'initial'], { cwd: dir })
+    await execFile('git', ['config', 'diff.context', '10'], { cwd: dir })
+    await execFile('git', ['config', 'diff.interHunkContext', '10'], { cwd: dir })
+    await writeFile(join(dir, 'a.txt'), lines.with(10, 'x').with(20, 'y').join('\n'))
+
+    const { diff } = await getCurrentDiff(dir)
+    assert.deepEqual(diff.match(/^@@ \S+ \S+ @@/gm), ['@@ -8,7 +8,7 @@', '@@ -18,7 +18,7 @@'])
   })
 })

@@ -9,6 +9,10 @@ const execFile = promisify(execFileCb)
 // Past this a browser can't usefully render the diff anyway.
 export const MAX_DIFF_BYTES = 10 * 1024 * 1024
 
+// GitHub's context, whatever the user's git config says. The page relies on it:
+// a hunk with less below its last change ends the file; see ui/expand.js.
+const HUNK_ARGS = ['--unified=3', '--inter-hunk-context=0']
+
 let emptyTreeHash: string | null = null
 
 async function getEmptyTreeHash(opts: { cwd: string }): Promise<string> {
@@ -54,7 +58,7 @@ export async function getCurrentDiff(projectDir: string, base?: string): Promise
     // A split index would write its shared part into the real git dir.
     await execFile('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
     try {
-      const { stdout } = await execFile('git', ['diff', '--cached', from], tmpOpts)
+      const { stdout } = await execFile('git', ['diff', '--cached', '--full-index', ...HUNK_ARGS, from], tmpOpts)
       return { diff: stdout, from }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -65,6 +69,22 @@ export async function getCurrentDiff(projectDir: string, base?: string): Promise
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
   }
+}
+
+/**
+ * The text of a file's new version, by the blob ID its `index` line in `diff`
+ * names, so it is the content the diff was made from whatever has been edited
+ * since. The blob is there to read because staging the working tree wrote it.
+ * Rejects an ID the diff doesn't name, one that isn't a file's, such as a
+ * submodule's commit, and a file over MAX_DIFF_BYTES.
+ */
+export async function readNewVersion(projectDir: string, diff: string, blobId: string): Promise<string> {
+  // Matched from a newline, as `^` would also match after a carriage return in a file's content.
+  if (!/^[0-9a-f]{40,64}$/.test(blobId) || !new RegExp(`\\nindex [0-9a-f]+\\.\\.${blobId}[ \\n]`).test(diff)) {
+    throw new Error(`the diff has no new version ${blobId}`)
+  }
+  const { stdout } = await execFile('git', ['cat-file', 'blob', blobId], { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES })
+  return stdout
 }
 
 async function defaultBase(opts: { cwd: string }): Promise<string> {

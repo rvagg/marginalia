@@ -1,4 +1,5 @@
 import { createAnchor, locateAnchor } from './anchor.js'
+import { expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { buildTree } from './file-tree.js'
 
@@ -23,6 +24,9 @@ import { buildTree } from './file-tree.js'
   const ICON_REMOVED = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25Zm8.5 6.25h-6.5a.75.75 0 0 1 0-1.5h6.5a.75.75 0 0 1 0 1.5Z"/></svg>'
   const ICON_RENAMED = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M13.25 1c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 13.25 15H2.75A1.75 1.75 0 0 1 1 13.25V2.75C1 1.784 1.784 1 2.75 1ZM2.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25Zm9.03 6.03-3.25 3.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.97-1.97H4.75a.75.75 0 0 1 0-1.5h4.69L7.47 5.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l3.25 3.25a.75.75 0 0 1 0 1.06Z"/></svg>'
   const ICON_SEARCH = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>'
+  const ICON_UNFOLD = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="m8.177.677 2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25a.75.75 0 0 1-1.5 0V4H5.104a.25.25 0 0 1-.177-.427L7.823.677a.25.25 0 0 1 .354 0ZM7.25 10.75a.75.75 0 0 1 1.5 0V12h2.146a.25.25 0 0 1 .177.427l-2.896 2.896a.25.25 0 0 1-.354 0l-2.896-2.896A.25.25 0 0 1 5.104 12H7.25v-1.25Zm-5-2a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"></path></svg>'
+  const ICON_FOLD_UP = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M7.823 1.677 4.927 4.573A.25.25 0 0 0 5.104 5H7.25v3.236a.75.75 0 1 0 1.5 0V5h2.146a.25.25 0 0 0 .177-.427L8.177 1.677a.25.25 0 0 0-.354 0ZM13.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5Zm-3.75.75a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5a.75.75 0 0 1-.75-.75ZM7.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5ZM4 11.75a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5a.75.75 0 0 1-.75-.75ZM1.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5Z"></path></svg>'
+  const ICON_FOLD_DOWN = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="m8.177 14.323 2.896-2.896a.25.25 0 0 0-.177-.427H8.75V7.764a.75.75 0 1 0-1.5 0V11H5.104a.25.25 0 0 0-.177.427l2.896 2.896a.25.25 0 0 0 .354 0ZM2.25 5a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 4.25a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5a.75.75 0 0 1 .75.75ZM8.25 5a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 4.25a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5a.75.75 0 0 1 .75.75Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"></path></svg>'
   const ICON_COPY = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>'
 
   // --- Theme ---
@@ -389,7 +393,7 @@ import { buildTree } from './file-tree.js'
         showSession(msg.title, msg.session)
         showBase(msg.base ?? null)
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
-        renderDiff(msg.diff)
+        void showDiff(msg.diff)
         loadThreads(msg.threads ?? [])
         showPoll(msg.poll)
         ready = true
@@ -406,7 +410,7 @@ import { buildTree } from './file-tree.js'
         break
       case 'diff':
         if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
-        renderDiff(msg.diff)
+        void showDiff(msg.diff)
         dismissPermission()
         break
       case 'base_suggestions':
@@ -464,13 +468,17 @@ import { buildTree } from './file-tree.js'
     setStatus(stoppedWhy ? `stopped ${stoppedWhy}: ask the agent to start it again`
       : gone ? 'disconnected: ask the agent for a new URL' : 'disconnected, retrying', true)
     // A refused handshake looks like any other close; ask the server which it was.
-    const token = localStorage.getItem(TOKEN_KEY)
-    fetch('/api/access', token ? { headers: { Authorization: 'Bearer ' + token } } : {}).then((res) => {
+    fetchApi('/api/access').then((res) => {
       if (res.status !== 403) return
       localStorage.removeItem(TOKEN_KEY)
       setStatus('not authorised: open the URL the agent gives you', true)
     }, () => {})
     setTimeout(connect, 2000)
+  }
+
+  function fetchApi(path) {
+    const token = localStorage.getItem(TOKEN_KEY)
+    return fetch(path, token ? { headers: { Authorization: 'Bearer ' + token } } : {})
   }
 
   // A socket that went quiet, as after the computer sleeps, may never close by itself.
@@ -672,7 +680,7 @@ import { buildTree } from './file-tree.js'
 
     // Split diff into per-file chunks to detect changes
     const currentFileDiffs = {}
-    const chunks = diffText.split(/(?=^diff --git )/m).filter(chunk => chunk.startsWith('diff --git '))
+    const chunks = splitFiles(diffText)
     for (const chunk of chunks) {
       const nameMatch = chunk.match(/^diff --git a\/(.+?) b\//)
       if (nameMatch) currentFileDiffs[nameMatch[1]] = chunk
@@ -687,8 +695,9 @@ import { buildTree } from './file-tree.js'
     }
     lastFileDiffs = currentFileDiffs
 
+    const shown = chunks.map(expandChunk)
     // eslint-disable-next-line no-undef
-    const diff2htmlUi = new Diff2HtmlUI(diffContainer, diffText, {
+    const diff2htmlUi = new Diff2HtmlUI(diffContainer, shown.join(''), {
       outputFormat: 'line-by-line',
       drawFileList: false,
       matching: 'lines',
@@ -703,10 +712,152 @@ import { buildTree } from './file-tree.js'
     indexDiff()
 
     buildFileHeaders(chunks.map(modeChange))
+    addExpanders(chunks, shown)
     attachGutterHandlers()
     reinjectThreads()
     restoreOpenInputs(openInputs)
-    restoreView(view)
+    return restoreView(view)
+  }
+
+  function splitFiles(diffText) {
+    return diffText.split(/(?=^diff --git )/m).filter(chunk => chunk.startsWith('diff --git '))
+  }
+
+  // --- Hidden lines ---
+
+  // The diff the server last sent; a render still waiting on an earlier one gives way.
+  let latestDiff = ''
+  // A file's `diff --git` line -> { id, lines, ranges, all }: the blob ID and
+  // lines of its new version, the ranges opened step by step, and whether the
+  // whole file was opened.
+  const expansions = new Map()
+  // Blobs that can't be opened: too large, or not the text the diff shows.
+  const unexpandable = new Set()
+
+  const fileKey = (chunk) => chunk.slice(0, chunk.indexOf('\n'))
+
+  // Opened lines stay open through an edit, so the file's new version comes first.
+  async function showDiff(diffText) {
+    latestDiff = diffText
+    if (expansions.size) {
+      const files = new Map(splitFiles(diffText).map((chunk) => [fileKey(chunk), chunk]))
+      const edited = []
+      for (const [key, expansion] of expansions) {
+        const chunk = files.get(key)
+        if (!chunk) expansions.delete(key)
+        else if (newBlobId(chunk) !== expansion.id) edited.push([expansion, chunk])
+      }
+      if (edited.length) {
+        const versions = await Promise.all(edited.map(([, chunk]) => fetchNewVersion(chunk)))
+        if (latestDiff !== diffText) return
+        for (const [i, [expansion, chunk]] of edited.entries()) {
+          const lines = versions[i]
+          if (!lines) continue
+          expansion.ranges = moveRanges(expansion.ranges, expansion.lines, lines)
+          expansion.lines = lines
+          expansion.id = newBlobId(chunk)
+        }
+      }
+    }
+    renderDiff(diffText)
+  }
+
+  async function fetchNewVersion(chunk) {
+    const id = newBlobId(chunk)
+    if (!id) return null
+    try {
+      const res = await fetchApi('/api/blob/' + id)
+      const lines = res.ok ? fileLines((await res.json()).text) : null
+      if (lines && fitsDiff(chunk, lines)) return lines
+      unexpandable.add(id)
+    } catch {}
+    return null
+  }
+
+  // Null too while a file's expansion still describes its previous version.
+  function expansionOf(chunk) {
+    const expansion = expansions.get(fileKey(chunk))
+    return expansion && expansion.id === newBlobId(chunk) ? expansion : null
+  }
+
+  function expandChunk(chunk) {
+    const expansion = expansionOf(chunk)
+    if (!expansion) return chunk
+    const { lines, ranges, all } = expansion
+    return expandDiff(chunk, lines, all ? [...ranges, ...wholeFileRanges(chunk, lines.length)] : ranges)
+  }
+
+  async function expandFile(chunk, change) {
+    if (!expansionOf(chunk)) {
+      const lines = await fetchNewVersion(chunk)
+      if (!latestDiff.includes(chunk)) return
+      // Another click may have got here first.
+      if (lines && !expansionOf(chunk)) expansions.set(fileKey(chunk), { id: newBlobId(chunk), lines, ranges: [], all: false })
+    }
+    const expansion = expansionOf(chunk)
+    if (expansion) change(expansion)
+    renderExpanded()
+  }
+
+  // The render replaces the button just pressed; its successor takes the focus.
+  function renderExpanded() {
+    const pressed = document.activeElement?.dataset.expand
+    const held = renderDiff(latestDiff)
+    if (pressed) diffContainer.querySelector(`[data-expand="${pressed}"]`)?.focus({ preventScroll: true })
+    return held
+  }
+
+  const EXPAND_STEPS = {
+    up: [ICON_FOLD_UP, ({ to }) => `Expand up from line ${to + 1}`],
+    down: [ICON_FOLD_DOWN, ({ from }) => `Expand down from line ${from - 1}`],
+    all: [ICON_UNFOLD, ({ from, to }) => from === to ? `Expand line ${from}` : `Expand lines ${from} to ${to}`]
+  }
+
+  // Each hunk's header row opens the lines hidden above it, and a row after
+  // the last hunk opens the rest of the file. shown is what was drawn: chunks
+  // with their opened lines.
+  function addExpanders(chunks, shown) {
+    for (const [i, wrapper] of fileWrappers().entries()) {
+      const chunk = chunks[i]
+      if (unexpandable.has(newBlobId(chunk))) continue
+      const expansion = expansionOf(chunk)
+      const gaps = hiddenGaps(shown[i], expansion?.lines.length)
+      if (!gaps.length && !expansion) continue
+
+      const headerRows = [...wrapper.querySelectorAll('.d2h-diff-tbody > tr')].filter((row) => row.querySelector('td.d2h-info'))
+      for (const gap of gaps) {
+        const row = headerRows[gap.hunk] ?? endRow(wrapper)
+        for (const step of gap.steps) {
+          const [icon, label] = EXPAND_STEPS[step]
+          const btn = iconButton('mg-expand', icon, label(gap), () => {
+            void expandFile(chunk, (exp) => { exp.ranges.push(stepRange(gap, step)) })
+          })
+          btn.dataset.expand = `${i}:${gap.hunk}:${step}`
+          row.firstElementChild.append(btn)
+        }
+      }
+
+      const open = expansion && (expansion.all || !gaps.length)
+      const fileBtn = iconButton('mg-expand-file', open ? ICON_FOLD : ICON_UNFOLD, open ? 'Collapse unchanged lines' : 'Expand all lines', () => {
+        if (open) {
+          const inside = wrapper.getBoundingClientRect().top < diffContainer.getBoundingClientRect().top
+          expansions.delete(fileKey(chunk))
+          // Collapsed from among its opened lines, the file would leave the view.
+          if (!renderExpanded() && inside) fileWrappers()[i].scrollIntoView({ block: 'start', behavior: 'instant' })
+        } else {
+          void expandFile(chunk, (exp) => { exp.all = true })
+        }
+      })
+      fileBtn.dataset.expand = `${i}:file`
+      wrapper.querySelector('.mg-copy-path')?.after(fileBtn)
+    }
+  }
+
+  function endRow(wrapper) {
+    const row = document.createElement('tr')
+    row.innerHTML = '<td class="d2h-code-linenumber d2h-info"></td><td class="d2h-info"></td>'
+    wrapper.querySelector('.d2h-diff-tbody').append(row)
+    return row
   }
 
   // --- View anchoring across re-renders ---
@@ -730,6 +881,7 @@ import { buildTree } from './file-tree.js'
     return view
   }
 
+  // Returns whether what the reader was looking at is still there.
   function restoreView(view) {
     diffContainer.scrollTop = view.scrollTop
     const top = diffContainer.getBoundingClientRect().top
@@ -739,9 +891,9 @@ import { buildTree } from './file-tree.js'
       return true
     }
     const { focus, line } = view
-    if (focus?.thread && hold(threads[focus.thread]?.el, focus.offset)) return
-    if (focus?.input && hold(document.activeElement?.closest('.comment-input-row'), focus.offset)) return
-    if (line) hold(placeTarget(line.file, line.target), line.offset)
+    if (focus?.thread && hold(threads[focus.thread]?.el, focus.offset)) return true
+    if (focus?.input && hold(document.activeElement?.closest('.comment-input-row'), focus.offset)) return true
+    return Boolean(line) && hold(placeTarget(line.file, line.target), line.offset)
   }
 
   // The first diff line at the top of the view, under any sticky header;
@@ -762,7 +914,7 @@ import { buildTree } from './file-tree.js'
 
   function indexDiff() {
     diffIndex = new Map()
-    for (const wrapper of diffContainer.querySelectorAll('.d2h-file-wrapper')) {
+    for (const wrapper of fileWrappers()) {
       const file = wrapper.querySelector('.d2h-file-name')?.textContent.trim()
       if (!file) continue
       const entry = {
@@ -813,6 +965,10 @@ import { buildTree } from './file-tree.js'
 
   // --- File headers ---
 
+  function fileWrappers() {
+    return diffContainer.querySelectorAll('.d2h-file-wrapper')
+  }
+
   function iconButton(className, icon, title, onClick) {
     const btn = document.createElement('button')
     btn.type = 'button'
@@ -855,7 +1011,7 @@ import { buildTree } from './file-tree.js'
   // modes holds each file's mode change or null, in diff order, which is the
   // order diff2html draws the files.
   function buildFileHeaders(modes) {
-    for (const [i, wrapper] of diffContainer.querySelectorAll('.d2h-file-wrapper').entries()) {
+    for (const [i, wrapper] of fileWrappers().entries()) {
       const fileName = wrapper.querySelector('.d2h-file-name')?.textContent?.trim()
       const header = wrapper.querySelector('.d2h-file-name-wrapper')
       if (!fileName || !header || header.querySelector('.mg-viewed-toggle')) continue

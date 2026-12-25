@@ -183,6 +183,7 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 
 - GitHub's diff look: palette, file order, file headers and syntax highlighting, via diff2html
 - File tree with a filter, change status and comment counts, following the file in view
+- Hidden lines around each change open as they do on GitHub, 21 at a time or the whole file, and take comments like any other line
 - Inline comments on a line, or on a range by dragging the gutter `+`
 - File-level and general comments
 - Threads that survive reloads and sync across tabs; only you resolve them, and a new message reopens them

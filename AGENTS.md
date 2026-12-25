@@ -16,6 +16,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
 - `ui/app.js` is the uncompiled browser application.
 - `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
+- `ui/expand.js` reveals the lines a diff hides, by rewriting the diff before it is drawn; `src/expand.test.ts` tests it against git.
 - `ui/style.css` owns Marginalia layout and component styles.
 - `ui/diff2html-theme.css` contains all overrides of diff2html, including the necessary `!important` rules.
 
@@ -49,6 +50,14 @@ When operating through Marginalia:
 
 `getCurrentDiff()` stages tracked and untracked files into a per-call temporary index and diffs it against `HEAD`, or the empty tree in a repository without commits. With a base ref it diffs against the merge-base of that ref and `HEAD`, matching a GitHub pull request. The user's real index must never change. Keep each call isolated so concurrent or slow polls cannot contend.
 
+The diff always has three lines of context, whatever the user's git config says, because `ui/expand.js` reads a shorter end as the end of the file.
+
+### Hidden lines
+
+The page opens hidden lines as GitHub does: 21 at a time from a hunk's header row, or a whole file up to 5,000 lines, past which it shows 40 lines around each hunk. It fetches the file's new version from `GET /api/blob/<id>`, which serves only the blob IDs named in the current diff, so the lines always belong to the diff on screen. An opened line becomes a context line in the diff text itself. Comments, anchors and ranges then need no special case, and nor should new code add one: read lines from the drawn diff. A file whose content isn't what the diff shows, as with a `textconv` filter, can't be opened.
+
+Opened lines are page state. They follow edits to the file, and a reload closes them, which leaves a comment on one outdated.
+
 ### UI boundaries
 
 The browser code is vanilla JavaScript and is served directly. UI changes do not require a TypeScript build, and static assets use `Cache-Control: no-cache`.
@@ -71,7 +80,7 @@ The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool a
 - `MARGINALIA_TOKEN`: token for browsers on other machines, default random per start; at least 16 base64url characters.
 - `MARGINALIA_IDLE_STOP`: stop the review after this long without activity, such as `12h`; unset means never. An invalid value fails `start`.
 
-`src/idle-stop.ts` waits out the idle stop. Activity is whatever shows the user or agent is still working: a submission, resolve, permission decision or base change from the page, a page connecting, a changed diff, or any tool call but `poll_comments`, which a client may run on a loop. The heartbeat ping isn't activity, so an open tab alone doesn't keep a review alive. When it fires, the page gets a `stopped` message with the reason before its socket closes, and `src/idle.ts` records the reason for the agent's next tool call; `poll_comments` gives it once the mailbox is empty. marginalia doesn't push a channel message, which would wake the agent for a turn nobody asked for.
+`src/idle-stop.ts` waits out the idle stop. Activity is whatever shows the user or agent is still working: a submission, resolve, permission decision, base change or opening of hidden lines from the page, a page connecting, a changed diff, or any tool call but `poll_comments`, which a client may run on a loop. The heartbeat ping isn't activity, so an open tab alone doesn't keep a review alive. When it fires, the page gets a `stopped` message with the reason before its socket closes, and `src/idle.ts` records the reason for the agent's next tool call; `poll_comments` gives it once the mailbox is empty. marginalia doesn't push a channel message, which would wake the agent for a turn nobody asked for.
 
 `start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A restart keeps the running review until the new diff succeeds.
 
