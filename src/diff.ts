@@ -1,5 +1,5 @@
 import { execFile as execFileCb } from 'node:child_process'
-import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -117,7 +117,12 @@ async function seedIndex(tmpIndex: string, opts: { cwd: string }): Promise<void>
   const { stdout } = await execFile(
     'git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], opts)
   try {
-    await copyFile(stdout.trim(), tmpIndex)
+    const index = stdout.trim()
+    // Taken before the copy, so a write in between leaves the copy's time early, which is safe.
+    const { atime, mtime } = await stat(index)
+    await copyFile(index, tmpIndex)
+    // Git rereads files as new as the index, whose edits their times can't show. A fresh time would hide them.
+    await utimes(tmpIndex, atime, mtime)
   } catch (err) {
     // A repository without an index yet starts from an empty one.
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
