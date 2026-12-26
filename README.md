@@ -59,9 +59,15 @@ Start Claude Code with channels enabled:
 claude --dangerously-load-development-channels server:marginalia
 ```
 
-Channels are a research preview, and marginalia isn't on Anthropic's channel allowlist, so it needs the development flag. Live delivery works in the interactive CLI only: in VS Code, the desktop app, `claude -p` or an app built on the Agent SDK, such as Orca's chat mode, comments queue for `poll_comments` instead.
+Channels are a research preview, and marginalia isn't on Anthropic's channel allowlist, so it needs the development flag. They work in the interactive CLI only, not in VS Code, the desktop app, `claude -p` or an app built on the Agent SDK, such as Orca's chat mode.
 
-When a review starts and comments won't reach the agent by themselves, it tells you so, and gives the command that restarts your session with channels if that would help.
+Without channels, Claude waits for comments with a background `curl` command instead, which ends when a comment arrives and so wakes it. Leave that command running. To approve it in advance, add this to `permissions.allow` in your Claude Code settings:
+
+```json
+"Bash(curl -sS http://127.0.0.1:*/api/wait)"
+```
+
+Permission prompts appear in the browser only with channels. If comments can't reach the agent either way, it tells you when the review starts, and you can ask it to check marginalia after you comment.
 
 For a reusable opt-in, add a named alias to your shell configuration:
 

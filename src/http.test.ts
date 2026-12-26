@@ -191,6 +191,9 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     assert.equal(await lanStatus('/api/blob/' + 'a'.repeat(40)), 403)
     assert.equal(await lanStatus('/api/blob/' + 'a'.repeat(40), { authorization: 'Bearer secret-token-1234' }), 404)
 
+    assert.equal(await lanStatus('/api/wait'), 403)
+    assert.equal(state.mailbox.waiting, false)
+
     assert.equal(await lanStatus('/api/bases?q=main'), 403)
     assert.equal(await lanStatus('/api/bases?q=main', { authorization: 'Bearer secret-token-1234' }), 200)
 
@@ -203,6 +206,47 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     assert.equal((await fetch(`${base}/vendor/..%2Fpackage.json`)).status, 404)
   } finally {
     for (const ws of state.clients) ws.close()
+    await new Promise<void>(resolve => http.close(() => resolve()))
+  }
+})
+
+test('a waiting request is held until a comment arrives, and forgotten if it is killed', async () => {
+  const mailbox = new CommentMailbox()
+  const state: WebState = {
+    clients: new Set(),
+    lastDiff: '',
+    diffFrom: '',
+    projectDir: '.',
+    seq: 0,
+    mailbox,
+    threads: new ThreadLog(),
+    token: 'secret-token-1234',
+    poll: { everyMs: 500, error: null },
+    instance: 'i1',
+    title: '',
+    session: null,
+    noteActivity: () => { assert.fail('waiting is not activity') },
+    received: new Set()
+  }
+  const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
+  const http = createHttpServer('.', state, mcp, () => {}, async () => {})
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/api/wait`
+  const until = async (check: () => boolean) => { while (!check()) await new Promise(resolve => setTimeout(resolve, 5)) }
+
+  try {
+    const killed = new AbortController()
+    const aborted = assert.rejects(fetch(url, { signal: killed.signal }))
+    await until(() => mailbox.waiting)
+    killed.abort()
+    await aborted
+    await until(() => !mailbox.waiting)
+
+    const held = fetch(url).then(res => res.text())
+    await until(() => mailbox.waiting)
+    mailbox.add({ content: 'look here', meta: { thread_id: 't_1' } })
+    assert.match(await held, /^<channel [^>]*thread_id="t_1"[^>]*>\nlook here\n<\/channel>\n\n.*run the same command again/)
+  } finally {
     await new Promise<void>(resolve => http.close(() => resolve()))
   }
 })

@@ -93,8 +93,11 @@ test('an idle review stops, says why, and starts again', async () => {
   }
 
   try {
-    const first = await openPage(await call('start', { dir, title: 'Idle' }))
+    const report = await call('start', { dir, title: 'Idle' })
+    const first = await openPage(report)
+    const waiting = fetch(`${/http:\S+/.exec(report)![0]}/api/wait`).then(res => res.text())
     await first.closed
+    assert.match(await waiting, /^The review of .+ has stopped after 1 second without activity\. Don't run this command again\./)
     assert.deepEqual(first.messages.at(-1), { type: 'stopped', why: 'after 1 second without activity' })
     assert.match(await call('get_url'), /^marginalia is not running: the review of .+ stopped just now after 1 second without activity\./)
     assert.match(await call('poll_comments'), /stopped just now after 1 second without activity/)

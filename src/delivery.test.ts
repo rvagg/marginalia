@@ -13,6 +13,8 @@ function describe(session: Partial<AgentSession>): Promise<string> {
   return describeDelivery({
     client: 'claude-code',
     subscribed: false,
+    waiting: false,
+    localUrl: undefined,
     env: { CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ID: 'abc-123' },
     claudeCommand: async () => 'claude',
     ...session
@@ -54,6 +56,21 @@ test('outside a terminal the channels flag makes no difference', async () => {
   assert.match(sdk, /won't reach you/)
   assert.match(sdk, /sdk-ts/)
   assert.doesNotMatch(sdk, /--resume/)
+})
+
+test('Claude Code without channels is given a command to wait with, and the advice only as a fallback', async () => {
+  const localUrl = 'http://127.0.0.1:3456'
+  for (const env of [{ CLAUDE_CODE_ENTRYPOINT: 'cli' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }]) {
+    const report = await describe({ localUrl, env })
+    const [command, fallback] = [report.indexOf(`\ncurl -sS ${localUrl}/api/wait\n`), report.indexOf("won't reach you by themselves")]
+    assert.ok(command > 0 && fallback > command, report)
+    assert.match(await describe({ localUrl, env, waiting: true }), /leave it running/)
+  }
+  // With channels on, a wait as well would deliver each comment twice.
+  const live = await describe({ localUrl, claudeCommand: async () => `claude ${CHANNELS} server:marginalia` })
+  assert.doesNotMatch(live, /curl/)
+  // Codex isn't woken when a background command ends.
+  assert.doesNotMatch(await describe({ localUrl, client: 'codex-mcp-client' }), /curl/)
 })
 
 test('other clients are told to poll, and omp which setting to change', async () => {

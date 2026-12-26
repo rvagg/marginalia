@@ -83,6 +83,12 @@ function urlHost(address: string): string {
   return address.includes(':') ? `[${address}]` : address
 }
 
+/** The address that reaches the server from this machine without a token, if it listens on one. */
+export function loopbackUrl(boundHost: string, port: number): string | undefined {
+  if (isLoopbackAddress(boundHost)) return `http://${urlHost(boundHost)}:${port}`
+  return boundHost === '0.0.0.0' || boundHost === '::' ? `http://127.0.0.1:${port}` : undefined
+}
+
 /**
  * The addresses a browser can open, one per line: loopback without the token,
  * any other address with it. A wildcard bind lists this machine's LAN
@@ -94,13 +100,14 @@ export function browserUrls(
   token: string,
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>
 ): string {
-  if (isLoopbackAddress(boundHost)) return `http://${urlHost(boundHost)}:${port}`
+  const local = loopbackUrl(boundHost, port)
   const withToken = (address: string) => `http://${urlHost(address)}:${port}/?t=${token} (other machines)`
-  if (boundHost !== '0.0.0.0' && boundHost !== '::') return withToken(boundHost)
+  if (local === undefined) return withToken(boundHost)
+  if (isLoopbackAddress(boundHost)) return local
   const lan = Object.entries(interfaces)
     .filter(([name]) => !VIRTUAL_INTERFACE.test(name))
     .flatMap(([, infos]) => infos ?? [])
     .filter(i => !i.internal && (i.family === 'IPv4' || (boundHost === '::' && !i.address.startsWith('fe80:'))))
     .map(i => withToken(i.address))
-  return [`http://127.0.0.1:${port} (this machine)`, ...lan].join('\n')
+  return [`${local} (this machine)`, ...lan].join('\n')
 }
