@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
+import { describeDelivery, findClaudeCommand } from './delivery.js'
 import { getAgentDisplayName } from './http.js'
 import type { ThreadLog } from './threads.js'
 
@@ -107,7 +108,7 @@ export function createMcpServer(opts: McpOptions) {
         'Replies support markdown. Every reply acknowledges delivered comments in that thread through message_id.',
         'Before taking action on a review comment, send an ephemeral reply so the user sees you are working on it while the thread remains active. Then send the final reply with the same message_id.',
         'When you edit files in response to review feedback, the reviewer sees changes automatically in the live diff view. Describe what you changed in your reply.',
-        'If channels are not available, the user may ask you to poll for comments or set up a loop. Use poll_comments to check for pending comments from the UI.'
+        "start and get_url say whether comments will reach you by themselves. When they won't or may not, always pass that on to the user with the URLs, in a sentence or two, including any command it gives. When the user asks you to check marginalia, or to keep checking on a loop, call poll_comments."
       ].join(' ')
     }
   )
@@ -115,6 +116,16 @@ export function createMcpServer(opts: McpOptions) {
   // Tools
 
   let commentsSubscribed = false
+
+  async function withDelivery(text: string): Promise<string> {
+    const delivery = await describeDelivery({
+      client: mcp.getClientVersion()?.name,
+      subscribed: commentsSubscribed,
+      env: process.env,
+      claudeCommand: findClaudeCommand
+    })
+    return `${text}\n\n${delivery}`
+  }
 
   mcp.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: [{
@@ -218,7 +229,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'poll_comments',
-        description: 'Check for pending review comments from the marginalia UI. Returns formatted comments or empty string if none. Use this when channels are not available.',
+        description: 'Check for pending review comments from the marginalia UI. Returns formatted comments or empty string if none. Use this when comments do not reach you by themselves.',
         inputSchema: {
           type: 'object' as const,
           properties: {}
@@ -235,7 +246,7 @@ export function createMcpServer(opts: McpOptions) {
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
         try {
           const url = await startServer(parsed.data)
-          return { content: [{ type: 'text', text: `marginalia started at ${url}` }] }
+          return { content: [{ type: 'text', text: await withDelivery(`marginalia started at ${url}`) }] }
         } catch (err) {
           return { content: [{ type: 'text', text: `failed to start: ${err instanceof Error ? err.message : err}` }] }
         }
@@ -272,7 +283,7 @@ export function createMcpServer(opts: McpOptions) {
         if (!isRunning()) {
           return { content: [{ type: 'text', text: notRunning() }] }
         }
-        return { content: [{ type: 'text', text: getUrl() }] }
+        return { content: [{ type: 'text', text: await withDelivery(getUrl()) }] }
       }
       case 'show_context': {
         if (!isRunning()) {

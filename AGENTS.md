@@ -12,6 +12,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/mcp.ts` defines MCP tools, the pending-comments resource, subscriptions, Claude channel compatibility, and permission relay.
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
+- `src/delivery.ts` works out whether comments will wake the agent, and words that for the agent to relay.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
 - `src/refs.ts` searches branches, tags and recent commits for the base picker.
@@ -35,6 +36,8 @@ Every browser comment enters `CommentMailbox` once. Live delivery then uses one 
 Resource reads are non-destructive. `poll_comments` and `GET /api/pending-comments` drain the mailbox. Every `reply`, ephemeral or final, acknowledges the thread's comments up to its `message_id` and removes them from the mailbox. Only a final reply joins the thread's record; the page shows an ephemeral one until the agent's next message.
 
 Do not broadcast both live signals for one comment. Clients may support both and would receive duplicates.
+
+Claude Code drops a channel message without an error when the session hasn't loaded marginalia as a channel, and its handshake is the same either way. `start` and `get_url` therefore say whether comments will arrive by themselves, for the agent to pass on when they won't, judging by how the session was launched: `CLAUDE_CODE_ENTRYPOINT` is `cli` only in a terminal, the one place channels work, and there the development flag has to be on the command line of the Claude Code process above this one. The flag isn't proof: an organisation's policy can still block channels. Any other client counts as live only once it subscribes.
 
 A browser comment, reply or general comment carries a `client_id`. The server handles each `client_id` once and acknowledges it with `ack`, including an `error` when refused, such as a reply to a thread outside the current review. The page keeps the text in its box until the ack. After a lost connection the outcome is unknown, so the box stays locked and any resend reuses its `client_id`; only a refusal or a restarted review frees the text. The page resends after a reconnect to the same review, named by `instance` in `init`, and otherwise offers the unsent text to copy; a new review receives it only when the reviewer submits it again.
 
