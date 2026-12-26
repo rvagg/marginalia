@@ -1,3 +1,9 @@
+## [0.14.0](https://github.com/rvagg/marginalia/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+### Features
+
+* wake Claude for comments without channels ([#106](https://github.com/rvagg/marginalia/issues/106)) ([9784617](https://github.com/rvagg/marginalia/commit/97846177cb1fd19941d85302efdb898c445815d7)), closes [#103](https://github.com/rvagg/marginalia/issues/103)
+
 ## [0.13.0](https://github.com/rvagg/marginalia/compare/v0.12.0...v0.13.0) (2026-12-26)
 
 ### Features
