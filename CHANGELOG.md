@@ -1,3 +1,9 @@
+## [0.12.0](https://github.com/rvagg/marginalia/compare/v0.11.0...v0.12.0) (2026-12-26)
+
+### Features
+
+* search for a base to review against ([#101](https://github.com/rvagg/marginalia/issues/101)) ([37aed74](https://github.com/rvagg/marginalia/commit/37aed74f63b5cbb5ef887cfa47c2cc5bf3d23c4a)), closes [#77](https://github.com/rvagg/marginalia/issues/77)
+
 ## [0.11.0](https://github.com/rvagg/marginalia/compare/v0.10.0...v0.11.0) (2026-12-25)
 
 ### Features
