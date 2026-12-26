@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
+import { test } from 'node:test'
+import { describeDelivery, type AgentSession } from './delivery.js'
+
+const CHANNELS = '--dangerously-load-development-channels'
+
+function describe(session: Partial<AgentSession>): Promise<string> {
+  return describeDelivery({
+    client: 'claude-code',
+    subscribed: false,
+    env: { CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ID: 'abc-123' },
+    claudeCommand: async () => 'claude',
+    ...session
+  })
+}
+
+const launchedAs = (command: string | undefined) => describe({ claudeCommand: async () => command })
+
+test('delivery is live for a client that subscribes, or loads marginalia as a channel', async () => {
+  const live = /^Comments should reach you by themselves/
+  assert.match(await describe({ client: 'omp-coding-agent', subscribed: true }), live)
+  for (const command of [
+    `claude ${CHANNELS} server:marginalia`,
+    `/home/me/.local/bin/claude -c ${CHANNELS} server:agent-wire server:marginalia -r`,
+    `claude ${CHANNELS}=server:marginalia`
+  ]) assert.match(await launchedAs(command), live, command)
+})
+
+test('a terminal session without channels is given the command that turns them on', async () => {
+  const off = await launchedAs('claude --model opus')
+  assert.match(off, /won't reach you by themselves: this session was started without channels\./)
+  assert.ok(off.includes(`\`claude ${CHANNELS} server:marginalia --resume abc-123\``))
+
+  // --channels takes only allowlisted plugins, so it doesn't load a configured server.
+  assert.match(await launchedAs('claude --channels server:marginalia'), /started without channels/)
+
+  const others = await launchedAs(`claude ${CHANNELS} server:agent-wire "look at server:marginalia"`)
+  assert.match(others, /may not reach you/)
+  assert.ok(others.includes(`\`claude ${CHANNELS} server:agent-wire server:marginalia --resume abc-123\``))
+
+  assert.match(await launchedAs(undefined), /may not reach you by themselves: marginalia can't tell/)
+})
+
+test('outside a terminal the channels flag makes no difference', async () => {
+  const sdk = await describe({
+    env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', CLAUDE_CODE_SESSION_ID: 'abc-123' },
+    claudeCommand: async () => `claude ${CHANNELS} server:marginalia`
+  })
+  assert.match(sdk, /won't reach you/)
+  assert.match(sdk, /sdk-ts/)
+  assert.doesNotMatch(sdk, /--resume/)
+})
+
+test('other clients are told to poll, and omp which setting to change', async () => {
+  assert.match(await describe({ client: 'omp-coding-agent' }), /omp config set mcp\.notifications true/)
+  for (const client of ['codex-mcp-client', undefined]) {
+    const other = await describe({ client })
+    assert.match(other, /won't reach you by themselves: this client doesn't subscribe/)
+    assert.match(other, /poll_comments/)
+  }
+})
+
+test('Claude Code is found through a shell between it and marginalia', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-delivery-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const find = join(dir, 'find.mjs')
+  await writeFile(find, `import { findClaudeCommand } from ${JSON.stringify(new URL('./delivery.js', import.meta.url).href)}
+console.log(await findClaudeCommand())
+`)
+  // Stands in for Claude Code. The trailing exit keeps the shell from replacing itself with node.
+  const claude = join(dir, 'claude.mjs')
+  await writeFile(claude, `import { execFileSync } from 'node:child_process'
+execFileSync('sh', ['-c', '"$0" "$1"; exit $?', process.execPath, ${JSON.stringify(find)}], { stdio: 'inherit' })
+`)
+  const args = [claude, CHANNELS, 'server:marginalia']
+  const child = spawn(process.execPath, args, { argv0: 'claude', stdio: ['ignore', 'pipe', 'inherit'] })
+  assert.equal((await text(child.stdout)).trim(), ['claude', ...args].join(' '))
+})

@@ -80,9 +80,10 @@ test('an idle review stops, says why, and starts again', async () => {
     const result = CallToolResultSchema.parse(await client.callTool({ name, arguments: args }))
     return result.content[0]?.type === 'text' ? result.content[0].text : ''
   }
-  // Collects a page's messages until its socket closes; url is start's report.
-  const openPage = async (url: string) => {
-    const ws = new WebSocket(url.replace(/^marginalia started at http/, 'ws'), ['marginalia'])
+  // Collects a page's messages until its socket closes.
+  const openPage = async (startReport: string) => {
+    const [, url] = /^marginalia started at (\S+)/.exec(startReport)!
+    const ws = new WebSocket(url!.replace(/^http/, 'ws'), ['marginalia'])
     const messages: Array<Record<string, any>> = []
     ws.on('message', raw => { messages.push(JSON.parse(raw.toString())) })
     const closed = once(ws, 'close')
