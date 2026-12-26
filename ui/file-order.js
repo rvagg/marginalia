@@ -1,6 +1,8 @@
 // Orders a diff's files as GitHub's file tree lists them: at each level,
 // directories before files, then by name.
 
+import { filePaths } from './file-paths.js'
+
 const collator = new Intl.Collator(undefined, { sensitivity: 'base' })
 
 export function compareTreePaths(a, b) {
@@ -19,8 +21,7 @@ export function compareTreePaths(a, b) {
 export function sortFileDiffs(diffText) {
   const start = diffText.search(/^diff --git /m)
   if (start < 0) return diffText
-  const files = diffText.slice(start).split(/(?=^diff --git )/m)
-  const path = (chunk) => chunk.match(/^diff --git a\/.+? b\/(.+)$/m)?.[1] ?? ''
-  files.sort((x, y) => compareTreePaths(path(x), path(y)))
-  return diffText.slice(0, start) + files.join('')
+  const files = diffText.slice(start).split(/(?=^diff --git )/m).map((chunk) => ({ path: filePaths(chunk).to, chunk }))
+  files.sort((x, y) => compareTreePaths(x.path, y.path))
+  return diffText.slice(0, start) + files.map(({ chunk }) => chunk).join('')
 }

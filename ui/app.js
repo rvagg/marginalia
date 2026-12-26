@@ -2,6 +2,7 @@ import { createAnchor, locateAnchor } from './anchor.js'
 import { createBasePicker } from './base-picker.js'
 import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
+import { filePaths } from './file-paths.js'
 import { buildTree } from './file-tree.js'
 
 (function () {
@@ -136,7 +137,9 @@ import { buildTree } from './file-tree.js'
     const shown = query ? files.filter(f => f.toLowerCase().includes(query)) : files
     const comments = new Map()
     for (const t of Object.values(threads)) {
-      if (t.file && !t.resolved) comments.set(t.file, (comments.get(t.file) ?? 0) + 1)
+      if (!t.file || t.resolved) continue
+      const path = shownPath(t.file)
+      comments.set(path, (comments.get(path) ?? 0) + 1)
     }
 
     const rows = []
@@ -168,7 +171,7 @@ import { buildTree } from './file-tree.js'
         const count = comments.get(node.path)
         li.className = 'mg-tree-row mg-tree-file' + (node.path === activeFile ? ' active' : '')
         li.setAttribute('aria-selected', String(node.path === activeFile))
-        li.title = node.path
+        li.title = entry && entry.oldPath !== node.path ? `${entry.oldPath} \u2192 ${node.path}` : node.path
         li.dataset.path = node.path
         li.innerHTML = `<span class="mg-tree-icon">${ICON_FILE}</span><span class="mg-tree-name">${escapeHtml(node.name)}</span>` +
           (count ? `<span class="mg-tree-comments" title="${count} unresolved conversation${count === 1 ? '' : 's'}">${ICON_DISCUSSION}${count}</span>` : '') +
@@ -628,8 +631,8 @@ import { buildTree } from './file-tree.js'
 
     if (!diffText || diffText.trim() === '') {
       heldDrafts = saveOpenInputs().map((draft) => ({ ...draft, focused: false }))
-      diffIndex = new Map()
       diffContainer.innerHTML = ''
+      indexDiff([])
       diffContainer.appendChild(emptyState)
       emptyState.classList.remove('hidden')
       reinjectThreads()
@@ -643,10 +646,7 @@ import { buildTree } from './file-tree.js'
     // Split diff into per-file chunks to detect changes
     const currentFileDiffs = {}
     const chunks = splitFiles(diffText)
-    for (const chunk of chunks) {
-      const nameMatch = chunk.match(/^diff --git a\/(.+?) b\//)
-      if (nameMatch) currentFileDiffs[nameMatch[1]] = chunk
-    }
+    for (const chunk of chunks) currentFileDiffs[filePaths(chunk).to] = chunk
 
     // Unmark viewed files whose diff content changed
     for (const file of Object.keys(viewedFiles)) {
@@ -783,7 +783,7 @@ import { buildTree } from './file-tree.js'
   function commentTargets(file) {
     const drafts = [...diffContainer.querySelectorAll('.comment-input-row')].map((row) => commentInputs.get(row))
     return [...Object.values(threads), ...drafts, ...heldDrafts]
-      .filter((comment) => comment?.file === file && comment.target)
+      .filter((comment) => comment?.target && shownPath(comment.file) === file)
       .map((comment) => comment.target)
   }
 
@@ -833,7 +833,7 @@ import { buildTree } from './file-tree.js'
   function addExpanders(chunks, shown) {
     for (const [i, wrapper] of fileWrappers().entries()) {
       const chunk = chunks[i]
-      const file = wrapper.querySelector('.d2h-file-name')?.textContent.trim()
+      const file = wrapper.dataset.path
       if (unexpandable.has(newBlobId(chunk))) continue
       const expansion = expansionOf(chunk)
       const gaps = hiddenGaps(shown[i], expansion?.lines.length)
@@ -890,10 +890,10 @@ import { buildTree } from './file-tree.js'
     else if (row?.classList.contains('comment-input-row')) view.focus = { input: true, offset: offset(row) }
 
     const lineRow = topLineRow(top)
-    const file = lineRow?.closest('.d2h-file-wrapper')?.querySelector('.d2h-file-name')?.textContent.trim()
+    const path = lineRow?.closest('.d2h-file-wrapper')?.dataset.path
     const info = lineRow && parseLineInfo(lineRow.querySelector('.d2h-code-linenumber'))
-    const anchor = info && diffIndex.has(file) && createAnchor(diffIndex.get(file)[info.side].texts, info.line)
-    if (anchor) view.line = { file, target: { side: info.side, anchor }, offset: offset(lineRow) }
+    const anchor = info && diffIndex.has(path) && createAnchor(diffIndex.get(path)[info.side].texts, info.line)
+    if (anchor) view.line = { file: path, target: { side: info.side, anchor }, offset: offset(lineRow) }
     return view
   }
 
@@ -909,7 +909,7 @@ import { buildTree } from './file-tree.js'
     const { focus, line } = view
     if (focus?.thread && hold(threads[focus.thread]?.el, focus.offset)) return true
     if (focus?.input && hold(document.activeElement?.closest('.comment-input-row'), focus.offset)) return true
-    return Boolean(line) && hold(placeTarget(line.file, line.target), line.offset)
+    return Boolean(line) && hold(locateRange(line.file, line.target)?.[0], line.offset)
   }
 
   // The first diff line at the top of the view, under any sticky header;
@@ -925,18 +925,32 @@ import { buildTree } from './file-tree.js'
     return row ?? null
   }
 
-  // file -> { wrapper, chunk, left, right }: chunk is its part of the diff as
-  // sent; each side holds line -> text and line -> row.
+  // The page knows a file by its new path, which its wrapper carries as
+  // data-path; a comment on an old line is sent with the old path.
+  // path -> { wrapper, chunk, oldPath, left, right }: chunk is its part of the
+  // diff as sent; each side holds line -> text and line -> row.
   let diffIndex = new Map()
+  // Old path -> new path.
+  let renames = new Map()
+
+  // The path the page knows a comment's file by, which also finds one made
+  // before the file was renamed. Git sees a rename only when nothing is left at
+  // the old path, so that never names another file in the diff.
+  function shownPath(file) {
+    return renames.get(file) ?? file
+  }
 
   function indexDiff(chunks) {
     diffIndex = new Map()
+    renames = new Map()
     for (const [i, wrapper] of fileWrappers().entries()) {
-      const file = wrapper.querySelector('.d2h-file-name')?.textContent.trim()
-      if (!file) continue
+      const { from, to } = filePaths(chunks[i])
+      wrapper.dataset.path = to
+      if (from !== to) renames.set(from, to)
       const entry = {
         wrapper,
         chunk: chunks[i],
+        oldPath: from,
         left: { texts: new Map(), rows: new Map() },
         right: { texts: new Map(), rows: new Map() }
       }
@@ -952,7 +966,7 @@ import { buildTree } from './file-tree.js'
           entry[side].rows.set(line, row)
         }
       }
-      diffIndex.set(file, entry)
+      diffIndex.set(to, entry)
     }
   }
 
@@ -1030,17 +1044,17 @@ import { buildTree } from './file-tree.js'
   // order diff2html draws the files.
   function buildFileHeaders(modes) {
     for (const [i, wrapper] of fileWrappers().entries()) {
-      const fileName = wrapper.querySelector('.d2h-file-name')?.textContent?.trim()
+      const { path } = wrapper.dataset
       const header = wrapper.querySelector('.d2h-file-name-wrapper')
-      if (!fileName || !header || header.querySelector('.mg-viewed-toggle')) continue
+      if (!header || header.querySelector('.mg-viewed-toggle')) continue
       if (modes[i]) showModeChange(wrapper, header, modes[i])
 
       const setCollapsed = (collapsed) => {
         wrapper.classList.toggle('mg-collapsed', collapsed)
         chevron.setAttribute('aria-expanded', String(!collapsed))
-        collapsedFiles[fileName] = collapsed
+        collapsedFiles[path] = collapsed
       }
-      const entry = diffIndex.get(fileName)
+      const entry = diffIndex.get(path)
       if (entry) entry.setCollapsed = setCollapsed
 
       const chevron = iconButton('mg-chevron', ICON_CHEVRON, 'Collapse file', () => {
@@ -1048,7 +1062,7 @@ import { buildTree } from './file-tree.js'
       })
 
       const copyBtn = iconButton('mg-copy-path', ICON_COPY, 'Copy file path', () => {
-        copyToClipboard(fileName).then(() => {
+        copyToClipboard(path).then(() => {
           copyBtn.classList.add('mg-copied')
           setTimeout(() => copyBtn.classList.remove('mg-copied'), 1500)
         })
@@ -1066,9 +1080,9 @@ import { buildTree } from './file-tree.js'
       }
       viewedBtn.addEventListener('click', (e) => {
         e.stopPropagation()
-        const viewed = !viewedFiles[fileName]
-        if (viewed) viewedFiles[fileName] = true
-        else delete viewedFiles[fileName]
+        const viewed = !viewedFiles[path]
+        if (viewed) viewedFiles[path] = true
+        else delete viewedFiles[path]
         showViewed(viewed)
         setCollapsed(viewed)
         if (viewed) wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
@@ -1083,14 +1097,14 @@ import { buildTree } from './file-tree.js'
         for (let row = firstRow.previousElementSibling; row; row = row.previousElementSibling) {
           if (row.classList.contains('comment-input-row')) return row.querySelector('textarea')?.focus()
         }
-        openFileCommentInput(diffBody, firstRow, fileName)
+        openFileCommentInput(diffBody, firstRow, path)
       })
 
       header.prepend(chevron)
       header.querySelector('.d2h-file-name').after(copyBtn)
       header.append(diffStat(wrapper), viewedBtn, commentBtn)
-      showViewed(Boolean(viewedFiles[fileName]))
-      setCollapsed(Boolean(collapsedFiles[fileName] ?? viewedFiles[fileName]))
+      showViewed(Boolean(viewedFiles[path]))
+      setCollapsed(Boolean(collapsedFiles[path] ?? viewedFiles[path]))
     }
   }
 
@@ -1164,8 +1178,8 @@ import { buildTree } from './file-tree.js'
 
   // A line or a range of lines: target names the last line, and target.start
   // the first when there is more than one. code holds the range's text.
-  function lineTarget(file, rows) {
-    const lines = diffIndex.get(file)
+  function lineTarget(path, rows) {
+    const lines = diffIndex.get(path)
     const point = (row) => {
       const info = parseLineInfo(row.querySelector('.d2h-code-linenumber'))
       const anchor = info && lines?.[info.side] && createAnchor(lines[info.side].texts, info.line)
@@ -1187,23 +1201,24 @@ import { buildTree } from './file-tree.js'
   // A range must still be whole: its ends in order within one hunk and the
   // lines between unchanged. Returns its rows, or null when it's outdated.
   function locateRange(file, target) {
-    const end = placeTarget(file, target)
+    const path = shownPath(file)
+    const end = placeTarget(path, target)
     if (!end) return null
     if (!target.start) return [end]
-    const start = placeTarget(file, target.start)
+    const start = placeTarget(path, target.start)
     const rows = start && rowsBetween(start, end)
     if (!rows || rows[0] !== start || rows.at(-1) !== end) return null
     if (target.code !== undefined && rangeText(rows) !== target.code) return null
     return rows
   }
 
-  function openCommentInput(file, rows) {
+  function openCommentInput(path, rows) {
     const afterRow = rows.at(-1)
     if (afterRow.nextElementSibling?.classList.contains('comment-input-row')) return
-    const target = lineTarget(file, rows)
+    const target = lineTarget(path, rows)
     if (!target) return
 
-    const inputRow = createCommentInputRow(file, target)
+    const inputRow = createCommentInputRow(path, target)
     inputRow.tintFrom(afterRow)
     afterRow.after(inputRow.el)
     inputRow.onCleanup = markCommenting(rows)
@@ -1307,14 +1322,16 @@ import { buildTree } from './file-tree.js'
     }
 
     function compose(text) {
-      if (isFileLevel) return { type: 'comment', file, line: 0, side: 'right', text }
+      const path = shownPath(file)
+      if (isFileLevel) return { type: 'comment', file: path, line: 0, side: 'right', text }
       if (changed) {
         const where = target.start ? `former lines ${target.start.anchor.line} to ${target.anchor.line}` : `former line ${target.anchor.line}`
         const quoted = `On ${where}:\n\n\`\`\`\n${target.code ?? target.anchor.text}\n\`\`\`\n\n${text}`
-        return { type: 'comment', file, line: 0, side: 'right', text: quoted }
+        return { type: 'comment', file: path, line: 0, side: 'right', text: quoted }
       }
       return {
-        type: 'comment', file, line: target.anchor.line, side: target.side, text, anchor: target.anchor,
+        type: 'comment', file: target.side === 'left' ? diffIndex.get(path)?.oldPath ?? path : path,
+        line: target.anchor.line, side: target.side, text, anchor: target.anchor,
         ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
       }
     }
@@ -1398,7 +1415,7 @@ import { buildTree } from './file-tree.js'
         const startRow = el.closest('tr')
         if (!startRow || startRow.querySelector('td.d2h-info') || !parseLineInfo(el)) return
         e.preventDefault()
-        const file = el.closest('.d2h-file-wrapper')?.querySelector('.d2h-file-name')?.textContent?.trim() ?? ''
+        const { path } = el.closest('.d2h-file-wrapper').dataset
         const tbody = startRow.parentElement
         let rows = [startRow]
         let overRow = startRow
@@ -1424,7 +1441,7 @@ import { buildTree } from './file-tree.js'
           document.removeEventListener('pointerup', end)
           document.removeEventListener('pointercancel', end)
           unmark()
-          if (ev.type === 'pointerup' && rows.every(row => row.isConnected)) openCommentInput(file, rows)
+          if (ev.type === 'pointerup' && rows.every(row => row.isConnected)) openCommentInput(path, rows)
         }
         // Captured, a release outside the window still ends the drag.
         el.setPointerCapture?.(e.pointerId)
@@ -1841,7 +1858,7 @@ import { buildTree } from './file-tree.js'
       placeThread(thread)
     }
     // Opening the file leaves its Viewed mark alone.
-    diffIndex.get(thread.file)?.setCollapsed?.(false)
+    diffIndex.get(shownPath(thread.file))?.setCollapsed?.(false)
     thread.collapsed = false
     renderThread(thread)
     thread.el?.scrollIntoView({ block: 'center', behavior: 'instant' })
@@ -1849,18 +1866,18 @@ import { buildTree } from './file-tree.js'
   }
 
   function fileTopRow(file) {
-    return diffIndex.get(file)?.wrapper.querySelector('.d2h-diff-tbody tr') ?? null
+    return diffIndex.get(shownPath(file))?.wrapper.querySelector('.d2h-diff-tbody tr') ?? null
   }
 
   // Find a line target in the current diff and refresh its anchor there.
   // Returns the row, or null when the line changed or left the diff.
-  function placeTarget(file, target) {
-    const lines = diffIndex.get(file)?.[target.side]
+  function placeTarget(path, target) {
+    const lines = diffIndex.get(path)?.[target.side]
     if (!lines) return null
     const found = locateAnchor(target.anchor, lines.texts)
     // Until the file is searched, a near match may stand in for a hidden line,
     // and mustn't replace its anchor.
-    const provisional = found?.fuzz !== 0 && target.side === 'right' && searchFile(file)
+    const provisional = found?.fuzz !== 0 && target.side === 'right' && searchFile(path)
     if (!found) return null
     if (!provisional) target.anchor = createAnchor(lines.texts, found.line)
     return lines.rows.get(found.line)
@@ -1879,7 +1896,7 @@ import { buildTree } from './file-tree.js'
   // General threads first, then threads in file tree and line order.
   function panelOrder(a, b) {
     if (!a.file || !b.file) return (a.file ? 1 : 0) - (b.file ? 1 : 0) || a.messages[0].at - b.messages[0].at
-    return compareTreePaths(a.file, b.file) || ((a.target?.start ?? a.target)?.anchor.line ?? 0) - ((b.target?.start ?? b.target)?.anchor.line ?? 0)
+    return compareTreePaths(shownPath(a.file), shownPath(b.file)) || ((a.target?.start ?? a.target)?.anchor.line ?? 0) - ((b.target?.start ?? b.target)?.anchor.line ?? 0)
   }
 
   function renderPanel() {
