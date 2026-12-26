@@ -1,3 +1,9 @@
+## [0.15.0](https://github.com/rvagg/marginalia/compare/v0.14.1...v0.15.0) (2026-12-26)
+
+### Features
+
+* resize the file tree and Comments panel ([#108](https://github.com/rvagg/marginalia/issues/108)) ([8d7645e](https://github.com/rvagg/marginalia/commit/8d7645e6710e9dce658d6f3c299471ab88661bb3)), closes [#79](https://github.com/rvagg/marginalia/issues/79)
+
 ## [0.14.1](https://github.com/rvagg/marginalia/compare/v0.14.0...v0.14.1) (2026-12-26)
 
 ### Bug Fixes
