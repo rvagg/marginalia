@@ -21,9 +21,7 @@
   <span id="session-id" class="hidden"></span>
   <span id="session-sep" class="sep hidden">&middot;</span>
   <span id="project-dir"></span>
-  <label id="base">vs <input id="base-input" type="text" spellcheck="false" autocomplete="off" placeholder="HEAD" list="base-suggestions"></label>
-  <button id="base-pick" title="Choose a base">&#x25BE;</button>
-  <datalist id="base-suggestions"></datalist>
+  <button id="base" type="button" popovertarget="base-picker">vs <span class="mg-base-name">HEAD</span> <span class="mg-base-from"></span> &#x25BE;</button>
   <span class="sep">&middot;</span>
   <span id="status">connecting...</span>
   <button id="unsent" class="small secondary hidden" title="Copy what the server didn't receive, to paste into a new review"></button>
@@ -32,13 +30,31 @@
   <button id="theme-toggle" title="Toggle dark mode"></button>
 </header>
 
+<div id="base-picker" popover role="dialog" aria-label="Choose what to review against">
+  <div class="mg-panel-header">
+    <strong>Review against</strong>
+    <button type="button" class="mg-icon-btn" popovertarget="base-picker" popovertargetaction="hide" title="Close" aria-label="Close"></button>
+  </div>
+  <label class="mg-filter">
+    <span class="mg-filter-icon"></span>
+    <input type="text" role="combobox" aria-expanded="true" aria-controls="base-list" aria-autocomplete="list" placeholder="Find a branch, tag or commit" spellcheck="false" autocomplete="off" autofocus>
+  </label>
+  <div class="mg-panel-tabs" role="tablist">
+    <button type="button" class="mg-segment" role="tab" data-tab="branches">Branches <span class="mg-counter"></span></button>
+    <button type="button" class="mg-segment" role="tab" data-tab="tags">Tags <span class="mg-counter"></span></button>
+    <button type="button" class="mg-segment" role="tab" data-tab="commits">Commits <span class="mg-counter"></span></button>
+  </div>
+  <ul id="base-list" role="listbox" aria-label="Bases"></ul>
+  <p class="mg-picker-note" role="status"></p>
+</div>
+
 <div id="workspace">
   <aside id="file-tree" class="hidden" aria-label="Files">
     <div class="mg-tree-header">
       <strong>Files</strong> <span id="tree-count" class="mg-counter"></span>
     </div>
-    <label class="mg-tree-filter">
-      <span class="mg-tree-filter-icon"></span>
+    <label class="mg-filter">
+      <span class="mg-filter-icon"></span>
       <input id="tree-filter" type="search" placeholder="Filter files" spellcheck="false" autocomplete="off">
     </label>
     <ul id="tree-list" role="tree"></ul>

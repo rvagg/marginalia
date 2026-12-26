@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
-import { listBaseSuggestions } from './refs.js'
+import { searchBases, type BaseMatches } from './refs.js'
 
 const execFile = promisify(execFileCb)
 
@@ -21,36 +21,113 @@ async function withRepo(fn: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-async function commit(dir: string, file: string): Promise<string> {
-  await writeFile(join(dir, file), `${file}\n`)
-  await execFile('git', ['add', file], { cwd: dir })
-  await execFile('git', ['commit', '-m', `add ${file}`], { cwd: dir })
-  const { stdout } = await execFile('git', ['rev-parse', '--short', 'HEAD'], { cwd: dir })
-  return stdout.trim()
+const git = async (dir: string, ...args: string[]) => (await execFile('git', args, { cwd: dir })).stdout.trim()
+
+// Each commit is a day after the last, so the newest is never in doubt.
+let day = 1
+async function commit(dir: string, subject: string): Promise<string> {
+  const date = `2026-01-${String(day++).padStart(2, '0')}T00:00:00Z`
+  await execFile('git', ['commit', '--allow-empty', '-m', subject],
+    { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } })
+  return git(dir, 'rev-parse', '--short', 'HEAD')
 }
 
-test('listBaseSuggestions lists branches then recent commits', async () => {
+const refs = ({ matches }: BaseMatches) => matches.map(({ ref }) => ref)
+
+test('searchBases lists branches, tags and commits apart, newest first', async () => {
   await withRepo(async (dir) => {
-    const first = await commit(dir, 'a.txt')
-    await execFile('git', ['branch', 'staging'], { cwd: dir })
-    await execFile('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: dir })
-    await execFile('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], { cwd: dir })
-    const second = await commit(dir, 'b.txt')
+    const first = await commit(dir, 'add a')
+    await git(dir, 'branch', 'staging')
+    await git(dir, 'tag', 'v1')
+    const second = await commit(dir, 'add b')
+    await git(dir, 'tag', 'a-later-tag')
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    await git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    const third = await commit(dir, 'add c')
 
-    const suggestions = await listBaseSuggestions(dir)
-    const branches = suggestions.filter(s => !s.label).map(s => s.ref)
-
-    assert.equal(branches[0], 'main')
-    assert.deepEqual([...branches].sort(), ['main', 'origin/main', 'staging'])
-    assert.deepEqual(suggestions.filter(s => s.label), [
-      { ref: second, label: 'add b.txt' },
-      { ref: first, label: 'add a.txt' }
-    ])
+    const found = await searchBases(dir, '')
+    assert.equal(found.exact, null)
+    assert.deepEqual(refs(found.branches), ['main', 'origin/main', 'staging'])
+    assert.deepEqual(refs(found.tags), ['a-later-tag', 'v1'])
+    assert.deepEqual(found.commits, {
+      matches: [{ ref: third, label: 'add c' }, { ref: second, label: 'add b' }, { ref: first, label: 'add a' }],
+      more: false
+    })
   })
 })
 
-test('listBaseSuggestions is empty before the first commit', async () => {
+test('searchBases matches any part of a name, subject or hash start, in any case', async () => {
   await withRepo(async (dir) => {
-    assert.deepEqual(await listBaseSuggestions(dir), [])
+    const first = await commit(dir, 'Fix the Parser')
+    await commit(dir, 'add b')
+    for (const name of ['feat/Parser-speed', 'docs', 'heads-up']) await git(dir, 'branch', name)
+
+    const parser = await searchBases(dir, 'parser')
+    assert.deepEqual(refs(parser.branches), ['feat/Parser-speed'])
+    assert.deepEqual(refs(parser.commits), [first])
+    assert.deepEqual(refs((await searchBases(dir, 'feat/p')).branches), ['feat/Parser-speed'])
+    assert.deepEqual(refs((await searchBases(dir, first.toUpperCase())).commits), [first])
+    // Part of a name, not of the namespace git keeps it in.
+    assert.deepEqual(refs((await searchBases(dir, 'heads')).branches), ['heads-up'])
+    const none = await searchBases(dir, 'zzz')
+    assert.deepEqual([none.exact, none.branches.matches, none.tags.matches, none.commits.matches], [null, [], [], []])
+  })
+})
+
+test('searchBases resolves whatever git can read as a commit', async () => {
+  await withRepo(async (dir) => {
+    const first = await commit(dir, 'add a')
+    await commit(dir, 'add b')
+    await git(dir, 'branch', 'side', first)
+
+    assert.deepEqual((await searchBases(dir, 'HEAD~1')).exact, { ref: 'HEAD~1', label: 'add a' })
+    assert.deepEqual((await searchBases(dir, 'side')).exact, { ref: 'side', label: 'add a' })
+    assert.deepEqual((await searchBases(dir, first)).exact, { ref: first, label: 'add a' })
+    for (const query of ['sid', 'HEAD~9', 'main..side', '--all', 'a\0b']) {
+      assert.equal((await searchBases(dir, query)).exact, null, query)
+    }
+
+    // Six hash digits that are also part of a branch's name mean the branch; seven are a hash.
+    const hash = await git(dir, 'rev-parse', 'HEAD')
+    await git(dir, 'branch', `x-${hash.slice(0, 8)}`)
+    assert.equal((await searchBases(dir, hash.slice(0, 6))).exact, null)
+    assert.equal((await searchBases(dir, hash.slice(0, 7))).exact?.label, 'add b')
+  })
+})
+
+test('searchBases names a branch so that git does not take a tag for it', async () => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'add a')
+    await git(dir, 'tag', 'v1')
+    const second = await commit(dir, 'add b')
+    await git(dir, 'branch', 'v1')
+
+    const { matches: [branch] } = (await searchBases(dir, 'v1')).branches
+    assert.equal(await git(dir, 'rev-parse', '--short', branch!.ref), second)
+  })
+})
+
+test('searchBases caps each list, and still finds what it leaves out', async () => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'add a')
+    await git(dir, 'branch', 'oldest')
+    await commit(dir, 'add b')
+    const head = await git(dir, 'rev-parse', 'HEAD')
+    const creating = execFile('git', ['update-ref', '--stdin'], { cwd: dir })
+    creating.child.stdin!.end(Array.from({ length: 60 }, (_, i) => `create refs/heads/topic-${i} ${head}\n`).join(''))
+    await creating
+
+    const all = (await searchBases(dir, '')).branches
+    assert.equal(all.matches.length, 50)
+    assert.equal(all.more, true)
+    assert.ok(!refs(all).includes('oldest'))
+    assert.deepEqual((await searchBases(dir, 'old')).branches, { matches: [{ ref: 'oldest' }], more: false })
+  })
+})
+
+test('searchBases finds nothing before the first commit', async () => {
+  await withRepo(async (dir) => {
+    const none = { matches: [], more: false }
+    assert.deepEqual(await searchBases(dir, ''), { exact: null, branches: none, tags: none, commits: none })
   })
 })

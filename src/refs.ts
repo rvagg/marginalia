@@ -3,41 +3,111 @@ import { promisify } from 'node:util'
 
 const execFile = promisify(execFileCb)
 
-const MAX_BRANCHES = 50
-const MAX_COMMITS = 10
+const MAX_MATCHES = 50
+// Reading a long history on every keystroke would be slow.
+const SEARCHED_COMMITS = 1000
+const RESOLVE_TIMEOUT_MS = 2000
 
-export interface BaseSuggestion {
+export interface Base {
+  /** What to review against, unambiguous to git. */
   ref: string
+  /** The commit's subject, where the ref doesn't speak for itself. */
   label?: string
 }
 
-/**
- * Suggest diff bases: local and remote-tracking branches, most recently
- * committed first, then recent commits on HEAD labelled by subject.
- * Returns an empty list when the directory has no refs or commits.
- */
-export async function listBaseSuggestions(projectDir: string): Promise<BaseSuggestion[]> {
-  const opts = { cwd: projectDir }
-  const [branches, commits] = await Promise.all([
-    execFile('git', ['for-each-ref', '--sort=-committerdate',
-      '--format=%(symref)%09%(refname:short)', 'refs/heads', 'refs/remotes'], opts)
-      .then(({ stdout }) => stdout, () => ''),
-    execFile('git', ['log', `-n${MAX_COMMITS}`, '--format=%h%x09%s', 'HEAD'], opts)
-      .then(({ stdout }) => stdout, () => '')
-  ])
+export interface BaseMatches {
+  matches: Base[]
+  /** Whether more matched than are listed. */
+  more: boolean
+}
 
-  const suggestions: BaseSuggestion[] = []
-  for (const line of lines(branches)) {
-    const [symref, ref] = line.split('\t')
-    // Skip symbolic refs such as origin/HEAD, which only alias a branch.
-    if (!symref && ref) suggestions.push({ ref })
-    if (suggestions.length === MAX_BRANCHES) break
+export interface BaseSearch {
+  /** The query itself, when it names a commit in any way git understands. */
+  exact: Base | null
+  /** Local and remote-tracking branches. */
+  branches: BaseMatches
+  tags: BaseMatches
+  /** From HEAD's recent history. */
+  commits: BaseMatches
+}
+
+interface GitOptions {
+  cwd: string
+  maxBuffer: number
+}
+
+/**
+ * Find bases to review against whose name, commit hash or subject contains
+ * `query` in any case, newest first. An empty query matches everything.
+ */
+export async function searchBases(projectDir: string, query: string): Promise<BaseSearch> {
+  const opts = { cwd: projectDir, maxBuffer: 64 * 1024 * 1024 }
+  const [exact, branches, tags, commits] = await Promise.all([
+    query ? resolve(query, opts) : null,
+    searchRefs(query, '-committerdate', ['refs/heads', 'refs/remotes'], opts),
+    searchRefs(query, '-creatordate', ['refs/tags'], opts),
+    searchCommits(query, opts)
+  ])
+  // A word such as "added" can also abbreviate a hash; a branch or tag is likelier meant.
+  const doubtful = /^[0-9a-f]{4,6}$/i.test(query) && branches.matches.length + tags.matches.length > 0
+  return { exact: doubtful ? null : exact, branches, tags, commits }
+}
+
+async function searchRefs(query: string, sort: string, namespaces: string[], opts: GitOptions): Promise<BaseMatches> {
+  const { stdout } = await execFile(
+    'git', ['for-each-ref', `--sort=${sort}`, '--format=%(refname)%09%(symref)', ...namespaces], opts)
+  const names: string[] = []
+  for (const line of lines(stdout)) {
+    const [name = '', symref] = line.split('\t')
+    // A symbolic ref such as origin/HEAD only aliases a branch.
+    if (!symref && contains(name.replace(/^refs\/[^/]+\//, ''), query)) names.push(name)
   }
-  for (const line of lines(commits)) {
+  const { matches, more } = cap(names)
+  if (!matches.length) return { matches: [], more }
+
+  // Git's own short names tell a branch from a tag of the same name. Making them is too slow for every ref.
+  const { stdout: shortened } = await execFile(
+    'git', ['for-each-ref', '--format=%(refname)%09%(refname:short)', ...matches], opts)
+  const short = new Map(lines(shortened).map(line => line.split('\t') as [string, string]))
+  return { matches: matches.flatMap(name => short.has(name) ? [{ ref: short.get(name)! }] : []), more }
+}
+
+async function searchCommits(query: string, opts: GitOptions): Promise<BaseMatches> {
+  try {
+    const commits = await log([`-n${SEARCHED_COMMITS}`, 'HEAD'], opts)
+    return cap(commits.filter(({ ref, label }) => ref.startsWith(query.toLowerCase()) || contains(label, query)))
+  } catch {
+    // Before the first commit.
+    return { matches: [], more: false }
+  }
+}
+
+async function resolve(query: string, opts: GitOptions): Promise<Base | null> {
+  try {
+    // An expression such as :/text can search the whole history.
+    const { stdout } = await execFile(
+      'git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${query}^{commit}`], { ...opts, timeout: RESOLVE_TIMEOUT_MS })
+    const [commit] = await log(['-n1', stdout.trim()], opts)
+    return commit ? { ref: query, label: commit.label } : null
+  } catch {
+    return null
+  }
+}
+
+async function log(args: string[], opts: GitOptions): Promise<Array<Required<Base>>> {
+  const { stdout } = await execFile('git', ['log', '--no-show-signature', '--format=%h%x09%s', ...args], opts)
+  return lines(stdout).map((line) => {
     const tab = line.indexOf('\t')
-    suggestions.push({ ref: line.slice(0, tab), label: line.slice(tab + 1) })
-  }
-  return suggestions
+    return { ref: line.slice(0, tab), label: line.slice(tab + 1) }
+  })
+}
+
+function contains(text: string, query: string): boolean {
+  return text.toLowerCase().includes(query.toLowerCase())
+}
+
+function cap<T>(found: T[]): { matches: T[], more: boolean } {
+  return { matches: found.slice(0, MAX_MATCHES), more: found.length > MAX_MATCHES }
 }
 
 function lines(output: string): string[] {

@@ -1,4 +1,5 @@
 import { createAnchor, locateAnchor } from './anchor.js'
+import { createBasePicker } from './base-picker.js'
 import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { buildTree } from './file-tree.js'
@@ -87,9 +88,7 @@ import { buildTree } from './file-tree.js'
   const generalSend = document.getElementById('general-send')
   const unsentBtn = document.getElementById('unsent')
   const chatToggle = document.getElementById('chat-toggle')
-  const baseInput = document.getElementById('base-input')
-  const baseSuggestions = document.getElementById('base-suggestions')
-  const basePick = document.getElementById('base-pick')
+  const baseBtn = document.getElementById('base')
 
   // --- Context snippets ---
 
@@ -128,7 +127,7 @@ import { buildTree } from './file-tree.js'
   // GitHub's breakpoint for showing the tree beside the diff.
   const wideLayout = window.matchMedia('(min-width: 1012px)')
 
-  fileTree.querySelector('.mg-tree-filter-icon').innerHTML = ICON_SEARCH
+  fileTree.querySelector('.mg-filter-icon').innerHTML = ICON_SEARCH
 
   function renderTree() {
     const files = [...diffIndex.keys()]
@@ -246,63 +245,30 @@ import { buildTree } from './file-tree.js'
 
   // --- Diff base ---
 
-  const BASE_TITLE = 'Branch, tag or commit to diff against, from its merge-base with HEAD. Enter to apply, empty for HEAD.'
-  let currentBase = null
-
-  function fitBaseInput() {
-    const chars = Math.max(4, (baseInput.value || baseInput.placeholder).length)
-    baseInput.style.width = `calc(${chars}ch + 14px)`
-  }
-
-  function showBase(base) {
-    currentBase = base
-    baseInput.value = base ?? ''
-    baseInput.classList.remove('invalid')
-    baseInput.title = BASE_TITLE
-    fitBaseInput()
-  }
-
-  function showBaseError(error) {
-    baseInput.classList.add('invalid')
-    baseInput.title = error
-  }
-
-  function showBaseSuggestions(suggestions) {
-    baseSuggestions.replaceChildren(...suggestions.map(({ ref, label }) => {
-      const option = document.createElement('option')
-      option.value = ref
-      if (label) option.label = label
-      return option
-    }))
-  }
-
-  // Refresh on focus so branches and commits made since load appear.
-  baseInput.addEventListener('focus', () => {
-    if (!pickPending) send({ type: 'list_bases' })
-  })
-  // Set by the picker button: open the list once fresh suggestions arrive.
-  let pickPending = false
-
-  basePick.addEventListener('click', () => {
-    pickPending = true
-    send({ type: 'list_bases' })
-    baseInput.focus()
-  })
-  baseInput.addEventListener('input', () => {
-    baseInput.classList.remove('invalid')
-    baseInput.title = BASE_TITLE
-    fitBaseInput()
-  })
-  baseInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      send({ type: 'set_base', base: baseInput.value.trim() })
-    } else if (e.key === 'Escape') {
-      showBase(currentBase)
-      baseInput.blur()
+  const basePicker = createBasePicker({
+    popover: document.getElementById('base-picker'),
+    button: baseBtn,
+    search: async (query) => {
+      const res = await fetchApi('/api/bases?q=' + encodeURIComponent(query))
+      if (!res.ok) throw new Error(res.statusText)
+      return res.json()
+    },
+    choose: (base) => {
+      if (ready) send({ type: 'set_base', base })
+      else basePicker.fail('Disconnected: choose again once the page has reconnected.')
     }
   })
-  showBase(null)
+  document.querySelector('#base-picker .mg-filter-icon').innerHTML = ICON_SEARCH
+  document.querySelector('#base-picker .mg-icon-btn').innerHTML = ICON_X
+
+  // `from` is the commit the diff starts at.
+  function showBase(base, from) {
+    baseBtn.querySelector('.mg-base-name').textContent = base ?? 'HEAD'
+    // A base given as a hash already says where the diff starts, if it starts there.
+    baseBtn.querySelector('.mg-base-from').textContent = base && !from.startsWith(base) ? from.slice(0, 7) : ''
+    baseBtn.title = base ? `The diff starts at ${from}, the merge-base of ${base} and HEAD` : `The diff starts at HEAD, ${from}`
+    basePicker.show(base)
+  }
 
   // --- WebSocket ---
 
@@ -392,7 +358,7 @@ import { buildTree } from './file-tree.js'
         projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
         projectDir = msg.projectDir
         showSession(msg.title, msg.session)
-        showBase(msg.base ?? null)
+        showBase(msg.base ?? null, msg.from)
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
         void showDiff(msg.diff)
         loadThreads(msg.threads ?? [])
@@ -410,16 +376,10 @@ import { buildTree } from './file-tree.js'
         showPoll(msg)
         break
       case 'diff':
-        if ((msg.base ?? null) !== currentBase) showBase(msg.base ?? null)
-        void showDiff(msg.diff)
-        dismissPermission()
-        break
-      case 'base_suggestions':
-        showBaseSuggestions(msg.suggestions)
-        if (pickPending) {
-          pickPending = false
-          // Browsers without a datalist picker still leave the input focused.
-          try { baseInput.showPicker() } catch {}
+        showBase(msg.base ?? null, msg.from)
+        if (msg.diff !== latestDiff) {
+          void showDiff(msg.diff)
+          dismissPermission()
         }
         break
       case 'stopped':
@@ -429,7 +389,7 @@ import { buildTree } from './file-tree.js'
         showSession(msg.title)
         break
       case 'base_error':
-        showBaseError(msg.error)
+        basePicker.fail(msg.error, msg.base)
         break
       case 'permission_dismiss':
         dismissPermission()
@@ -462,6 +422,7 @@ import { buildTree } from './file-tree.js'
     ready = false
     disconnectedAt ??= Date.now()
     document.body.classList.add('mg-offline')
+    basePicker.fail('Disconnected: choose again once the page has reconnected.')
     for (const entry of outbox.values()) {
       if (entry.state === 'sending') settle(entry, 'unconfirmed')
     }

@@ -191,6 +191,9 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     assert.equal(await lanStatus('/api/blob/' + 'a'.repeat(40)), 403)
     assert.equal(await lanStatus('/api/blob/' + 'a'.repeat(40), { authorization: 'Bearer secret-token-1234' }), 404)
 
+    assert.equal(await lanStatus('/api/bases?q=main'), 403)
+    assert.equal(await lanStatus('/api/bases?q=main', { authorization: 'Bearer secret-token-1234' }), 200)
+
     // Libraries come from the installed packages, and only the listed files.
     const vendor = await fetch(`${base}/vendor/marked.umd.js`)
     assert.equal(vendor.status, 200)

@@ -87,9 +87,11 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
       const result = await opts.getCurrentDiff(opts.getProjectDir(), base)
       if (!stopped && base === opts.getBase()) {
         const last = opts.getLastDiff()
-        // HEAD can move without changing the diff; keep `from` current anyway.
-        if (result.diff !== last.diff || result.from !== last.from) opts.setLastDiff(result)
-        if (result.diff !== last.diff) opts.broadcast({ type: 'diff', diff: result.diff, base: base ?? null })
+        // HEAD can move without changing the diff, only where it starts.
+        if (result.diff !== last.diff || result.from !== last.from) {
+          opts.setLastDiff(result)
+          opts.broadcast({ type: 'diff', ...result, base: base ?? null })
+        }
       }
     } catch (err) {
       error = normaliseError(err)

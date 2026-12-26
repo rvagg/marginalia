@@ -186,7 +186,7 @@ async function setBase(base: string | undefined): Promise<void> {
   state.base = base
   state.lastDiff = diff
   state.diffFrom = from
-  broadcast({ type: 'diff', diff, base: base ?? null })
+  broadcast({ type: 'diff', diff, from, base: base ?? null })
   // Refresh the poll status, which may report the old base's failure.
   poller?.kick()
 }
