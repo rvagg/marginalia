@@ -22,6 +22,33 @@ export function buildTree(paths) {
   return root.children
 }
 
+/**
+ * What a key does in the tree, as on GitHub.
+ * @param {Element[]} rows the rows on show
+ * @param {Element} row the one with focus
+ * @param {string} key
+ * @returns {'press' | Element | null | undefined} 'press' to open or close a
+ *   directory or go to a file, else the row to move to, null when there's none
+ *   that way; undefined for a key the tree doesn't use
+ */
+export function treeKey(rows, row, key) {
+  const at = rows.indexOf(row)
+  switch (key) {
+    case 'Enter':
+    case ' ': return 'press'
+    case 'ArrowUp': return rows[at - 1] ?? null
+    case 'ArrowDown': return rows[at + 1] ?? null
+    case 'Home': return rows[0]
+    case 'End': return rows.at(-1)
+    case 'ArrowRight':
+      if (row.ariaExpanded === 'false') return 'press'
+      return row.ariaExpanded === 'true' ? rows[at + 1] : null
+    case 'ArrowLeft':
+      if (row.ariaExpanded === 'true') return 'press'
+      return rows.slice(0, at).findLast((above) => Number(above.ariaLevel) < Number(row.ariaLevel)) ?? null
+  }
+}
+
 function compact(node) {
   if (node.type === 'file') return node
   while (node.children.length === 1 && node.children[0].type === 'dir') {
