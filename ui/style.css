@@ -200,9 +200,9 @@ body { display: flex; flex-direction: column; }
 /* --- File tree --- */
 
 #file-tree {
-  flex: 0 0 296px;
+  flex: 0 0 var(--mg-tree-width);
   display: flex; flex-direction: column;
-  min-height: 0;
+  min-width: 0; min-height: 0;
   border-right: 1px solid var(--mg-border);
   background: var(--mg-bg);
 }
@@ -251,15 +251,6 @@ body { display: flex; flex-direction: column; }
 .mg-tree-deleted { color: var(--mg-diffstat-del); }
 .mg-tree-changed, .mg-tree-moved { color: var(--mg-attention); }
 .mg-tree-empty { padding: 16px; text-align: center; color: var(--mg-text-muted); }
-
-@media (max-width: 1011px) {
-  #file-tree {
-    position: fixed; z-index: 5;
-    top: var(--mg-header-height); left: 0; bottom: var(--mg-footer-height);
-    width: min(320px, 100vw);
-    box-shadow: 8px 0 24px rgba(31, 35, 40, 0.12);
-  }
-}
 
 /* --- Context snippets --- */
 
@@ -312,8 +303,29 @@ body { display: flex; flex-direction: column; }
 
 /* --- Diff container --- */
 
-#workspace { flex: 1; display: flex; min-height: 0; }
+#workspace { position: relative; flex: 1; display: flex; min-height: 0; }
 #diff-container { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+
+/* ui/panels.js sets the widths, and slides a panel over the diff where the two
+   don't fit side by side. */
+.mg-over { position: absolute; z-index: 5; top: 0; bottom: 0; }
+#file-tree.mg-over { left: 0; width: var(--mg-tree-width); box-shadow: 8px 0 24px rgba(31, 35, 40, 0.12); }
+#comments-panel.mg-over { right: 0; width: var(--mg-comments-width); box-shadow: -8px 0 24px rgba(31, 35, 40, 0.12); }
+
+/* A strip centred on the panel's border. It shares the panels' z-index, so
+   comments over the tree cover the tree's handle. */
+.mg-resize {
+  position: absolute; z-index: 5; top: 0; bottom: 0;
+  width: 5px;
+  cursor: col-resize; touch-action: none;
+  opacity: 0; background: var(--mg-border);
+  transition: opacity 0.15s;
+}
+#file-tree + .mg-resize { left: calc(var(--mg-tree-width) - 3px); }
+#comments-panel + .mg-resize { right: calc(var(--mg-comments-width) - 3px); }
+.hidden + .mg-resize { display: none; }
+.mg-resize:hover, .mg-resize:active, .mg-resize:focus-visible { opacity: 1; }
+.mg-resize:active, .mg-resize:focus-visible { background: var(--mg-accent); outline: none; }
 
 #loading-state, #empty-state {
   display: flex;
@@ -550,7 +562,7 @@ body.mg-offline .mg-send-state:empty::before { content: 'Disconnected'; }
 /* --- Comments panel --- */
 
 #comments-panel {
-  flex: 0 0 480px;
+  flex: 0 0 var(--mg-comments-width);
   display: flex; flex-direction: column;
   overflow-y: auto;
   border-left: 1px solid var(--mg-border);
@@ -594,25 +606,6 @@ body.mg-offline .mg-send-state:empty::before { content: 'Disconnected'; }
   font-family: var(--mg-mono); font-size: 12px; color: var(--mg-text);
 }
 .mg-thread-file:hover { color: var(--mg-accent); text-decoration: underline; }
-
-/* The diff keeps the room: where the tree and panel together would squeeze
-   it, the panel slides over the diff instead. */
-@media (max-width: 1000px) {
-  #comments-panel {
-    position: fixed; z-index: 5;
-    top: var(--mg-header-height); right: 0; bottom: var(--mg-footer-height);
-    width: min(480px, 100vw);
-    box-shadow: -8px 0 24px rgba(31, 35, 40, 0.12);
-  }
-}
-@media (max-width: 1480px) {
-  #file-tree:not(.hidden) ~ #comments-panel {
-    position: fixed; z-index: 5;
-    top: var(--mg-header-height); right: 0; bottom: var(--mg-footer-height);
-    width: min(480px, 100vw);
-    box-shadow: -8px 0 24px rgba(31, 35, 40, 0.12);
-  }
-}
 
 /* --- Base picker --- */
 

@@ -19,6 +19,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `ui/app.js` is the uncompiled browser application.
 - `ui/base-picker.js` is the popover that picks what to review against.
 - `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
+- `ui/panels.js` sizes the file tree and Comments panel, and handles dragging their edges; `src/panels.test.ts` tests the layout.
 - `ui/file-paths.js` reads a file's old and new path from its part of the diff.
 - `ui/expand.js` reveals the lines a diff hides, by rewriting the diff before it is drawn; `src/expand.test.ts` tests it against git.
 - `ui/style.css` owns Marginalia layout and component styles.
@@ -78,6 +79,8 @@ The browser code is vanilla JavaScript and is served directly. UI changes do not
 The page loads only from its own server. diff2html, marked and highlight.js are exact-pinned dependencies, served under `/vendor/` from the list in `src/vendor.ts`. highlight.js's code arrives inside diff2html's UI bundle, which exposes it only as a `Diff2HtmlUI` instance's `hljs`; comment code blocks use that copy, and highlight.js's own package supplies just the stylesheets. A Content-Security-Policy limits scripts, connections and images to the server, so comment Markdown can't make outbound requests; images in comments render as links. A comment's text is capped at 64 KB, on the page and the server.
 
 Keep normal UI rules in `ui/style.css`. Keep diff2html-specific overrides in `ui/diff2html-theme.css`; do not spread library-fighting selectors into the component stylesheet.
+
+`ui/panels.js` decides the panels' widths and whether each sits beside the diff or slides over it, from the window and the widths the reviewer chose; `ui/style.css` has no breakpoints for them. The Comments panel sits beside the diff while the diff keeps 512px, and the tree at 1012px and wider, as on GitHub. The chosen widths are kept in `localStorage` and a smaller window doesn't overwrite them. While a panel is dragged, files out of view aren't laid out, because rewrapping a large diff can't keep up.
 
 The light theme intentionally tracks GitHub's review palette and proportional UI typography to reduce visual friction. Code remains monospace.
 

@@ -4,6 +4,7 @@ import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges,
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { filePaths } from './file-paths.js'
 import { buildTree } from './file-tree.js'
+import { createPanels, TREE_BESIDE } from './panels.js'
 
 (function () {
   'use strict'
@@ -115,6 +116,8 @@ import { buildTree } from './file-tree.js'
     snippet.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }
 
+  const layOutPanels = createPanels({ tree: fileTree, comments: commentsPanel, onDrag: skipHiddenFiles })
+
   // --- File tree ---
 
   const STATUS_ICONS = {
@@ -125,8 +128,7 @@ import { buildTree } from './file-tree.js'
   }
   const collapsedDirs = new Set()
   let activeFile = null
-  // GitHub's breakpoint for showing the tree beside the diff.
-  const wideLayout = window.matchMedia('(min-width: 1012px)')
+  const wideLayout = window.matchMedia(`(min-width: ${TREE_BESIDE}px)`)
 
   fileTree.querySelector('.mg-filter-icon').innerHTML = ICON_SEARCH
 
@@ -233,6 +235,7 @@ import { buildTree } from './file-tree.js'
     treeToggle.setAttribute('aria-pressed', String(open))
     treeToggle.innerHTML = open ? ICON_SIDEBAR_CLOSE : ICON_SIDEBAR
     treeToggle.title = open ? 'Hide file tree' : 'Show file tree'
+    layOutPanels()
     if (remember && wideLayout.matches) localStorage.setItem('marginalia-tree', open ? '1' : '0')
   }
 
@@ -910,6 +913,18 @@ import { buildTree } from './file-tree.js'
     if (focus?.thread && hold(threads[focus.thread]?.el, focus.offset)) return true
     if (focus?.input && hold(document.activeElement?.closest('.comment-input-row'), focus.offset)) return true
     return Boolean(line) && hold(locateRange(line.file, line.target)?.[0], line.offset)
+  }
+
+  // Rewrapping a large diff takes too long to follow a drag, so while a panel is
+  // resized, files out of view keep the height they had.
+  function skipHiddenFiles(skip) {
+    const view = captureView()
+    const heights = Array.from(fileWrappers(), (wrapper) => wrapper.clientHeight)
+    for (const [i, wrapper] of fileWrappers().entries()) {
+      wrapper.style.containIntrinsicHeight = skip ? `${heights[i]}px` : ''
+      wrapper.style.contentVisibility = skip ? 'auto' : ''
+    }
+    restoreView(view)
   }
 
   // The first diff line at the top of the view, under any sticky header;
@@ -1862,7 +1877,9 @@ import { buildTree } from './file-tree.js'
     thread.collapsed = false
     renderThread(thread)
     thread.el?.scrollIntoView({ block: 'center', behavior: 'instant' })
-    if (window.matchMedia('(max-width: 1000px)').matches) closePanel()
+    // Over most of the diff, the panel would hide what it jumped to.
+    const uncovered = commentsPanel.getBoundingClientRect().left - diffContainer.getBoundingClientRect().left
+    if (commentsPanel.classList.contains('mg-over') && uncovered < 320) closePanel()
   }
 
   function fileTopRow(file) {
