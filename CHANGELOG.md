@@ -1,3 +1,9 @@
+## [0.14.1](https://github.com/rvagg/marginalia/compare/v0.14.0...v0.14.1) (2026-12-26)
+
+### Bug Fixes
+
+* use real paths for renamed files ([#107](https://github.com/rvagg/marginalia/issues/107)) ([e9d6057](https://github.com/rvagg/marginalia/commit/e9d60572ca60140473fcb29963a4df0de2e64166)), closes [#63](https://github.com/rvagg/marginalia/issues/63)
+
 ## [0.14.0](https://github.com/rvagg/marginalia/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 ### Features
