@@ -1,3 +1,9 @@
+## [0.16.0](https://github.com/rvagg/marginalia/compare/v0.15.0...v0.16.0) (2026-12-26)
+
+### Features
+
+* navigate the file tree from the keyboard ([#109](https://github.com/rvagg/marginalia/issues/109)) ([0af2366](https://github.com/rvagg/marginalia/commit/0af23662663b4cf5ad56c10058a017b8717c1ab9)), closes [#74](https://github.com/rvagg/marginalia/issues/74)
+
 ## [0.15.0](https://github.com/rvagg/marginalia/compare/v0.14.1...v0.15.0) (2026-12-26)
 
 ### Features
