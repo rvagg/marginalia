@@ -14,7 +14,9 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
+- `src/refs.ts` searches branches, tags and recent commits for the base picker.
 - `ui/app.js` is the uncompiled browser application.
+- `ui/base-picker.js` is the popover that picks what to review against.
 - `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
 - `ui/expand.js` reveals the lines a diff hides, by rewriting the diff before it is drawn; `src/expand.test.ts` tests it against git.
 - `ui/style.css` owns Marginalia layout and component styles.
@@ -57,6 +59,10 @@ The diff always has three lines of context, whatever the user's git config says,
 The page opens hidden lines as GitHub does: 21 at a time from a hunk's header row, or a whole file up to 5,000 lines, past which it shows 40 lines around each hunk. It fetches the file's new version from `GET /api/blob/<id>`, which serves only the blob IDs named in the current diff, so the lines always belong to the diff on screen. An opened line becomes a context line in the diff text itself. Comments, anchors and ranges then need no special case, and nor should new code add one: read lines from the drawn diff. A file whose content isn't what the diff shows, as with a `textconv` filter, can't be opened.
 
 Opened lines are page state: they follow edits to the file, and a reload closes them. The lines of a comment or an unsent draft stay open regardless, with three lines around them as on GitHub, so a thread is marked outdated only when its line has changed. When a thread's line isn't in the diff, or only nearly matches a line there, the page fetches the file once to search it; until then the thread keeps its original anchor.
+
+### Base picker
+
+The page searches with `GET /api/bases?q=`, one request at a time, and holds only the results: up to 50 each of branches, tags and commits from the last 1,000, newest first. A query that names a commit in any way git understands comes first, so Enter takes what was typed. The picker closes when the diff against the chosen base arrives, and shows the error if it can't be used. `init` and `diff` messages carry `from`, the commit the diff starts at; the header shows it beside the base.
 
 ### UI boundaries
 

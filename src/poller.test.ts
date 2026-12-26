@@ -88,7 +88,30 @@ test('diff poller broadcasts changed diffs', async () => {
   poller.stop()
 
   assert.equal(lastDiff.diff, 'new')
-  assert.deepEqual(broadcasts[0], { type: 'diff', diff: 'new', base: null })
+  assert.deepEqual(broadcasts[0], { type: 'diff', diff: 'new', from: 'a', base: null })
+})
+
+test('diff poller broadcasts a new starting commit under the same diff', async () => {
+  let lastDiff = { diff: 'same', from: 'a' }
+  const broadcasts: Array<Record<string, unknown>> = []
+
+  const poller = createDiffPoller({
+    intervalMs: 5,
+    getProjectDir: () => '.',
+    getBase: () => 'main',
+    getCurrentDiff: async () => ({ diff: 'same', from: 'b' }),
+    getLastDiff: () => lastDiff,
+    setLastDiff: (result) => { lastDiff = result },
+    hasClients: () => true,
+    broadcast: (msg) => { broadcasts.push(msg) }
+  })
+
+  poller.start()
+  await waitFor(() => broadcasts.length > 0)
+  await delay(30)
+  poller.stop()
+
+  assert.deepEqual(broadcasts, [{ type: 'diff', diff: 'same', from: 'b', base: 'main' }])
 })
 
 test('diff poller drops a diff computed against a replaced base', async () => {
@@ -115,7 +138,7 @@ test('diff poller drops a diff computed against a replaced base', async () => {
   poller.stop()
 
   assert.deepEqual(lastDiff, { diff: 'against staging', from: 'staging-sha' })
-  assert.deepEqual(broadcasts[0], { type: 'diff', diff: 'against staging', base: 'staging' })
+  assert.deepEqual(broadcasts[0], { type: 'diff', diff: 'against staging', from: 'staging-sha', base: 'staging' })
 })
 
 // A poller whose diffs take `costMs` on a fake clock, with pace steps small enough to wait for in real time.

@@ -195,7 +195,7 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - Copy file path button
 - Permission relay for approving or denying Claude Code tool use from the browser
 - Live diff updates, polling every 500ms, or less often in a repository where a diff takes longer
-- Review against another branch, tag or commit from the header ("start marginalia against main" works too); like a pull request, the diff starts at the merge-base with HEAD
+- Review against another branch, tag or commit: search for one from the header, or type anything git understands, such as `HEAD~3` ("start marginalia against main" works too). Like a pull request, the diff starts at the merge-base with HEAD, and the header shows which commit that is
 - Usable on a phone
 
 ## License

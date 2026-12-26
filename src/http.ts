@@ -5,7 +5,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
-import { listBaseSuggestions } from './refs.js'
+import { searchBases } from './refs.js'
 import { vendorFile } from './vendor.js'
 import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
 import type { PollStatus } from './poller.js'
@@ -147,6 +147,18 @@ function handleHttpRequest(uiDir: string, state: WebState) {
       return
     }
 
+    if (url.pathname === '/api/bases') {
+      try {
+        const found = await searchBases(state.projectDir, url.searchParams.get('q')?.trim() ?? '')
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify(found))
+      } catch {
+        res.writeHead(500)
+        res.end('search failed')
+      }
+      return
+    }
+
     if (url.pathname === '/api/pending-comments') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end(state.mailbox.drain())
@@ -277,12 +289,6 @@ function handleWebSocketMessage(
       })
       break
     }
-    case 'list_bases': {
-      void listBaseSuggestions(state.projectDir).then((suggestions) => {
-        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'base_suggestions', suggestions }))
-      })
-      break
-    }
     case 'permission_verdict': {
       state.noteActivity()
       void mcp.notification({
@@ -313,7 +319,7 @@ function handleWebSocketConnection(
   state.clients.add(ws)
   state.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }
