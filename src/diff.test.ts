@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -192,6 +192,23 @@ test('readNewVersion gives the content a diff was made from, and only that', asy
     const faked = await getCurrentDiff(dir)
     assert.ok(faked.diff.includes(`index 0000000..${old} `))
     await assert.rejects(readNewVersion(dir, faked.diff, old), /no new version/)
+  })
+})
+
+test('getCurrentDiff shows renames and prefixed paths whatever git is configured to', async () => {
+  await withRepo(async (dir) => {
+    await writeFile(join(dir, 'old.txt'), 'some content\n'.repeat(5))
+    await execFile('git', ['add', '.'], { cwd: dir })
+    await execFile('git', ['commit', '-m', 'initial'], { cwd: dir })
+    await rename(join(dir, 'old.txt'), join(dir, 'new.txt'))
+
+    for (const [key, value] of [['diff.renames', 'false'], ['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true']] as const) {
+      await execFile('git', ['config', key, value], { cwd: dir })
+      const { diff } = await getCurrentDiff(dir)
+      assert.match(diff, /^diff --git a\/old\.txt b\/new\.txt$/m, key)
+      assert.match(diff, /^rename from old\.txt$/m, key)
+      await execFile('git', ['config', '--unset', key], { cwd: dir })
+    }
   })
 })
 

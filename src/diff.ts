@@ -9,9 +9,10 @@ const execFile = promisify(execFileCb)
 // Past this a browser can't usefully render the diff anyway.
 export const MAX_DIFF_BYTES = 10 * 1024 * 1024
 
-// GitHub's context, whatever the user's git config says. The page relies on it:
-// a hunk with less below its last change ends the file; see ui/expand.js.
-const HUNK_ARGS = ['--unified=3', '--inter-hunk-context=0']
+// The page relies on these, whatever the user's git config says. A hunk with
+// less than GitHub's context below its last change ends the file, for
+// ui/expand.js; ui/file-paths.js reads renames and prefixed paths.
+const FORMAT_ARGS = ['--unified=3', '--inter-hunk-context=0', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/']
 
 let emptyTreeHash: string | null = null
 
@@ -58,7 +59,7 @@ export async function getCurrentDiff(projectDir: string, base?: string): Promise
     // A split index would write its shared part into the real git dir.
     await execFile('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
     try {
-      const { stdout } = await execFile('git', ['diff', '--cached', '--full-index', ...HUNK_ARGS, from], tmpOpts)
+      const { stdout } = await execFile('git', ['diff', '--cached', '--full-index', ...FORMAT_ARGS, from], tmpOpts)
       return { diff: stdout, from }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {

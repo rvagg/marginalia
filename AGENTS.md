@@ -19,6 +19,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `ui/app.js` is the uncompiled browser application.
 - `ui/base-picker.js` is the popover that picks what to review against.
 - `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
+- `ui/file-paths.js` reads a file's old and new path from its part of the diff.
 - `ui/expand.js` reveals the lines a diff hides, by rewriting the diff before it is drawn; `src/expand.test.ts` tests it against git.
 - `ui/style.css` owns Marginalia layout and component styles.
 - `ui/diff2html-theme.css` contains all overrides of diff2html, including the necessary `!important` rules.
@@ -56,7 +57,9 @@ When operating through Marginalia:
 
 `getCurrentDiff()` stages tracked and untracked files into a per-call temporary index and diffs it against `HEAD`, or the empty tree in a repository without commits. With a base ref it diffs against the merge-base of that ref and `HEAD`, matching a GitHub pull request. The user's real index must never change. Keep each call isolated so concurrent or slow polls cannot contend.
 
-The diff always has three lines of context, whatever the user's git config says, because `ui/expand.js` reads a shorter end as the end of the file.
+The diff's format doesn't depend on the user's git config. It always has three lines of context, because `ui/expand.js` reads a shorter end as the end of the file, and it shows renames and git's `a/` and `b/` prefixes for `ui/file-paths.js`.
+
+The page knows a file by its new path, never by the label diff2html draws, which merges a rename's two paths. A comment on an old line is sent with the old path, where the agent can read that line. A thread keeps the path it was sent with, and the page finds it after a rename.
 
 ### Hidden lines
 
