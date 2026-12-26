@@ -11,22 +11,31 @@ const PS_TIMEOUT_MS = 1000
 
 // Said outright, because a session resumed with channels still has the warning it was given without them.
 const LIVE = 'Comments should reach you by themselves in this session. Mention it only if you told the user otherwise earlier.'
+const WAITING = 'Comments reach you through the command you have waiting in the background, so leave it running.'
+
+// The longest an Agent SDK session lets a background command run. A terminal session has no limit.
+const MAX_BACKGROUND_MS = 2 * 60 * 60 * 1000
 
 export interface AgentSession {
   /** The client's name from the MCP handshake. */
   client: string | undefined
   /** Whether the client subscribed to the pending comments. */
   subscribed: boolean
+  /** Whether a command is already waiting for comments. */
+  waiting: boolean
+  /** The review's address for commands on this machine, or undefined if there isn't one without a token. */
+  localUrl: string | undefined
   env: NodeJS.ProcessEnv
   /** The command line of the Claude Code process above this one, or undefined if it can't be read. */
   claudeCommand: () => Promise<string | undefined>
 }
 
 /**
- * Tell the agent whether a comment will wake it and, if not, why and what to
- * tell the user. Claude Code drops a channel message without an error when
- * channels are off, and its handshake is the same either way, so this goes by
- * how the session was launched.
+ * Tell the agent whether a comment will wake it and, if not, what to do about
+ * it: run a command that waits for one, where its ending wakes the agent, or
+ * tell the user to ask for each check. Claude Code drops a channel message
+ * without an error when channels are off, and its handshake is the same either
+ * way, so this goes by how the session was launched.
  */
 export async function describeDelivery(session: AgentSession): Promise<string> {
   if (session.subscribed) return LIVE
@@ -34,7 +43,23 @@ export async function describeDelivery(session: AgentSession): Promise<string> {
     return off("Oh My Pi isn't set to pass them on", 'run `omp config set mcp.notifications true` and restart omp')
   }
   if (session.client !== 'claude-code') return off("this client doesn't subscribe to them")
+  if (session.waiting) return WAITING
 
+  const problem = await channelProblem(session)
+  if (problem === undefined) return LIVE
+  return session.localUrl === undefined ? problem : waitInBackground(session.localUrl, problem)
+}
+
+function waitInBackground(localUrl: string, otherwise: string): string {
+  return `To be woken by comments, run this now with the Bash tool, with run_in_background true and timeout ${MAX_BACKGROUND_MS}:\n\n` +
+    `curl -sS ${localUrl}/api/wait\n\n` +
+    'It ends when a comment arrives. Run it again the same way after each batch of comments, or when it reaches a time limit, but not once it says the review has stopped. ' +
+    "If it fails, call get_url to see whether the review is still running. While it runs the user has nothing extra to do, so don't mention it.\n\n" +
+    `Only if you can't run it in the background: ${otherwise}`
+}
+
+/** What keeps channel messages from a Claude Code session, or undefined if they look to be on. */
+async function channelProblem(session: AgentSession): Promise<string | undefined> {
   const entrypoint = session.env.CLAUDE_CODE_ENTRYPOINT
   if (entrypoint && entrypoint !== 'cli') {
     return off(`Claude Code only takes them in a terminal session, and this one isn't (${entrypoint}), so restarting it won't help`)
@@ -45,7 +70,7 @@ export async function describeDelivery(session: AgentSession): Promise<string> {
     return unsure("marginalia can't tell whether this session was started with channels", restart(session.env))
   }
   const channels = loadedChannels(command)
-  if (channels.some(channel => channel.includes('marginalia'))) return LIVE
+  if (channels.some(channel => channel.includes('marginalia'))) return undefined
   return channels.length === 0
     ? off('this session was started without channels', restart(session.env))
     : unsure(`this session's channels are ${channels.join(' ')}, without server:marginalia`, restart(session.env, channels))

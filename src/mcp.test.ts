@@ -22,6 +22,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
   const { server, publishComment } = createMcpServer({
     broadcast: message => { broadcasts.push(message) },
     getUrl: () => 'http://127.0.0.1:3456',
+    getLocalUrl: () => undefined,
     getProjectDir: () => '.',
     mailbox,
     threads: new ThreadLog(),
@@ -91,6 +92,7 @@ test('poll_comments remains a draining fallback', async () => {
   const { server, publishComment } = createMcpServer({
     broadcast: () => {},
     getUrl: () => '',
+    getLocalUrl: () => undefined,
     getProjectDir: () => '.',
     mailbox,
     threads: new ThreadLog(),
@@ -147,6 +149,48 @@ test('poll_comments remains a draining fallback', async () => {
   }
 })
 
+test('once a command has waited, comments go to it and not to a channel as well', async () => {
+  const mailbox = new CommentMailbox()
+  const { server, publishComment } = createMcpServer({
+    broadcast: () => {},
+    getUrl: () => 'http://127.0.0.1:3456',
+    getLocalUrl: () => 'http://127.0.0.1:3456',
+    getProjectDir: () => '.',
+    mailbox,
+    threads: new ThreadLog(),
+    version: 'test',
+    startServer: async () => '',
+    stopServer: async () => {},
+    setTitle: () => {},
+    noteActivity: () => {},
+    notRunning: () => '',
+    isRunning: () => true
+  })
+  const client = new Client({ name: 'claude-code', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  const channelled: string[] = []
+  client.setNotificationHandler(ChannelNotificationSchema, ({ params }) => { channelled.push(params.content) })
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  try {
+    const handed: string[] = []
+    mailbox.wait(text => { handed.push(text) })
+    const report = CallToolResultSchema.parse(await client.callTool({ name: 'get_url', arguments: {} }))
+    assert.match(report.content[0]?.type === 'text' ? report.content[0].text : '', /leave it running/)
+
+    publishComment('First', { type: 'general', thread_id: 't_1' })
+    // Arrives while the agent handles the first, before it waits again.
+    publishComment('Second', { type: 'general', thread_id: 't_2' })
+    await client.listTools()
+    assert.deepEqual(channelled, [])
+    assert.equal(handed.length, 1)
+    assert.match(handed[0]!, /First/)
+  } finally {
+    await client.close()
+    await server.close()
+  }
+})
+
 test('a final reply joins the thread record and an ephemeral one does not', async () => {
   const threads = new ThreadLog()
   threads.open({ id: 't_1', file: 'a.js' }, 'Why?', 1)
@@ -155,6 +199,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
   const { server } = createMcpServer({
     broadcast: message => { broadcasts.push(message) },
     getUrl: () => 'http://127.0.0.1:3456',
+    getLocalUrl: () => undefined,
     getProjectDir: () => '.',
     mailbox: new CommentMailbox(),
     threads,
@@ -197,6 +242,7 @@ test('start passes a title, and set_title renames without a running review', asy
   const { server } = createMcpServer({
     broadcast: () => {},
     getUrl: () => '',
+    getLocalUrl: () => undefined,
     getProjectDir: () => '.',
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),

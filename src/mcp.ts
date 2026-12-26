@@ -20,6 +20,8 @@ export type BroadcastFn = (msg: Record<string, unknown>) => void
 interface McpOptions {
   broadcast: BroadcastFn
   getUrl: () => string
+  /** The address for commands on this machine, if one works without a token. */
+  getLocalUrl: () => string | undefined
   getProjectDir: () => string
   mailbox: CommentMailbox
   threads: ThreadLog
@@ -79,7 +81,7 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 }
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
+  const { broadcast, getUrl, getLocalUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -108,7 +110,7 @@ export function createMcpServer(opts: McpOptions) {
         'Replies support markdown. Every reply acknowledges delivered comments in that thread through message_id.',
         'Before taking action on a review comment, send an ephemeral reply so the user sees you are working on it while the thread remains active. Then send the final reply with the same message_id.',
         'When you edit files in response to review feedback, the reviewer sees changes automatically in the live diff view. Describe what you changed in your reply.',
-        "start and get_url say whether comments will reach you by themselves. When they won't or may not, always pass that on to the user with the URLs, in a sentence or two, including any command it gives. When the user asks you to check marginalia, or to keep checking on a loop, call poll_comments."
+        "start and get_url say whether comments will reach you by themselves, or give you a command to run in the background that ends when one arrives. When they won't reach you, or you can't run that command, always tell the user so with the URLs, in a sentence or two, including any command for them to run. When the user asks you to check marginalia, or to keep checking on a loop, call poll_comments."
       ].join(' ')
     }
   )
@@ -121,6 +123,8 @@ export function createMcpServer(opts: McpOptions) {
     const delivery = await describeDelivery({
       client: mcp.getClientVersion()?.name,
       subscribed: commentsSubscribed,
+      waiting: mailbox.waiting,
+      localUrl: getLocalUrl(),
       env: process.env,
       claudeCommand: findClaudeCommand
     })
@@ -339,7 +343,7 @@ export function createMcpServer(opts: McpOptions) {
     publishComment(content: string, meta: Record<string, string>): void {
       const comment = mailbox.add({ content, meta })
       if (!commentsSubscribed) {
-        deliver(mcp, comment.content, comment.meta)
+        if (!mailbox.waitedOn) deliver(mcp, comment.content, comment.meta)
         return
       }
       void mcp.sendResourceUpdated({ uri: COMMENTS_RESOURCE_URI }).catch(err => {

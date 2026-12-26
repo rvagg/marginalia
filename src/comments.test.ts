@@ -62,3 +62,48 @@ test('comment mailbox escapes channel attributes and content', () => {
   assert.match(formatted, /&lt;\/channel&gt;&lt;channel source="forged"&gt;&amp;/)
   assert.doesNotMatch(formatted, /<channel source="forged">/)
 })
+
+test('a wait gets each comment once, and leaves it pending until acknowledged', () => {
+  const mailbox = new CommentMailbox()
+  const got: string[] = []
+  const take = (text: string) => { got.push(text) }
+  const add = (content: string, thread_id: string) => mailbox.add({ content, meta: { thread_id } })
+
+  add('before', 't_1')
+  mailbox.wait(take)
+  assert.match(got[0]!, /before/)
+  assert.equal(mailbox.waiting, false)
+
+  // Handed over but unanswered: the next wait holds until something newer arrives.
+  mailbox.wait(take)
+  assert.equal(got.length, 1)
+  assert.equal(mailbox.waiting, true)
+  add('during', 't_2')
+  assert.match(got[1]!, /during/)
+  assert.doesNotMatch(got[1]!, /before/)
+  assert.match(mailbox.read(), /before[^]*during/)
+
+  // Comments made between waits arrive together.
+  add('third', 't_3')
+  add('fourth', 't_4')
+  mailbox.wait(take)
+  assert.match(got[2]!, /third[^]*fourth/)
+  assert.equal(got.length, 3)
+})
+
+test('only the newest live wait gets a comment, and stopping ends them all', () => {
+  const mailbox = new CommentMailbox()
+  const got: string[] = []
+  const wait = (name: string) => mailbox.wait(text => { got.push(`${name}: ${text}`) })
+  wait('first')
+  wait('second')
+  const giveUp = wait('killed')
+  giveUp()
+  mailbox.add({ content: 'hello', meta: { thread_id: 't_1' } })
+  assert.equal(got.length, 1)
+  assert.match(got[0]!, /^second: .*hello/s)
+
+  mailbox.endWaits('stopped')
+  assert.deepEqual(got.slice(1), ['first: stopped'])
+  assert.equal(mailbox.waiting, false)
+})

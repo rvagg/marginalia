@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
 import type { NetworkInterfaceInfo } from 'node:os'
 import { test } from 'node:test'
-import { browserUrls, checkAccess, isLoopbackAddress, isValidToken } from './access.js'
+import { browserUrls, checkAccess, isLoopbackAddress, isValidToken, loopbackUrl } from './access.js'
 
 const TOKEN = 'secret-token-1234'
 
@@ -57,6 +57,12 @@ test('tokens must need no encoding', () => {
 test('loopback addresses', () => {
   for (const a of ['127.0.0.1', '127.1.2.3', '::1', '::ffff:127.0.0.1']) assert.equal(isLoopbackAddress(a), true, a)
   for (const a of ['192.168.1.5', '::ffff:10.0.0.1', '0.0.0.0', '127.evil.example', undefined]) assert.equal(isLoopbackAddress(a), false, String(a))
+})
+
+test('commands on this machine get an address only when it needs no token', () => {
+  assert.equal(loopbackUrl('127.0.0.1', 3456), 'http://127.0.0.1:3456')
+  assert.equal(loopbackUrl('0.0.0.0', 3456), 'http://127.0.0.1:3456')
+  assert.equal(loopbackUrl('192.168.1.5', 3456), undefined)
 })
 
 test('reported URLs match the bound address', () => {

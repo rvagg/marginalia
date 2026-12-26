@@ -165,6 +165,16 @@ function handleHttpRequest(uiDir: string, state: WebState) {
       return
     }
 
+    // Holds the request until a comment arrives, for an agent that is woken when a background command ends.
+    if (url.pathname === '/api/wait') {
+      const giveUp = state.mailbox.wait(text => {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end(`${text}\n`)
+      })
+      res.on('close', giveUp)
+      return
+    }
+
     res.writeHead(404)
     res.end('not found')
   }

@@ -16,7 +16,7 @@ import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
 import { ThreadLog } from './threads.js'
 import { watchParentDisconnect } from './lifecycle.js'
-import { browserUrls, isValidToken } from './access.js'
+import { browserUrls, isValidToken, loopbackUrl } from './access.js'
 import { describeIdle, type IdleHistory } from './idle.js'
 import { formatDuration, parseDuration, watchIdle, type IdleWatch } from './idle-stop.js'
 
@@ -55,6 +55,7 @@ const state: WebState = {
 const idle: IdleHistory = { processStartedAt: Date.now() }
 
 let serverUrl = ''
+let localUrl: string | undefined
 let httpServer: HttpServer | null = null
 let poller: DiffPoller | null = null
 let idleWatch: IdleWatch | null = null
@@ -144,6 +145,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   const result = await tryListen(port, host, 1)
   httpServer = result.server
   serverUrl = browserUrls(result.host, result.port, state.token, networkInterfaces())
+  localUrl = loopbackUrl(result.host, result.port)
 
   poller = createDiffPoller({
     intervalMs: 500,
@@ -223,9 +225,11 @@ export async function stopServer(why?: string): Promise<void> {
       ws.close()
     }
     state.clients.clear()
+    state.mailbox.endWaits(`The review of ${state.projectDir} has stopped${why ? ' ' + why : ''}. Don't run this command again.`)
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
   serverUrl = ''
+  localUrl = undefined
   state.lastDiff = ''
   state.diffFrom = ''
 }
@@ -236,6 +240,7 @@ export async function stopServer(why?: string): Promise<void> {
 const { server: mcp, publishComment } = createMcpServer({
   broadcast,
   getUrl: () => serverUrl,
+  getLocalUrl: () => localUrl,
   getProjectDir: () => state.projectDir,
   mailbox: state.mailbox,
   threads: state.threads,
