@@ -1,3 +1,9 @@
+## [0.13.0](https://github.com/rvagg/marginalia/compare/v0.12.0...v0.13.0) (2026-12-26)
+
+### Features
+
+* say whether comments will reach the agent ([#105](https://github.com/rvagg/marginalia/issues/105)) ([beda697](https://github.com/rvagg/marginalia/commit/beda697ee10e04d38f5d222546b13836bdd32e4f)), closes [#102](https://github.com/rvagg/marginalia/issues/102)
+
 ## [0.12.0](https://github.com/rvagg/marginalia/compare/v0.11.0...v0.12.0) (2026-12-26)
 
 ### Features
