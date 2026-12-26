@@ -3,7 +3,7 @@ import { createBasePicker } from './base-picker.js'
 import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { filePaths } from './file-paths.js'
-import { buildTree } from './file-tree.js'
+import { buildTree, treeKey } from './file-tree.js'
 import { createPanels, TREE_BESIDE } from './panels.js'
 
 (function () {
@@ -149,6 +149,8 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       for (const node of nodes) {
         const li = document.createElement('li')
         li.setAttribute('role', 'treeitem')
+        li.setAttribute('aria-level', depth + 1)
+        li.tabIndex = -1
         li.style.setProperty('--depth', depth)
         if (node.type === 'dir') {
           // A filter shows every match, whatever was collapsed.
@@ -156,9 +158,12 @@ import { createPanels, TREE_BESIDE } from './panels.js'
           li.className = 'mg-tree-row mg-tree-dir'
           li.setAttribute('aria-expanded', String(open))
           li.title = node.path
+          // A deleted file can share its path with a new directory.
+          li.dataset.path = node.path + '/'
           li.innerHTML = `<span class="mg-tree-chevron">${ICON_CHEVRON}</span>` +
             `<span class="mg-tree-icon">${open ? ICON_DIR_OPEN : ICON_DIR}</span><span class="mg-tree-name">${escapeHtml(node.name)}</span>`
           li.addEventListener('click', () => {
+            if (query) return
             if (collapsedDirs.has(node.path)) collapsedDirs.delete(node.path)
             else collapsedDirs.add(node.path)
             renderTree()
@@ -195,8 +200,40 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       empty.textContent = 'No files match'
       rows.push(empty)
     }
+    // Keyboard focus stays on its row, or its place when the row has gone.
+    const focused = document.activeElement
+    const place = treeRows().indexOf(focused)
     treeList.replaceChildren(...rows)
+    if (place !== -1) {
+      const now = treeRows()
+      const row = now.find(row => row.dataset.path === focused.dataset.path) ?? now[place] ?? now.at(-1)
+      row?.focus({ preventScroll: true })
+    }
+    setTreeTabStop()
   }
+
+  function treeRows() {
+    return [...treeList.querySelectorAll('.mg-tree-row')]
+  }
+
+  // Tab stops at one row of the tree: the focused one, else the active file's.
+  function setTreeTabStop() {
+    const rows = treeRows()
+    const stop = rows.find(row => row === document.activeElement) ?? rows.find(row => row.dataset.path === activeFile) ?? rows[0]
+    for (const row of rows) row.tabIndex = row === stop ? 0 : -1
+  }
+
+  treeList.addEventListener('focusin', setTreeTabStop)
+  treeList.addEventListener('focusout', setTreeTabStop)
+  treeList.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const row = document.activeElement
+    const to = treeKey(treeRows(), row, e.key)
+    if (to === undefined) return
+    e.preventDefault()
+    if (to === 'press') row.click()
+    else to?.focus()
+  })
 
   function setActiveFile(file) {
     if (file === activeFile) return
@@ -207,6 +244,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       row.setAttribute('aria-selected', String(active))
       if (active) row.scrollIntoView({ block: 'nearest' })
     }
+    setTreeTabStop()
   }
 
   // The active file is the one whose section holds the top of the view, or
@@ -231,6 +269,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
   })
 
   function setTreeOpen(open, remember = false) {
+    if (!open && fileTree.contains(document.activeElement)) treeToggle.focus()
     fileTree.classList.toggle('hidden', !open)
     treeToggle.setAttribute('aria-pressed', String(open))
     treeToggle.innerHTML = open ? ICON_SIDEBAR_CLOSE : ICON_SIDEBAR

@@ -232,6 +232,7 @@ body { display: flex; flex-direction: column; }
   cursor: pointer; user-select: none;
 }
 .mg-tree-row:hover { background: var(--mg-control-hover); }
+.mg-tree-row:focus-visible { outline: 2px solid var(--mg-accent); outline-offset: -2px; }
 .mg-tree-file.active { background: var(--mg-control-hover); }
 .mg-tree-file.active::before {
   content: ''; position: absolute; left: -8px; top: 6px; bottom: 6px;
