@@ -1,3 +1,9 @@
+## [0.17.0](https://github.com/rvagg/marginalia/compare/v0.16.0...v0.17.0) (2026-12-28)
+
+### Features
+
+* let the agent show drawings beside the diff ([#112](https://github.com/rvagg/marginalia/issues/112)) ([58ca524](https://github.com/rvagg/marginalia/commit/58ca524a9973cf8066653ceb2d577783d330abe8))
+
 ## [0.16.0](https://github.com/rvagg/marginalia/compare/v0.15.0...v0.16.0) (2026-12-26)
 
 ### Features
