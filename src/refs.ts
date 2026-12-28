@@ -7,6 +7,8 @@ const MAX_MATCHES = 50
 // Reading a long history on every keystroke would be slow.
 const SEARCHED_COMMITS = 1000
 const RESOLVE_TIMEOUT_MS = 2000
+// :/text and ref^{/text}, which search commit messages. A branch or tag can't have such a name.
+const MESSAGE_SEARCH = /^:\/|\^\{\//
 
 export interface Base {
   /** What to review against, unambiguous to git. */
@@ -34,6 +36,7 @@ export interface BaseSearch {
 interface GitOptions {
   cwd: string
   maxBuffer: number
+  timeout?: number
 }
 
 /**
@@ -43,7 +46,8 @@ interface GitOptions {
 export async function searchBases(projectDir: string, query: string): Promise<BaseSearch> {
   const opts = { cwd: projectDir, maxBuffer: 64 * 1024 * 1024 }
   const [exact, branches, tags, commits] = await Promise.all([
-    query ? resolve(query, opts) : null,
+    // An expression such as :/text can search the whole history.
+    query ? resolve(query, { ...opts, timeout: RESOLVE_TIMEOUT_MS }) : null,
     searchRefs(query, '-committerdate', ['refs/heads', 'refs/remotes'], opts),
     searchRefs(query, '-creatordate', ['refs/tags'], opts),
     searchCommits(query, opts)
@@ -52,6 +56,16 @@ export async function searchBases(projectDir: string, query: string): Promise<Ba
   const doubtful = exact && /^[0-9a-f]{4,6}$/i.test(query) &&
     branches.matches.length + tags.matches.length > 0 && !await isRefName(query, opts)
   return { exact: doubtful ? null : exact, branches, tags, commits }
+}
+
+/**
+ * A base that stays put while it's reviewed against. A search of commit
+ * messages becomes the hash of the commit it finds, since the next commit could
+ * match it too. Any other base, or a search that finds nothing, is returned as is.
+ */
+export async function settleBase(projectDir: string, base: string): Promise<string> {
+  if (!MESSAGE_SEARCH.test(base)) return base
+  return (await resolve(base, { cwd: projectDir, maxBuffer: 1024 * 1024 }))?.ref ?? base
 }
 
 /** Whether a branch or tag has exactly this name. */
@@ -93,11 +107,10 @@ async function searchCommits(query: string, opts: GitOptions): Promise<BaseMatch
 
 async function resolve(query: string, opts: GitOptions): Promise<Base | null> {
   try {
-    // An expression such as :/text can search the whole history.
-    const { stdout } = await execFile(
-      'git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${query}^{commit}`], { ...opts, timeout: RESOLVE_TIMEOUT_MS })
+    // Not query^{commit}, which :/text would take as part of the text. The log is empty for a file or tree.
+    const { stdout } = await execFile('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', query], opts)
     const [commit] = await log(['-n1', stdout.trim()], opts)
-    return commit ? { ref: query, label: commit.label } : null
+    return commit ? { ref: MESSAGE_SEARCH.test(query) ? commit.ref : query, label: commit.label } : null
   } catch {
     return null
   }
