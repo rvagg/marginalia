@@ -48,9 +48,18 @@ export async function searchBases(projectDir: string, query: string): Promise<Ba
     searchRefs(query, '-creatordate', ['refs/tags'], opts),
     searchCommits(query, opts)
   ])
-  // A word such as "added" can also abbreviate a hash; a branch or tag is likelier meant.
-  const doubtful = /^[0-9a-f]{4,6}$/i.test(query) && branches.matches.length + tags.matches.length > 0
+  // A word such as "added" can also abbreviate a hash; a branch or tag containing it is likelier meant.
+  const doubtful = exact && /^[0-9a-f]{4,6}$/i.test(query) &&
+    branches.matches.length + tags.matches.length > 0 && !await isRefName(query, opts)
   return { exact: doubtful ? null : exact, branches, tags, commits }
+}
+
+/** Whether a branch or tag has exactly this name. */
+async function isRefName(name: string, opts: GitOptions): Promise<boolean> {
+  const refs = [`refs/heads/${name}`, `refs/tags/${name}`]
+  const { stdout } = await execFile('git', ['for-each-ref', '--format=%(refname)', ...refs], opts)
+  // Git also lists what's under each, such as 1234/fix.
+  return lines(stdout).some(ref => refs.includes(ref))
 }
 
 async function searchRefs(query: string, sort: string, namespaces: string[], opts: GitOptions): Promise<BaseMatches> {
