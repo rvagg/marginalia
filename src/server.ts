@@ -9,11 +9,12 @@ import { join } from 'node:path'
 import type { Server as HttpServer } from 'node:http'
 import type { WebSocket } from 'ws'
 import { createMcpServer } from './mcp.js'
-import { createHttpServer } from './http.js'
-import { getCurrentDiff } from './diff.js'
+import { broadcast as sendToTabs, createHttpServer } from './http.js'
+import { getCurrentDiff, repositoryRoot } from './diff.js'
 import { createDiffPoller, type DiffPoller } from './poller.js'
 import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
+import { DrawingBoard } from './drawings.js'
 import { ThreadLog } from './threads.js'
 import { watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
@@ -41,6 +42,7 @@ const state: WebState = {
   seq: 0,
   mailbox: new CommentMailbox(),
   threads: new ThreadLog(),
+  drawings: new DrawingBoard(),
   token: '',
   poll: { everyMs: 0, error: null },
   instance: '',
@@ -61,15 +63,14 @@ let poller: DiffPoller | null = null
 let idleWatch: IdleWatch | null = null
 
 function broadcast(msg: Record<string, unknown>): void {
-  const data = JSON.stringify(msg)
-  for (const ws of state.clients) {
-    if (ws.readyState === ws.OPEN) ws.send(data)
-  }
+  sendToTabs(state, msg)
 }
 
 // Lifecycle
 
 const MAX_PORT_ATTEMPTS = 10
+// How long an agent's tab waits for the diff to catch up. Most take well under a second.
+const DIFF_REFRESH_MS = 2000
 
 function tryListen(port: number, host: string, attempt: number): Promise<{ server: HttpServer; host: string; port: number }> {
   return new Promise((resolve, reject) => {
@@ -128,15 +129,17 @@ async function startReview(opts: StartOptions): Promise<string> {
   const diffStartedAt = Date.now()
   const { diff, from } = await getCurrentDiff(dir, base)
   const diffSeconds = (Date.now() - diffStartedAt) / 1000
+  const projectDir = await repositoryRoot(dir)
   if (httpServer) {
     await stopServer()
   }
   state.mailbox.clear()
   state.threads.clear()
+  state.drawings.clear()
   state.received.clear()
   state.instance = randomBytes(9).toString('base64url')
   if (opts.title !== undefined) state.title = opts.title
-  state.projectDir = dir
+  state.projectDir = projectDir
   state.base = base
   state.lastDiff = diff
   state.diffFrom = from
@@ -172,7 +175,7 @@ async function startReview(opts: StartOptions): Promise<string> {
 
   // The token stays out of the client's logs.
   process.stderr.write(`marginalia: listening on ${result.host}:${result.port}\n`)
-  process.stderr.write(`marginalia: watching ${dir}${base ? ` against ${base}` : ''}, first diff took ${diffSeconds.toFixed(1)}s\n`)
+  process.stderr.write(`marginalia: watching ${projectDir}${base ? ` against ${base}` : ''}, first diff took ${diffSeconds.toFixed(1)}s\n`)
 
   // A slow repository explains a slow start, and slower live updates.
   return diffSeconds >= 2 ? `${serverUrl}\n(the diff took ${diffSeconds.toFixed(1)}s; live updates will be paced to match)` : serverUrl
@@ -242,8 +245,12 @@ const { server: mcp, publishComment } = createMcpServer({
   getUrl: () => serverUrl,
   getLocalUrl: () => localUrl,
   getProjectDir: () => state.projectDir,
+  refreshDiff: async () => { await poller?.refresh(DIFF_REFRESH_MS) },
+  describeDiff: () => `The diff compares the files in ${state.projectDir}, new ones included, with commit ${state.diffFrom.slice(0, 12)}, ${state.base ? `the merge-base of HEAD and ${state.base}` : 'the last commit'}.`,
   mailbox: state.mailbox,
   threads: state.threads,
+  drawings: state.drawings,
+  hasPage: () => state.clients.size > 0,
   version,
   startServer,
   stopServer,

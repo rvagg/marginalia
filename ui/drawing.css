@@ -1,0 +1,128 @@
+/* What a drawing has besides shared.css. drawing-guide.md describes these
+   classes to the agent: keep the two in step. */
+
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+body > svg { position: absolute; }
+#drawing { max-width: 1248px; margin: 0 auto; padding: 24px; }
+#drawing > * + svg, #drawing > svg + * { margin-top: 24px; }
+#drawing > svg:not(:last-child) { margin-bottom: 24px; }
+p, li, dd, blockquote { max-width: 80ch; }
+
+/* --- Tints, for an SVG group or shape, a card or a tag --- */
+
+.blue { --tint: #ddf4ff; --tint-line: #54aeff99; --tint-strong: #0969da; }
+.green { --tint: #dafbe1; --tint-line: #4ac26b99; --tint-strong: #1a7f37; }
+.amber { --tint: #fff8c5; --tint-line: #d4a72c99; --tint-strong: #9a6700; }
+.red { --tint: #ffebe9; --tint-line: #ff818299; --tint-strong: #d1242f; }
+.purple { --tint: #fbefff; --tint-line: #c297ff99; --tint-strong: #8250df; }
+
+[data-theme="dark"] {
+  .blue { --tint: #121d2f; --tint-line: #1f6feb99; --tint-strong: #4493f8; }
+  .green { --tint: #12261e; --tint-line: #2ea04399; --tint-strong: #3fb950; }
+  .amber { --tint: #272115; --tint-line: #bb800999; --tint-strong: #d29922; }
+  .red { --tint: #25171c; --tint-line: #f8514999; --tint-strong: #f85149; }
+  .purple { --tint: #211a32; --tint-line: #ab7df899; --tint-strong: #ab7df8; }
+}
+
+/* --- SVG --- */
+
+svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+svg text { font: 14px var(--mg-sans); fill: var(--mg-text); }
+#drawing svg a { text-decoration: none; }
+svg .title { font-weight: 600; }
+svg .note { font-size: 12px; fill: var(--mg-text-muted); }
+svg .mono { font-family: var(--mg-mono); font-size: 12px; }
+svg .middle { text-anchor: middle; }
+svg .end { text-anchor: end; }
+.box { fill: var(--tint, var(--mg-surface)); stroke: var(--tint-line, var(--mg-border)); }
+.area { fill: none; stroke: var(--mg-text-muted); stroke-opacity: 0.5; stroke-dasharray: 4 4; }
+.line, .arrowhead { fill: none; stroke: var(--mg-text-muted); stroke-width: 1.5; }
+.line.dashed { stroke-dasharray: 4 4; }
+.bar { fill: var(--tint-strong, var(--mg-text-muted)); }
+.plot { fill: none; stroke: var(--tint-strong, var(--mg-text-muted)); stroke-width: 2; stroke-linejoin: round; }
+.grid { fill: none; stroke: var(--mg-border-light); }
+
+/* --- Tables, framed like a file in the diff --- */
+
+#drawing table:not(.d2h-diff-table) {
+  display: table; width: 100%;
+  border: 1px solid var(--mg-border); border-radius: 6px;
+  border-collapse: separate; border-spacing: 0;
+}
+#drawing :is(th, td):not(.mg-code-rows *) { padding: 8px 16px; text-align: left; vertical-align: top; border: none; border-top: 1px solid var(--mg-border); }
+#drawing tr { background: none; }
+#drawing thead th { border-top: none; font-size: 12px; color: var(--mg-text-muted); background: var(--mg-surface); }
+#drawing thead th:first-child { border-top-left-radius: 6px; }
+#drawing thead th:last-child { border-top-right-radius: 6px; }
+#drawing table:not(:has(thead), .d2h-diff-table) tr:first-child > * { border-top: none; }
+#drawing .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* A column of paths reads better without a box around each. */
+#drawing td > code:only-child { padding: 0; background: none; font-size: 12px; }
+
+/* --- Code, as the diff shows it --- */
+
+.mg-code { margin-bottom: 16px; background: var(--mg-bg); border: 1px solid var(--mg-border); border-radius: 6px; overflow: clip; }
+.mg-code-header {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 12px;
+  padding: 6px 12px; line-height: 20px;
+  font-size: 12px; color: var(--mg-text-muted);
+  background: var(--mg-surface); border-bottom: 1px solid var(--mg-border);
+}
+.mg-code-header code { padding: 0; font-size: 12px; color: var(--mg-text); background: none; overflow-wrap: anywhere; }
+.mg-code-note { padding: 12px 16px; border-bottom: 1px solid var(--mg-border); }
+.mg-code-note > :last-child { margin-bottom: 0; }
+/* Undo what shared.css gives a table in Markdown. */
+#drawing .mg-code-rows .d2h-diff-table { display: table; max-width: none; margin: 0; }
+#drawing .mg-code-rows :is(tr, td) { padding: 0; border: none; background: none; }
+/* Without a change among them, lines have the same number on both sides. */
+.mg-code-rows:not(:has(.d2h-ins, .d2h-del)) .line-num1 { display: none !important; }
+.mg-code-rows .d2h-code-linenumber { user-select: none; }
+/* A comment names a line of the file, which a deleted line isn't. */
+.mg-code-rows .d2h-code-linenumber.d2h-del { cursor: default !important; }
+.mg-code-rows .d2h-code-linenumber.d2h-del::after { display: none; }
+/* A changed line keeps its colour. */
+.mg-marked > td:not(.d2h-ins, .d2h-del) { background: var(--mg-permission-bg) !important; }
+.mg-marked > td:first-child { box-shadow: inset 3px 0 var(--mg-attention); }
+
+/* --- Cards, tags and text --- */
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.cards:has([data-code]) { grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); }
+.cards > .mg-code { margin-bottom: 0; }
+.card.mg-code { padding: 0; }
+.card { padding: 16px; background: var(--tint, var(--mg-bg)); border: 1px solid var(--tint-line, var(--mg-border)); border-radius: 6px; }
+.card > :first-child { margin-top: 0; }
+.card > p { margin-bottom: 8px; }
+.card > :last-child { margin-bottom: 0; }
+.tag {
+  display: inline-block; padding: 0 7px;
+  font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap;
+  color: var(--tint-strong, var(--mg-text-muted)); background: var(--tint, transparent);
+  border: 1px solid var(--tint-line, var(--mg-border)); border-radius: 2em;
+}
+.muted { color: var(--mg-text-muted); }
+.add { color: var(--mg-diffstat-add); }
+.del { color: var(--mg-diffstat-del); }
+dl { margin-bottom: 16px; }
+dt { font-weight: 600; }
+dd { margin-bottom: 8px; }
+summary { cursor: pointer; }
+details > :not(summary) { margin-top: 8px; }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+
+/* --- Links to a file in the diff, or to a place in the drawing --- */
+
+/* drawing.js gives the role to those whose file is there. */
+[role="link"][data-file] { cursor: pointer; }
+[role="link"][data-file]:focus-visible { outline: 2px solid var(--mg-accent); outline-offset: 2px; }
+:is(a, span, code, td, th, li)[role="link"][data-file], tr[role="link"][data-file] > :first-child { color: var(--mg-accent); }
+:is(a, span, code, td, th, li)[role="link"][data-file]:hover { text-decoration: underline; }
+#drawing tr[role="link"][data-file]:hover, .card[role="link"][data-file]:hover { background: var(--mg-control-hover); }
+.card[role="link"][data-file] > :first-child, g[role="link"][data-file] .title, svg a .title { color: var(--mg-accent); fill: var(--mg-accent); }
+:is(g[role="link"][data-file], svg a):hover .box { stroke: var(--mg-accent); }
+/* One whose file isn't in the diff is only a word. */
+#drawing a:not([href], [role="link"]) { color: inherit; text-decoration: none; }

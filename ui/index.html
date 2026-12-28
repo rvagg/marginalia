@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/vendor/diff2html.min.css">
   <link rel="stylesheet" href="/vendor/hljs-github.min.css" id="hljs-light">
   <link rel="stylesheet" href="/vendor/hljs-github-dark.min.css" id="hljs-dark" disabled>
+  <link rel="stylesheet" href="/shared.css">
   <link rel="stylesheet" href="/diff2html-theme.css">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -26,11 +27,14 @@
   <span id="status">connecting...</span>
   <button id="unsent" class="small secondary hidden" title="Copy what the server didn't receive, to paste into a new review"></button>
   <button id="minimize-toggle" class="mg-icon-btn" title="Minimize comments" aria-pressed="false"></button>
+  <button id="closed-drawings" class="hidden" type="button" popovertarget="closed-list" title="Closed drawings"><span></span></button>
   <button id="comments-toggle" title="Comments" aria-pressed="false"><span id="comments-count"></span></button>
   <button id="theme-toggle" title="Toggle dark mode"></button>
 </header>
 
-<div id="base-picker" popover role="dialog" aria-label="Choose what to review against">
+<div id="closed-list" class="mg-popover" popover aria-label="Closed drawings"></div>
+
+<div id="base-picker" class="mg-popover" popover role="dialog" aria-label="Choose what to review against">
   <div class="mg-panel-header">
     <strong>Review against</strong>
     <button type="button" class="mg-icon-btn" popovertarget="base-picker" popovertargetaction="hide" title="Close" aria-label="Close"></button>
@@ -60,15 +64,24 @@
     <ul id="tree-list" role="tree" aria-label="Files"></ul>
   </aside>
   <div class="mg-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="file-tree" aria-label="Resize file tree"></div>
-  <main id="diff-container">
-    <div id="loading-state">
-      <div class="spinner"></div>
-      <p>Connecting...</p>
+  <div id="stage">
+    <div id="view-bar">
+      <nav id="view-tabs" class="hidden" aria-label="Views"></nav>
+      <button type="button" id="tab-comment" class="mg-btn hidden">Comment</button>
     </div>
-    <div id="empty-state" class="hidden">
-      <p>No changes detected. Edit some files and they will appear here.</p>
-    </div>
-  </main>
+    <main id="diff-container">
+      <div id="loading-state">
+        <div class="spinner"></div>
+        <p>Connecting...</p>
+      </div>
+      <div id="empty-state" class="hidden">
+        <p>No changes detected. Edit some files and they will appear here.</p>
+      </div>
+    </main>
+    <div id="drawings"></div>
+    <div id="tab-comments"></div>
+    <div class="mg-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="tab-comments" aria-label="Resize the tab's comments"></div>
+  </div>
   <aside id="comments-panel" class="hidden" aria-label="Comments">
     <div class="mg-panel-header">
       <strong>Comments</strong>

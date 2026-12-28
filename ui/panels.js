@@ -1,5 +1,5 @@
-// The widths of the file tree and Comments panel. Each sits beside the diff
-// while there's room, and otherwise slides over it.
+// The sizes of the file tree, the Comments panel and a tab's comments. The first
+// two sit beside the diff while there's room, and otherwise slide over it.
 
 /** GitHub's breakpoint for showing the tree beside the diff. */
 export const TREE_BESIDE = 1012
@@ -7,6 +7,7 @@ export const TREE_BESIDE = 1012
 const DIFF_MIN = 512
 const TREE = { min: 160, width: 296 }
 const COMMENTS = { min: 320, width: 480 }
+const TAB_COMMENTS_MIN = 96
 // GitHub's step for an arrow key.
 const KEY_STEP = 3
 
@@ -32,6 +33,51 @@ export function layOutPanels(room, { tree = TREE.width, comments = COMMENTS.widt
     tree: { width: treeWidth, min: TREE.min, max: treeMax, over: treeOver },
     comments: { width: clamp(comments, COMMENTS.min, commentsMax), min: COMMENTS.min, max: commentsMax, over: commentsOver }
   }
+}
+
+/**
+ * Resizes something by its edge: dragged, moved with the arrow keys, or
+ * double-clicked for the default size.
+ * @param {HTMLElement} handle
+ * @param {object} options
+ * @param {1 | -1} options.grows 1 if moving the edge right or down makes it bigger
+ * @param {() => { now: number, min: number, max: number }} options.size
+ * @param {(size: number) => void} options.resize
+ * @param {() => void} options.reset
+ * @param {(dragging: boolean) => void} [options.onDrag] called as a drag starts and ends
+ */
+function attachHandle(handle, { grows, size, resize, reset, onDrag }) {
+  const upright = handle.getAttribute('aria-orientation') === 'vertical'
+  const at = (e) => upright ? e.clientX : e.clientY
+  const [back, forward] = upright ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
+
+  function resizeTo(to) {
+    const { min, max } = size()
+    resize(clamp(Math.round(to), min, max))
+  }
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    handle.setPointerCapture(e.pointerId)
+    const { now } = size()
+    const drag = (ev) => resizeTo(now + (at(ev) - at(e)) * grows)
+    onDrag?.(true)
+    handle.addEventListener('pointermove', drag)
+    handle.addEventListener('lostpointercapture', () => {
+      handle.removeEventListener('pointermove', drag)
+      onDrag?.(false)
+    }, { once: true })
+  })
+  handle.addEventListener('dblclick', reset)
+  handle.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const { now, min, max } = size()
+    const to = { [back]: now - KEY_STEP * grows, [forward]: now + KEY_STEP * grows, Home: min, End: max }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    resizeTo(to)
+  })
 }
 
 /**
@@ -71,43 +117,60 @@ export function createPanels({ tree, comments, onDrag }) {
   }
 
   for (const [name, panel] of Object.entries(panels)) {
-    const handle = panel.nextElementSibling
-    // Moving right widens the tree and narrows the comments.
-    const right = name === 'tree' ? 1 : -1
-
-    function resize(width) {
-      const { min, max } = layout[name]
-      localStorage.setItem(key(name), clamp(Math.round(width), min, max))
-      update()
-    }
-
-    handle.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return
-      e.preventDefault()
-      handle.setPointerCapture(e.pointerId)
-      const { width } = layout[name]
-      const drag = (ev) => resize(width + (ev.clientX - e.clientX) * right)
-      onDrag(true)
-      handle.addEventListener('pointermove', drag)
-      handle.addEventListener('lostpointercapture', () => {
-        handle.removeEventListener('pointermove', drag)
-        onDrag(false)
-      }, { once: true })
-    })
-    handle.addEventListener('dblclick', () => {
-      localStorage.removeItem(key(name))
-      update()
-    })
-    handle.addEventListener('keydown', (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return
-      const { width, min, max } = layout[name]
-      const to = { ArrowLeft: width - KEY_STEP * right, ArrowRight: width + KEY_STEP * right, Home: min, End: max }[e.key]
-      if (to === undefined) return
-      e.preventDefault()
-      resize(to)
+    attachHandle(panel.nextElementSibling, {
+      // Moving right widens the tree and narrows the comments.
+      grows: name === 'tree' ? 1 : -1,
+      size: () => ({ now: layout[name].width, ...layout[name] }),
+      resize(width) {
+        localStorage.setItem(key(name), width)
+        update()
+      },
+      reset() {
+        localStorage.removeItem(key(name))
+        update()
+      },
+      onDrag
     })
   }
   window.addEventListener('resize', measure)
   measure()
   return update
+}
+
+/**
+ * Lets the reviewer drag the top edge of the comments under a tab, and
+ * remembers how tall they may grow. They take less when there's less to show,
+ * and ui/style.css keeps some room for the drawing.
+ * @param {HTMLElement} comments followed by its handle
+ */
+export function createTabPanel(comments) {
+  const KEY = 'marginalia-tab-comments-height'
+  const stage = comments.parentElement
+  const handle = comments.nextElementSibling
+
+  function update() {
+    // The latest message stays in view.
+    const atEnd = comments.scrollTop + comments.clientHeight >= comments.scrollHeight - 1
+    const height = Number(localStorage.getItem(KEY))
+    if (height) stage.style.setProperty('--mg-tab-comments-height', `${height}px`)
+    else stage.style.removeProperty('--mg-tab-comments-height')
+    if (atEnd) comments.scrollTop = comments.scrollHeight
+  }
+
+  attachHandle(handle, {
+    grows: -1,
+    size: () => ({ now: comments.offsetHeight, min: TAB_COMMENTS_MIN, max: stage.clientHeight }),
+    resize(height) {
+      localStorage.setItem(KEY, height)
+      update()
+    },
+    reset() {
+      localStorage.removeItem(KEY)
+      update()
+    }
+  })
+  new ResizeObserver(() => {
+    handle.setAttribute('aria-valuenow', Math.round(comments.offsetHeight / stage.clientHeight * 100))
+  }).observe(comments)
+  update()
 }

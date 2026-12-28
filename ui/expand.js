@@ -31,6 +31,17 @@ export function fileLines(text) {
   return lines
 }
 
+/** Line number to text, as the page shows it and anchors record it. */
+export function lineTexts(lines) {
+  return new Map(lines.map((line, i) => [i + 1, line.replace(/\r?(\n.*)?$/, '')]))
+}
+
+/** The number of a comment's line in the whole of its file, or null when it changed. */
+export function findLine({ side, anchor }, texts) {
+  const found = side === 'right' ? locateAnchor(anchor, texts) : null
+  return found && found.fuzz <= MAX_HIDDEN_FUZZ ? found.line : null
+}
+
 /** The blob ID of the file's new version, or null when the diff names none. */
 export function newBlobId(diff) {
   return splitHead(diff)[0].match(/^index [0-9a-f]+\.\.([0-9a-f]+)/m)?.[1] ?? null
@@ -93,12 +104,8 @@ export function wholeFileRanges(diff, total) {
 export function commentRanges(diff, lines, targets) {
   if (!targets.length) return []
   const gaps = hiddenGaps(diff, lines.length)
-  // As the page shows them, which is how anchors record them.
-  const texts = new Map(lines.map((line, i) => [i + 1, line.replace(/\r?(\n.*)?$/, '')]))
-  const find = ({ side, anchor }) => {
-    const found = side === 'right' ? locateAnchor(anchor, texts) : null
-    return found && found.fuzz <= MAX_HIDDEN_FUZZ ? found.line : null
-  }
+  const texts = lineTexts(lines)
+  const find = (target) => findLine(target, texts)
   // code can have deleted lines among the file's own.
   const holds = (code, from, to) => {
     let line = from
@@ -156,6 +163,35 @@ export function expandDiff(diff, lines, ranges) {
   const last = hunks.at(-1)
   revealTo(lines.length, newEnd(last) - oldEnd(last))
   return head + out.map(format).join('')
+}
+
+/**
+ * One hunk with only some lines of a file's new version, changes among them
+ * included. A deleted line goes with the line below it. Without a diff that
+ * fits `lines`, every line is context.
+ * @param {string | null} diff the file's diff, if it has one
+ * @param {string} file
+ * @param {string[]} lines the file's new version, from fileLines
+ * @param {[number, number]} range inclusive, within the file
+ */
+export function cutDiff(diff, file, lines, [from, to]) {
+  const plain = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n` +
+    format({ oldStart: 1, newStart: 1, heading: '', rows: lines.map((line) => ' ' + line) })
+  const changed = diff && parse(diff).hunks.length && fitsDiff(diff, lines)
+  const { head, hunks } = parse(changed ? expandDiff(diff, lines, [[from, to]]) : plain)
+  const hunk = hunks.find((hunk) => hunk.newStart <= from && newEnd(hunk) >= to)
+  let { oldStart: oldLine, newStart: newLine } = hunk
+  const cut = { heading: '', rows: [] }
+  for (const row of hunk.rows) {
+    // What's deleted at the end of the file has no line below it.
+    if (newLine >= from && (newLine <= to || to === lines.length)) {
+      if (!cut.rows.length) Object.assign(cut, { oldStart: oldLine, newStart: newLine })
+      cut.rows.push(row)
+    }
+    if (isOld(row)) oldLine++
+    if (isNew(row)) newLine++
+  }
+  return head + format(cut)
 }
 
 /**

@@ -164,6 +164,20 @@ The agent calls the `start` tool, picks a port, and gives you the URL. Only the 
 
 The agent also gives the review a title, shown in the page header and the browser tab, so you can tell sessions apart. Name one yourself ("start marginalia, call it hardening") or ask for a new one later. Under Claude Code the header also shows the start of the session ID, as `claude --resume` lists it.
 
+### Drawings
+
+Ask for a picture when it would explain more than prose:
+
+> "draw how a comment gets from the browser to you"
+
+> "give me a table of what changed in each file and what to check"
+
+> "show me everywhere we call this from"
+
+The agent draws it in a tab beside the diff, in marginalia's own style. Files named in a drawing link to their place in the diff. It can include code from anywhere in the project, whether or not it's in the diff, with the lines that matter highlighted and a note on each piece; you can comment on its lines as you would in the diff. The Comment button starts a conversation about the tab on show, which stays under the drawing. When the agent draws an answer to a comment, the thread links to it. Closing a tab only puts the drawing away: open it again from the thread's link, or from the list of closed drawings in the header. Drawings last until the review ends.
+
+A drawing is sealed off from the review page. It can't run scripts, or load anything from other sites.
+
 ## Environment variables
 
 | Variable | Default | Description |
@@ -193,15 +207,16 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - File tree with a filter, change status and comment counts, following the file in view; the arrow keys move through it and Enter goes to a file
 - Hidden lines around each change open as they do on GitHub, 21 at a time or the whole file, and take comments like any other line
 - Inline comments on a line, or on a range by dragging the gutter `+`
-- File-level and general comments
+- Comments on a file, on one of the agent's tabs, or on the review as a whole
 - Threads that survive reloads and sync across tabs; only you resolve them, and a new message reopens them
 - A Comments panel listing every conversation, including outdated ones and those whose file has left the diff
-- Drag the edge of the file tree or Comments panel to resize it, or focus the edge and use the arrow keys; double-click resets it
+- Drag the edge of the file tree, the Comments panel or a tab's comments to resize it, or focus the edge and use the arrow keys; double-click resets it
 - Minimize comments to bubbles at the end of their lines
 - GitHub-flavoured Markdown in comments and replies, with Preview and highlighted code blocks
 - Ephemeral status messages ("Looking into this...") that get replaced by real replies
 - "Viewed" toggle to collapse reviewed files (auto-expands if the file changes)
 - Copy file path button
+- Diagrams, tables and charts from the agent in tabs beside the diff, linked to its files and to your threads
 - Permission relay for approving or denying Claude Code tool use from the browser
 - Live diff updates, polling every 500ms, or less often in a repository where a diff takes longer
 - Review against another branch, tag or commit: search for one from the header, or type anything git understands, such as `HEAD~3` ("start marginalia against main" works too). Like a pull request, the diff starts at the merge-base with HEAD, and the header shows which commit that is

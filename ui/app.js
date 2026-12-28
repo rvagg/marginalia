@@ -1,10 +1,11 @@
 import { createAnchor, locateAnchor } from './anchor.js'
 import { createBasePicker } from './base-picker.js'
-import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
+import { createDrawings } from './drawings.js'
+import { commentRanges, cutDiff, expandDiff, findLine, fileLines, fitsDiff, hiddenGaps, lineTexts, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { filePaths } from './file-paths.js'
 import { buildTree, treeKey } from './file-tree.js'
-import { createPanels, TREE_BESIDE } from './panels.js'
+import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
 
 (function () {
   'use strict'
@@ -30,6 +31,8 @@ import { createPanels, TREE_BESIDE } from './panels.js'
   const ICON_UNFOLD = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="m8.177.677 2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25a.75.75 0 0 1-1.5 0V4H5.104a.25.25 0 0 1-.177-.427L7.823.677a.25.25 0 0 1 .354 0ZM7.25 10.75a.75.75 0 0 1 1.5 0V12h2.146a.25.25 0 0 1 .177.427l-2.896 2.896a.25.25 0 0 1-.354 0l-2.896-2.896A.25.25 0 0 1 5.104 12H7.25v-1.25Zm-5-2a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"></path></svg>'
   const ICON_FOLD_UP = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M7.823 1.677 4.927 4.573A.25.25 0 0 0 5.104 5H7.25v3.236a.75.75 0 1 0 1.5 0V5h2.146a.25.25 0 0 0 .177-.427L8.177 1.677a.25.25 0 0 0-.354 0ZM13.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5Zm-3.75.75a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5a.75.75 0 0 1-.75-.75ZM7.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5ZM4 11.75a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5a.75.75 0 0 1-.75-.75ZM1.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5Z"></path></svg>'
   const ICON_FOLD_DOWN = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="m8.177 14.323 2.896-2.896a.25.25 0 0 0-.177-.427H8.75V7.764a.75.75 0 1 0-1.5 0V11H5.104a.25.25 0 0 0-.177.427l2.896 2.896a.25.25 0 0 0 .354 0ZM2.25 5a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 4.25a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5a.75.75 0 0 1 .75.75ZM8.25 5a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 4.25a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5a.75.75 0 0 1 .75.75Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"></path></svg>'
+  const ICON_FILE_DIFF = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1 1.75C1 .784 1.784 0 2.75 0h7.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16H2.75A1.75 1.75 0 0 1 1 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073ZM8 3.25a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0V7h-1.5a.75.75 0 0 1 0-1.5h1.5V4A.75.75 0 0 1 8 3.25Zm-3 8a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1-.75-.75Z"/></svg>'
+  const ICON_DRAWING = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1.75 2h4.5C7.216 2 8 2.784 8 3.75V5h2.25C11.216 5 12 5.784 12 6.75V9h2.25c.966 0 1.75.784 1.75 1.75v1.5A1.75 1.75 0 0 1 14.25 14h-4.5A1.75 1.75 0 0 1 8 12.25v-1.5C8 9.784 8.784 9 9.75 9h.75V6.75a.25.25 0 0 0-.25-.25H8v.25A1.75 1.75 0 0 1 6.25 8.5h-4.5A1.75 1.75 0 0 1 0 6.75v-3C0 2.784.784 2 1.75 2Zm0 1.5a.25.25 0 0 0-.25.25v3c0 .138.112.25.25.25h4.5a.25.25 0 0 0 .25-.25v-3a.25.25 0 0 0-.25-.25Zm8 7a.25.25 0 0 0-.25.25v1.5c0 .138.112.25.25.25h4.5a.25.25 0 0 0 .25-.25v-1.5a.25.25 0 0 0-.25-.25Z"/></svg>'
   const ICON_COPY = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"></path><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>'
 
   // --- Theme ---
@@ -92,31 +95,146 @@ import { createPanels, TREE_BESIDE } from './panels.js'
   const chatToggle = document.getElementById('chat-toggle')
   const baseBtn = document.getElementById('base')
 
-  // --- Context snippets ---
+  const layOutPanels = createPanels({ tree: fileTree, comments: commentsPanel, onDrag: skipHiddenFiles })
 
-  const contextContainer = document.createElement('div')
-  contextContainer.id = 'context-snippets'
-  document.getElementById('workspace').before(contextContainer)
+  // --- Drawings ---
 
-  function addContextSnippet(msg) {
-    const snippet = document.createElement('div')
-    snippet.className = 'context-snippet'
-    const header = `<div class="context-snippet-header">` +
-      `<span class="context-snippet-file">${escapeHtml(msg.file)}:${msg.startLine}-${msg.endLine}</span>` +
-      (msg.label ? `<span class="context-snippet-label">${escapeHtml(msg.label)}</span>` : '') +
-      `<button class="comment-dismiss" title="Dismiss">&times;</button>` +
-      `</div>`
-    const lines = msg.lines.split('\n')
-    const numbered = lines.map((line, i) =>
-      `<span class="context-ln">${msg.startLine + i}</span>${escapeHtml(line)}`
-    ).join('\n')
-    snippet.innerHTML = header + `<pre class="context-snippet-code"><code>${numbered}</code></pre>`
-    snippet.querySelector('.comment-dismiss').addEventListener('click', () => snippet.remove())
-    contextContainer.appendChild(snippet)
-    snippet.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+  const tabCommentBtn = document.getElementById('tab-comment')
+  const tabComments = document.getElementById('tab-comments')
+  tabCommentBtn.insertAdjacentHTML('afterbegin', ICON_COMMENT)
+  tabCommentBtn.addEventListener('click', commentOnTab)
+  createTabPanel(tabComments)
+
+  const drawings = createDrawings({
+    tabs: document.getElementById('view-tabs'),
+    diff: diffContainer,
+    frames: document.getElementById('drawings'),
+    closedButton: document.getElementById('closed-drawings'),
+    closedList: document.getElementById('closed-list'),
+    icons: { diff: ICON_FILE_DIFF, drawing: ICON_DRAWING, close: ICON_X },
+    send,
+    openFile: (file, line) => { void showLine(file, line) },
+    drawCode,
+    comment: commentOnCode,
+    marksOn: commentMarks,
+    showThread: (id) => { if (threads[id]) revealInPanel(threads[id]) },
+    isWriting: () => document.activeElement.matches('#stage textarea'),
+    onShow: (id) => {
+      tabCommentBtn.classList.toggle('hidden', !id)
+      for (const notes of tabComments.children) notes.classList.toggle('hidden', notes.dataset.drawing !== id)
+    }
+  })
+
+  // The conversations about a drawing. Under it, they leave it in place.
+  function tabNotes(id) {
+    const found = [...tabComments.children].find((notes) => notes.dataset.drawing === id)
+    if (found) return found
+    const notes = document.createElement('div')
+    notes.className = 'mg-tab-notes'
+    notes.dataset.drawing = id
+    notes.classList.toggle('hidden', drawings.shown()?.id !== id)
+    tabComments.append(notes)
+    return notes
   }
 
-  const layOutPanels = createPanels({ tree: fileTree, comments: commentsPanel, onDrag: skipHiddenFiles })
+  function commentOnTab() {
+    const drawing = drawings.shown()
+    const notes = tabNotes(drawing.id)
+    const open = notes.querySelector('.comment-input-row textarea')
+    if (open) return open.focus()
+    const el = document.createElement('div')
+    el.className = 'comment-input-row'
+    notes.append(el)
+    const input = createCommentInput(null, null, { tr: el, cell: el }, drawing)
+    el.scrollIntoView({ block: 'end' })
+    input.focus()
+  }
+
+  // With their drawings gone, boxes left open wait in the Comments panel, for
+  // general comments.
+  function releaseTabDrafts() {
+    const boxes = [...tabComments.querySelectorAll('.comment-input-row')]
+    for (const box of boxes) {
+      box.querySelector('.mg-thread-title').textContent = 'General comment'
+      commentsList.prepend(box)
+    }
+    tabComments.replaceChildren()
+    for (const { el } of codeDrafts()) commentInputs.get(el).drawing = null
+    if (boxes.length) openPanel()
+  }
+
+  // Takes the diff to a file, and to a line of its new version if one is given.
+  async function showLine(file, line) {
+    const path = shownPath(file)
+    if (!diffIndex.has(path)) return
+    goToFile(path)
+    if (!line) return
+    const { chunk, setCollapsed } = diffIndex.get(path)
+    setCollapsed?.(false)
+    const findRow = () => diffIndex.get(path)?.right.rows.get(line)
+    if (!findRow()) {
+      await expandFile(chunk, path, ({ lines, ranges }) => {
+        if (line <= lines.length) ranges.push([Math.max(1, line - 3), Math.min(lines.length, line + 3)])
+      })
+    }
+    const row = findRow()
+    if (!row) return
+    row.scrollIntoView({ block: 'center', behavior: 'instant' })
+    row.classList.add('mg-landed')
+    row.addEventListener('animationend', () => row.classList.remove('mg-landed'), { once: true })
+  }
+
+  // The lines a drawing asks for, as rows that look as they do in the diff.
+  function drawCode({ file, from, to }, text) {
+    const holder = document.createElement('div')
+    drawDiff(holder, cutDiff(diffIndex.get(file)?.chunk ?? null, file, fileLines(text), [from, to]))
+    const table = holder.querySelector('.d2h-diff-table')
+    table.querySelector('tr:has(.d2h-info)').remove()
+    return table.outerHTML
+  }
+
+  // A comment on a drawing's code is written in the Comments panel, as its frame
+  // has none of the page's code for comments.
+  function commentOnCode(drawing, file, line) {
+    openPanel()
+    const open = codeDrafts().find((draft) => draft.file === file && draft.target.anchor.line === line)
+    if (open) return open.textarea.focus()
+    const target = { side: 'right', anchor: createAnchor(lineTexts(fileLines(drawing.code.files[file])), line) }
+    const el = document.createElement('div')
+    el.className = 'comment-input-row'
+    const next = codeDrafts().find((draft) => panelOrder({ file, target }, draft) < 0)
+    commentsList.insertBefore(el, next?.el ?? null)
+    const input = createCommentInput(file, target, { tr: el, cell: el }, drawing)
+    input.onCleanup = renderPanel
+    renderPanel()
+    el.scrollIntoView({ block: 'nearest' })
+    input.focus()
+  }
+
+  // The boxes open in the Comments panel, in order.
+  function codeDrafts() {
+    return [...commentsList.children].filter((el) => commentInputs.has(el)).map((el) => ({ el, ...commentInputs.get(el) }))
+  }
+
+  // The comments on a file's lines, for a drawing that shows them.
+  function commentMarks(file, text) {
+    const about = (comment) => comment.target && shownPath(comment.file) === file
+    const open = Object.values(threads).filter((thread) => !thread.resolved && about(thread))
+    const drafts = codeDrafts().filter(about)
+    if (!open.length && !drafts.length) return []
+    const texts = lineTexts(fileLines(text))
+    return [
+      ...open.map((thread) => ({ line: findLine(thread.target, texts), id: thread.id, html: bubbleContent(thread) })),
+      ...drafts.map(({ target }) => ({ line: findLine(target, texts) }))
+    ].filter(({ line }) => line !== null)
+  }
+
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-drawing]')
+    if (!link) return
+    drawings.open(link.dataset.drawing)
+    uncoverStage()
+  })
 
   // --- File tree ---
 
@@ -184,9 +302,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
           (count ? `<span class="mg-tree-comments" title="${count} unresolved conversation${count === 1 ? '' : 's'}">${ICON_DISCUSSION}${count}</span>` : '') +
           `<span class="mg-tree-status mg-tree-${status}" title="${statusLabel}">${statusIcon}</span>`
         li.addEventListener('click', () => {
-          entry?.wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
-          jumpTop = diffContainer.scrollTop
-          setActiveFile(node.path)
+          goToFile(node.path)
           if (!wideLayout.matches) setTreeOpen(false)
         })
         rows.push(li)
@@ -234,6 +350,13 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     if (to === 'press') row.click()
     else to?.focus()
   })
+
+  function goToFile(path) {
+    drawings.show(null)
+    diffIndex.get(path)?.wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
+    jumpTop = diffContainer.scrollTop
+    setActiveFile(path)
+  }
 
   function setActiveFile(file) {
     if (file === activeFile) return
@@ -399,7 +522,11 @@ import { createPanels, TREE_BESIDE } from './panels.js'
         const restarted = instance !== null && msg.instance !== instance
         unexpandable.clear()
         instance = msg.instance
-        if (restarted) forgetThreads()
+        if (restarted) {
+          forgetThreads()
+          releaseTabDrafts()
+          drawings.clear()
+        }
         projectDirEl.innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
         projectDir = msg.projectDir
         showSession(msg.title, msg.session)
@@ -407,6 +534,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
         void showDiff(msg.diff)
         loadThreads(msg.threads ?? [])
+        drawings.load(msg.drawings ?? [])
         showPoll(msg.poll)
         ready = true
         resendUnsent(restarted)
@@ -456,8 +584,11 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       case 'permission':
         showPermission(msg)
         break
-      case 'context':
-        addContextSnippet(msg)
+      case 'drawing':
+        drawings.draw(msg.drawing, msg.open)
+        break
+      case 'drawing_closed':
+        drawings.setClosed(msg.id, msg.closed)
         break
     }
   }
@@ -700,19 +831,10 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     lastFileDiffs = currentFileDiffs
 
     const shown = chunks.map(expandChunk)
-    // eslint-disable-next-line no-undef
-    const diff2htmlUi = new Diff2HtmlUI(diffContainer, shown.join(''), {
-      outputFormat: 'line-by-line',
-      drawFileList: false,
-      matching: 'lines',
-      renderNothingWhenEmpty: false,
-      highlight: true
-    })
     // Save open comment inputs before re-render destroys the DOM
     const openInputs = saveOpenInputs()
 
-    diff2htmlUi.draw()
-    groupChangeRuns()
+    drawDiff(diffContainer, shown.join(''))
     indexDiff(chunks)
 
     buildFileHeaders(chunks.map(modeChange))
@@ -721,6 +843,19 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     reinjectThreads()
     restoreOpenInputs(openInputs)
     return restoreView(view)
+  }
+
+  function drawDiff(container, diffText) {
+    // eslint-disable-next-line no-undef
+    const diff2htmlUi = new Diff2HtmlUI(container, diffText, {
+      outputFormat: 'line-by-line',
+      drawFileList: false,
+      matching: 'lines',
+      renderNothingWhenEmpty: false,
+      highlight: true
+    })
+    diff2htmlUi.draw()
+    groupChangeRuns(container)
   }
 
   function splitFiles(diffText) {
@@ -971,10 +1106,14 @@ import { createPanels, TREE_BESIDE } from './panels.js'
   function topLineRow(top) {
     const { left, width } = diffContainer.getBoundingClientRect()
     let row = null
+    // Under a drawing the diff is inert, which would hide it from the search.
+    const { inert } = diffContainer
+    diffContainer.inert = false
     for (const el of document.elementsFromPoint(left + width / 2, top + 1)) {
       row = el.closest('.d2h-diff-tbody > tr')
       if (row) break
     }
+    diffContainer.inert = inert
     while (row && !row.querySelector('.d2h-code-linenumber')) row = row.previousElementSibling
     return row ?? null
   }
@@ -1022,16 +1161,17 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       }
       diffIndex.set(to, entry)
     }
+    drawings.setFiles([...diffIndex.keys(), ...renames.keys()])
   }
 
   // --- Change runs ---
 
   // Line matching pairs deletions with additions and emits each pair in turn;
   // GitHub lists a run's deletions before its additions, so reorder to match.
-  function groupChangeRuns() {
+  function groupChangeRuns(container) {
     const kind = (row) => row.querySelector('td.d2h-del:not(.d2h-code-linenumber)') ? 'del'
       : row.querySelector('td.d2h-ins:not(.d2h-code-linenumber)') ? 'ins' : null
-    for (const tbody of diffContainer.querySelectorAll('.d2h-diff-tbody')) {
+    for (const tbody of container.querySelectorAll('.d2h-diff-tbody')) {
       let run = []
       const flush = (before) => {
         const ordered = [...run.filter(([k]) => k === 'del'), ...run.filter(([k]) => k === 'ins')]
@@ -1208,7 +1348,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
         heldDrafts.push({ ...draft, focused: false })
         continue
       }
-      const inputRow = createCommentInputRow(file, target)
+      const inputRow = createCommentInput(file, target)
       if (row) {
         inputRow.tintFrom(row)
         row.after(inputRow.el)
@@ -1225,7 +1365,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
   // --- Comment inputs ---
 
   function openFileCommentInput(tbody, beforeRow, file) {
-    const inputRow = createCommentInputRow(file, null)
+    const inputRow = createCommentInput(file, null)
     tbody.insertBefore(inputRow.el, beforeRow)
     inputRow.focus()
   }
@@ -1272,7 +1412,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     const target = lineTarget(path, rows)
     if (!target) return
 
-    const inputRow = createCommentInputRow(path, target)
+    const inputRow = createCommentInput(path, target)
     inputRow.tintFrom(afterRow)
     afterRow.after(inputRow.el)
     inputRow.onCleanup = markCommenting(rows)
@@ -1326,28 +1466,44 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     return target.start ? `lines <strong>${label(target.start)}</strong> to <strong>${label(target)}</strong>` : `line <strong>${label(target)}</strong>`
   }
 
+  function lineName(target) {
+    if (!target) return 'File'
+    return target.start ? `Lines ${target.start.anchor.line} to ${target.anchor.line}` : `Line ${target.anchor.line}`
+  }
+
+  // The commented code, for the panel, which has no diff around it.
+  function codeQuote({ start, code, anchor }) {
+    const quoted = start ? escapeHtml(code ?? '') : `<span>${anchor.line}</span>${escapeHtml(anchor.text)}`
+    return `<pre class="mg-thread-code">${quoted}</pre>`
+  }
+
   function plainLineLabel(target) {
     return lineLabel(target).replace(/<\/?strong>/g, '')
   }
 
   function replyLabel(thread) {
-    return 'Reply on ' + (thread.file ? thread.file + (thread.target ? ', ' + plainLineLabel(thread.target) : '') : 'a general comment')
+    return 'Reply on ' + (thread.file ? thread.file + (thread.target ? ', ' + plainLineLabel(thread.target) : '') : thread.drawing ? `"${thread.drawing.title}"` : 'a general comment')
   }
 
-  function createCommentInputRow(file, target) {
+  // The box for a new comment: on a line, on a file without a target, or on a
+  // drawing without a file. One on a drawing's code goes in the Comments panel,
+  // so it names the file and quotes the line.
+  function createCommentInput(file, target, { tr, gutter, cell } = commentRow('comment-input-row'), drawing = null) {
     const isFileLevel = !target
-    const { tr, gutter, cell } = commentRow('comment-input-row')
+    const inPanel = drawing && target
+    const title = target ? `Add a comment on ${lineLabel(target)}` : file ? 'Comment on file' : `Comment on "${escapeHtml(drawing.title)}"`
     cell.innerHTML = `
       <div class="mg-thread mg-comment-form">
         <div class="mg-thread-header">
-          <span class="mg-thread-title">${isFileLevel ? 'Comment on file' : `Add a comment on ${lineLabel(target)}`}</span>
+          <span class="mg-thread-title">${inPanel ? `<span class="mg-thread-file">${escapeHtml(file)}</span><span>${lineName(target)}</span>` : title}</span>
         </div>
+        ${inPanel ? codeQuote(target) : ''}
         <div class="mg-thread-body mg-form-body">
           <div class="mg-tabs">
             <button type="button" class="mg-tab selected" data-tab="write">Write</button>
             <button type="button" class="mg-tab" data-tab="preview">Preview</button>
           </div>
-          <textarea class="mg-textarea" rows="4" placeholder="${isFileLevel ? 'Comment on this file' : 'Leave a comment'}"></textarea>
+          <textarea class="mg-textarea" rows="4" placeholder="${target ? 'Leave a comment' : `Comment on this ${file ? 'file' : 'tab'}`}"></textarea>
           <div class="mg-md mg-preview hidden"></div>
           <div class="comment-input-actions">
             <span class="mg-send-state" role="status"></span>
@@ -1362,7 +1518,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     const preview = cell.querySelector('.mg-preview')
     const submitBtn = cell.querySelector('[data-action="submit"]')
     // pending: the client_id of this box's submission, until the server has it.
-    const input = { file, target, textarea, pending: null }
+    const input = { file, target, drawing, textarea, pending: null }
     commentInputs.set(tr, input)
     let onCleanup = null
     // Set when the commented line changed or left the diff; its line number
@@ -1376,6 +1532,8 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     }
 
     function compose(text) {
+      const on = input.drawing && { drawing: input.drawing.id }
+      if (!file) return { type: 'general', text, ...on }
       const path = shownPath(file)
       if (isFileLevel) return { type: 'comment', file: path, line: 0, side: 'right', text }
       if (changed) {
@@ -1386,6 +1544,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       return {
         type: 'comment', file: target.side === 'left' ? diffIndex.get(path)?.oldPath ?? path : path,
         line: target.anchor.line, side: target.side, text, anchor: target.anchor,
+        ...on,
         ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
       }
     }
@@ -1400,7 +1559,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     function submitComment() {
       const text = textarea.value.trim()
       if (!text) return
-      const label = file + (isFileLevel ? '' : ', ' + plainLineLabel(target))
+      const label = file ? file + (isFileLevel ? '' : ', ' + plainLineLabel(target)) : `Comment on "${drawing.title}"`
       input.pending = submitFrom(input.pending, text, compose, label, show)
     }
 
@@ -1558,6 +1717,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     }
     const agentReplied = local && grew && record.messages.at(-1).from === 'assistant'
     thread.file = record.file
+    thread.drawing = record.drawing
     // An ephemeral status keeps its place until the agent's next message.
     const status = local?.messages.find(m => m.ephemeral)
     const answered = record.messages.slice(thread.count).some(m => m.from === 'assistant')
@@ -1569,7 +1729,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     else placeThread(thread)
     if (quiet) return
     renderPanel()
-    if (agentReplied || (!local && !thread.file)) reveal(thread)
+    if (agentReplied || (!local && (!thread.file || drawings.shown())) || (grew && thread.drawing)) reveal(thread)
   }
 
   // A page load or reconnect brings the server's full set.
@@ -1603,19 +1763,40 @@ import { createPanels, TREE_BESIDE } from './panels.js'
 
   // Bring a thread into view when the agent answers, wherever it lives.
   function reveal(thread) {
+    if (thread.where === 'drawing' && thread.drawing.id === drawings.shown()?.id) {
+      thread.el.scrollIntoView({ block: 'end' })
+      return
+    }
     if (thread.where === 'line' && minimized && !thread.shown) {
       thread.shown = true
       placeThread(thread)
     }
-    if (thread.where === 'line' || thread.where === 'file') return
+    // A drawing on show covers the diff.
+    if ((thread.where === 'line' || thread.where === 'file') && !drawings.shown()) return
+    revealInPanel(thread)
+  }
+
+  function revealInPanel(thread) {
     openPanel()
     panelCards.get(thread.id)?.scrollIntoView({ block: 'nearest' })
   }
 
   // Puts a thread in the diff, or records why it can't go there: thread.where
-  // is line, file, outdated (its line changed), gone (its file left the diff)
-  // or general. As on GitHub, only the panel shows outdated threads.
+  // is line, file, outdated (its line changed), gone (its file left the diff),
+  // drawing (it's under that) or general. As on GitHub, only the panel shows
+  // outdated threads.
   function placeThread(thread) {
+    if (thread.drawing) {
+      thread.where = 'drawing'
+      if (thread.el) return
+      thread.el = document.createElement('div')
+      thread.el.dataset.threadId = thread.id
+      thread.el.append(document.createElement('div'))
+      const notes = tabNotes(thread.drawing.id)
+      notes.insertBefore(thread.el, notes.querySelector('.comment-input-row'))
+      renderThread(thread)
+      return
+    }
     thread.el?.remove()
     thread.bubble?.remove()
     thread.bubble = null
@@ -1654,6 +1835,10 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     renderThread(thread)
   }
 
+  function bubbleContent({ messages }) {
+    return avatar(messages[0]) + `<span>${messages.length}</span>`
+  }
+
   // Minimized, a line's thread is a bubble at the end of the line; it opens
   // and closes the thread there.
   function bubble(thread) {
@@ -1661,7 +1846,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     btn.type = 'button'
     btn.className = 'mg-bubble' + (thread.shown ? ' pressed' : '')
     btn.title = thread.shown ? 'Hide conversation' : 'Show conversation'
-    btn.innerHTML = avatar(thread.messages[0]) + `<span>${thread.messages.length}</span>`
+    btn.innerHTML = bubbleContent(thread)
     btn.addEventListener('click', (e) => {
       e.stopPropagation()
       thread.shown = !thread.shown
@@ -1751,7 +1936,9 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     const time = m.at ? `<span class="mg-time" data-at="${m.at}" title="${new Date(m.at).toLocaleString()}">${relativeTime(m.at)}</span>` : ''
     return `<div class="mg-comment${m.ephemeral ? ' mg-comment-ephemeral' : ''}">` +
       `<div class="mg-comment-header">${avatar(m)}<strong>${escapeHtml(authorName(m))}</strong>${time}</div>` +
-      `<div class="mg-md mg-comment-body">${renderMarkdown(m.text)}</div></div>`
+      (m.drawing
+        ? `<button type="button" class="mg-btn mg-drawing-link" data-drawing="${escapeHtml(m.drawing.id)}">${ICON_DRAWING}<span>${escapeHtml(m.drawing.title)}</span></button></div>`
+        : `<div class="mg-md mg-comment-body">${renderMarkdown(m.text)}</div></div>`)
   }
 
   // A thread as a GitHub-style card, inline in the diff or in the panel. Each
@@ -1763,22 +1950,22 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     card.className = 'mg-thread' + (collapsed ? ' mg-thread-collapsed' : '')
     let title
     if (view === 'inline') {
-      title = thread.target ? `Comment on ${lineLabel(thread.target)}` : 'Comment on file'
+      title = thread.target ? `Comment on ${lineLabel(thread.target)}` : thread.drawing ? `Comment on "${escapeHtml(thread.drawing.title)}"` : 'Comment on file'
     } else if (thread.file) {
-      title = `<button type="button" class="mg-thread-file" data-action="jump" title="Show in diff">${escapeHtml(thread.file)}</button>` +
-        `<span>${!thread.target ? 'File' : thread.target.start ? `Lines ${thread.target.start.anchor.line} to ${thread.target.anchor.line}` : 'Line ' + thread.target.anchor.line}</span>`
+      title = `<button type="button" class="mg-thread-file" data-action="jump" title="${thread.where === 'gone' ? 'Show the code' : 'Show in diff'}">${escapeHtml(thread.file)}</button>` +
+        `<span>${lineName(thread.target)}</span>`
     } else {
-      title = 'General comment'
+      title = thread.drawing
+        ? `<button type="button" class="mg-thread-file" data-action="jump" title="Show the tab">${escapeHtml(thread.drawing.title)}</button><span>Tab</span>`
+        : 'General comment'
     }
-    const code = view !== 'panel' || !thread.target ? ''
-      : thread.target.start ? `<pre class="mg-thread-code">${escapeHtml(thread.target.code ?? '')}</pre>`
-      : `<pre class="mg-thread-code"><span>${thread.target.anchor.line}</span>${escapeHtml(thread.target.anchor.text)}</pre>`
+    const code = view === 'panel' && thread.target ? codeQuote(thread.target) : ''
     card.innerHTML =
       '<div class="mg-thread-header">' +
         `<button type="button" class="mg-icon-btn mg-chevron" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
         `<span class="mg-thread-title">${title}</span>` +
         (thread.where === 'outdated' ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
-        (thread.where === 'gone' ? '<span class="mg-label" title="The file is no longer in the diff">Not in diff</span>' : '') +
+        (thread.where === 'gone' ? '<span class="mg-label" title="The file is not in the diff">Not in diff</span>' : '') +
         (thread.resolved ? '<span class="mg-label">Resolved</span>' : '') +
         (view === 'inline' && thread.bubble ? `<button type="button" class="mg-icon-btn mg-thread-minimize" data-action="minimize" title="Minimize to a bubble">${ICON_FOLD}</button>` : '') +
       '</div>' +
@@ -1798,7 +1985,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     card.querySelector('[data-action="resolve"]').addEventListener('click', () => {
       send({ type: 'resolve', thread_id: thread.id, resolved: !thread.resolved })
     })
-    card.querySelector('[data-action="jump"]')?.addEventListener('click', () => showInDiff(thread))
+    card.querySelector('[data-action="jump"]')?.addEventListener('click', () => showThread(thread))
     card.querySelector('[data-action="minimize"]')?.addEventListener('click', () => {
       thread.shown = false
       placeThread(thread)
@@ -1824,7 +2011,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       const move = document.createElement('button')
       move.type = 'button'
       move.className = 'mg-reply-trigger mg-reply-elsewhere'
-      move.textContent = thread.reply.view === 'panel' ? 'Replying in the Comments panel. Continue here' : 'Replying in the diff. Continue here'
+      move.textContent = thread.reply.view === 'panel' ? 'Replying in the Comments panel. Continue here' : `Replying in the ${thread.drawing ? 'tab' : 'diff'}. Continue here`
       move.addEventListener('click', () => {
         thread.reply.view = view
         rerender()
@@ -1905,18 +2092,36 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     renderPanel()
   }
 
-  function showInDiff(thread) {
+  // Goes to a thread in the diff, or for a file outside it, to a drawing that shows the line.
+  function showThread(thread) {
+    if (thread.where === 'drawing') {
+      drawings.open(thread.drawing.id)
+      thread.collapsed = false
+      renderThread(thread)
+      reveal(thread)
+      uncoverStage()
+      return
+    }
+    if (thread.where === 'gone' && thread.target) {
+      drawings.showLine(shownPath(thread.file), (text) => findLine(thread.target, lineTexts(fileLines(text))))
+      uncoverStage()
+    }
     if (thread.where !== 'line' && thread.where !== 'file') return
     if (minimized && !thread.shown) {
       thread.shown = true
       placeThread(thread)
     }
+    drawings.show(null)
     // Opening the file leaves its Viewed mark alone.
     diffIndex.get(shownPath(thread.file))?.setCollapsed?.(false)
     thread.collapsed = false
     renderThread(thread)
     thread.el?.scrollIntoView({ block: 'center', behavior: 'instant' })
-    // Over most of the diff, the panel would hide what it jumped to.
+    uncoverStage()
+  }
+
+  // Over most of the diff, the panel would hide what it was used to jump to.
+  function uncoverStage() {
     const uncovered = commentsPanel.getBoundingClientRect().left - diffContainer.getBoundingClientRect().left
     if (commentsPanel.classList.contains('mg-over') && uncovered < 320) closePanel()
   }
@@ -1951,7 +2156,8 @@ import { createPanels, TREE_BESIDE } from './panels.js'
 
   // General threads first, then threads in file tree and line order.
   function panelOrder(a, b) {
-    if (!a.file || !b.file) return (a.file ? 1 : 0) - (b.file ? 1 : 0) || a.messages[0].at - b.messages[0].at
+    const at = ({ messages }) => messages?.[0].at ?? Number.MAX_SAFE_INTEGER
+    if (!a.file || !b.file) return (a.file ? 1 : 0) - (b.file ? 1 : 0) || at(a) - at(b)
     return compareTreePaths(shownPath(a.file), shownPath(b.file)) || ((a.target?.start ?? a.target)?.anchor.line ?? 0) - ((b.target?.start ?? b.target)?.anchor.line ?? 0)
   }
 
@@ -1960,6 +2166,7 @@ import { createPanels, TREE_BESIDE } from './panels.js'
     const unresolved = all.filter(t => !t.resolved)
     commentsCount.textContent = unresolved.length || ''
     renderTree()
+    drawings.markComments()
     commentsToggle.title = `${unresolved.length} unresolved conversation${unresolved.length === 1 ? '' : 's'}`
     if (commentsPanel.classList.contains('hidden')) return
 
@@ -1976,16 +2183,20 @@ import { createPanels, TREE_BESIDE } from './panels.js'
       ? active.closest('[data-thread-id]')?.dataset.threadId
       : null
     panelCards.clear()
-    commentsList.replaceChildren()
+    // A box for a new comment waits where its thread will go. Threads are placed
+    // around it, as moving it would lose the caret.
+    const drafts = codeDrafts()
+    for (const el of [...commentsList.children]) if (!commentInputs.has(el)) el.remove()
     for (const thread of shown) {
       const wrap = document.createElement('div')
       wrap.dataset.threadId = thread.id
-      commentsList.append(wrap)
+      const next = drafts.find((draft) => panelOrder(thread, draft) <= 0)
+      commentsList.insertBefore(wrap, next?.el ?? null)
       mountCard(thread, 'panel', wrap)
       panelCards.set(thread.id, wrap)
     }
     if (focusId) panelCards.get(focusId)?.querySelector('.thread-reply-input')?.focus()
-    if (!shown.length) {
+    if (!shown.length && !drafts.length) {
       const empty = document.createElement('p')
       empty.className = 'mg-panel-empty'
       empty.textContent = all.length ? 'No unresolved conversations' : 'No conversations yet'

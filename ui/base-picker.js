@@ -1,6 +1,8 @@
 // The popover that picks what to review against. The server does the searching,
 // so a repository can have any number of branches.
 
+import { hangFrom } from './popover.js'
+
 const HEAD = { ref: 'HEAD', label: 'uncommitted changes' }
 const ICON_CHECK = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>'
 
@@ -133,12 +135,7 @@ export function createBasePicker({ popover, button, search, choose }) {
     render()
     void refresh()
   })
-  popover.addEventListener('toggle', (e) => {
-    if (e.newState !== 'open') return
-    const { left, bottom } = button.getBoundingClientRect()
-    popover.style.top = `${bottom + 4}px`
-    popover.style.left = `${Math.max(8, Math.min(left, innerWidth - popover.offsetWidth - 8))}px`
-  })
+  hangFrom(button, popover)
   filter.addEventListener('input', () => {
     error = null
     void refresh()

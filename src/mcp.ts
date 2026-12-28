@@ -8,12 +8,19 @@ import {
   UnsubscribeRequestSchema
 } from '@modelcontextprotocol/sdk/types.js'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { z } from 'zod'
-import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
+import { readCode, type DrawingCode } from './code.js'
+import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery, findClaudeCommand } from './delivery.js'
+import type { DrawingBoard, DrawingReport } from './drawings.js'
 import { getAgentDisplayName } from './http.js'
 import type { ThreadLog } from './threads.js'
+
+const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
+const MAX_DRAWING_BYTES = 512 * 1024
+// Long enough for a tab in the background, whose timers run slowly.
+const DRAWN_TIMEOUT_MS = 5000
 
 export type BroadcastFn = (msg: Record<string, unknown>) => void
 
@@ -23,8 +30,15 @@ interface McpOptions {
   /** The address for commands on this machine, if one works without a token. */
   getLocalUrl: () => string | undefined
   getProjectDir: () => string
+  /** Bring the page's diff up to date with the files, or give up on a slow one. */
+  refreshDiff: () => Promise<void>
+  /** A sentence on what the diff compares, which the user can change in the page. */
+  describeDiff: () => string
   mailbox: CommentMailbox
   threads: ThreadLog
+  drawings: DrawingBoard
+  /** Whether a browser has the review open. */
+  hasPage: () => boolean
   version: string
   /** Why no review is running, for the agent to relay. */
   notRunning: () => string
@@ -67,10 +81,17 @@ const ReplyArgs = z.object({
 }))
 
 const ShowContextArgs = z.object({
-  file: z.string(),
-  startLine: z.number(),
-  endLine: z.number(),
-  label: z.string().optional()
+  file: z.string().min(1),
+  startLine: z.number().int().positive().optional(),
+  endLine: z.number().int().positive().optional(),
+  label: z.string().optional(),
+  thread_id: z.string().optional()
+}).strict()
+
+const DrawArgs = z.object({
+  file: z.string().min(1),
+  title: z.string().trim().min(1).max(60),
+  thread_id: z.string().optional()
 }).strict()
 
 function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T } | { ok: false; error: string } {
@@ -80,8 +101,31 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
   return { ok: false, error: issues }
 }
 
+// Always in the agent's context. Clients cut long instructions: Claude Code at
+// 4,096 characters, or 2,048 in older versions, and Codex asks that the first
+// 512 stand alone. What matters most therefore comes first.
+const INSTRUCTIONS = `Marginalia is a review page the user has open in a browser beside this session: a live diff they comment on, and tabs where you can show them code, tables and diagrams. When asked for marginalia, call start with a title, a few words naming this session's work, and only those other options the user named. Give the user the URLs it returns, exactly as written.
+
+ANSWERING COMMENTS
+A comment arrives as a <channel source="marginalia"> message. Write your answer with the reply tool, using its thread_id and message_id, and don't repeat it in the terminal. If it takes any work, first send an ephemeral reply saying what you're doing, then do the work, then send a final reply saying what you found or changed. The diff follows your edits by itself.
+Answer a request made in the terminal in the terminal, never with reply. You can open tabs for both.
+
+SHOWING THINGS
+Open a tab when the user asks to see something, or when it answers better than prose:
+- One file, or one part of it: show_context.
+- Code from several places, such as every caller of a function or two versions side by side: draw.
+- How parts connect, what happens in what order, how options or numbers compare, or which files to review first: draw.
+Call drawing_guide once, before your first drawing. When answering a comment, pass its thread_id and the thread links to the tab. Code in a tab is a snapshot: after editing code that a tab shows, open it again the same way to refresh it.
+
+WHERE A COMMENT POINTS
+An inline comment has file, line, side and code, the text of that line. For a range, start_line and start_side give the first line, line and side the last, and code holds them all. side="right" is the new version, numbered as in the working tree. side="left" is a deleted line, numbered as in the old version: read it with git show <commit>:<file>, where the commit is base, or HEAD without one.
+drawing means the comment was made on a tab, and names the file you drew or showed there. If the comment also has a line, it's about that code, not the drawing. The line is numbered as in the snapshot, so if the file has changed since, look for code in it, nearest to that line.
+
+RECEIVING COMMENTS
+start and get_url say whether comments will reach you by themselves. If not, do what they say: run the command they give in the background, or tell the user to ask you to check. When asked to check, call poll_comments. When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI}.`
+
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getLocalUrl, getProjectDir, mailbox, threads, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
+  const { broadcast, getUrl, getLocalUrl, getProjectDir, refreshDiff, describeDiff, mailbox, threads, drawings, hasPage, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -94,24 +138,7 @@ export function createMcpServer(opts: McpOptions) {
           'claude/channel/permission': {}
         }
       },
-      instructions: [
-        'Marginalia is a live code review UI.',
-        'Use the start tool to launch the review server. All parameters are optional.',
-        'Pass a title: a few words naming the work in this session, so the user can tell one review from another. Use the title the user gives, or else write one. Call set_title when the user asks for a new title or the work changes course.',
-        'Do NOT guess or fill in the other parameters. Use defaults unless the user explicitly provides a directory, base, port, or host.',
-        'After starting, give the user the URLs exactly as returned: one for this machine and, when listening beyond loopback, one with a ?t= token for other machines. get_url returns them again.',
-        'If the user says "start marginalia on foo/" that means dir=foo/. If they say "on 0.0.0.0" that means host=0.0.0.0. If they say "against main" that means base=main. Only set what they mention.',
-        `Code review comments arrive as <channel source="marginalia" ...> through channel notifications, the ${COMMENTS_RESOURCE_URI} resource, or poll_comments.`,
-        'An inline comment names its file, line and side, and code holds the text of the commented line. A comment on a range of lines also has start_line and start_side for its first line; line and side name its last, and code holds every line. side="right" is the new version: an added or unchanged line, numbered as in the working tree. side="left" is the old version: a deleted line, numbered as in HEAD, or in the commit named by base when the comment carries one, so read it there (git show <commit>:<file>), not in the working tree.',
-        `When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI} to receive the pending comments.`,
-        'IMPORTANT: Only use the reply tool when responding to <channel source="marginalia"> messages.',
-        'If a message does NOT come from a <channel> tag, respond normally in the terminal.',
-        'When you get a marginalia channel message, respond ONLY via the reply tool with its thread_id and message_id. Do not duplicate your response in the terminal.',
-        'Replies support markdown. Every reply acknowledges delivered comments in that thread through message_id.',
-        'Before taking action on a review comment, send an ephemeral reply so the user sees you are working on it while the thread remains active. Then send the final reply with the same message_id.',
-        'When you edit files in response to review feedback, the reviewer sees changes automatically in the live diff view. Describe what you changed in your reply.',
-        "start and get_url say whether comments will reach you by themselves, or give you a command to run in the background that ends when one arrives. When they won't reach you, or you can't run that command, always tell the user so with the URLs, in a sentence or two, including any command for them to run. When the user asks you to check marginalia, or to keep checking on a loop, call poll_comments."
-      ].join(' ')
+      instructions: INSTRUCTIONS
     }
   )
 
@@ -169,7 +196,7 @@ export function createMcpServer(opts: McpOptions) {
           type: 'object' as const,
           properties: {
             dir: { type: 'string', description: 'Directory to watch for changes. Defaults to the current working directory.' },
-            base: { type: 'string', description: 'Branch, tag or commit to review against. The diff starts at its merge-base with HEAD, like a pull request. Defaults to HEAD (or MARGINALIA_BASE env var).' },
+            base: { type: 'string', description: 'Branch, tag or commit to review against, as in "against main". The diff starts at its merge-base with HEAD, like a pull request. Defaults to HEAD (or MARGINALIA_BASE env var).' },
             port: { type: 'number', description: 'Port number. Defaults to a random available port (or MARGINALIA_PORT env var).' },
             host: { type: 'string', description: 'Listen address. Defaults to 127.0.0.1 (or MARGINALIA_HOST env var).' },
             title: { type: 'string', description: "A few words naming this session's work, shown in the page and its tab: the user's choice, or yours. Kept when omitted." }
@@ -178,7 +205,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'set_title',
-        description: "Rename this session's review, as shown in the page and its tab. An empty title clears it.",
+        description: "Rename this session's review, as shown in the page and its tab, when the user asks or the work changes course. An empty title clears it.",
         inputSchema: {
           type: 'object' as const,
           properties: {
@@ -211,7 +238,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'get_url',
-        description: 'Get the URL of the marginalia review UI.',
+        description: 'Get the URLs of the running review, which commit its diff starts from, and whether comments will reach you by themselves. When the user needs a URL, give it exactly as written.',
         inputSchema: {
           type: 'object' as const,
           properties: {}
@@ -219,16 +246,38 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'show_context',
-        description: 'Show a code snippet in the marginalia UI for context. Use when the user asks to see related code, call sites, definitions, etc.',
+        description: "Show the user one file from the project, or one part of it, in a tab beside the diff, drawn as the diff draws code. They can comment on its lines. It works whether or not the file is in the diff. It shows the code as it is when you call this, so call it again after an edit. For code from several places, use draw.",
         inputSchema: {
           type: 'object' as const,
           properties: {
             file: { type: 'string', description: 'File path relative to the project root' },
-            startLine: { type: 'number', description: 'First line to show (1-based)' },
+            startLine: { type: 'number', description: 'First line to show (1-based). Omit both lines for the whole file.' },
             endLine: { type: 'number', description: 'Last line to show (1-based)' },
-            label: { type: 'string', description: 'Short description of why this snippet is relevant' }
+            label: { type: 'string', description: 'A sentence on what to look at, shown above the code' },
+            thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the code.' }
           },
-          required: ['file', 'startLine', 'endLine']
+          required: ['file']
+        }
+      },
+      {
+        name: 'drawing_guide',
+        description: 'How to write a drawing for the draw tool: its colours, ready-made styles and rules. Read it before your first drawing.',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {}
+        }
+      },
+      {
+        name: 'draw',
+        description: 'Show the user a diagram, a table, or code from several places, in a tab beside the diff, from an HTML file you have written. Read drawing_guide before your first. Drawing the same file again updates its tab, so do that to change a drawing or refresh the code in it. Returns what looks wrong in the browser, such as text that does not fit its box, or says that no browser was open to check it.',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            file: { type: 'string', description: 'Path of the HTML file. Keep it outside the project, or it becomes part of the diff.' },
+            title: { type: 'string', maxLength: 60, description: 'A few words naming the drawing, for its tab' },
+            thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the drawing. A new drawing opens in front of the user, unless the comment is on a file or a tab: then the new tab waits, so that it does not cover the thread.' }
+          },
+          required: ['file', 'title']
         }
       },
       {
@@ -241,6 +290,37 @@ export function createMcpServer(opts: McpOptions) {
       }
     ]
   }))
+
+  /** Shows a drawing, its HTML read from `file` unless given, and says how it came out. */
+  async function present({ file, title, html, thread_id }: { file: string, title: string, html?: string, thread_id?: string }): Promise<string> {
+    if (!isRunning()) return notRunning()
+    const thread = thread_id === undefined ? undefined : threads.get(thread_id)
+    if (thread_id !== undefined && !thread) return `error: this review has no thread ${thread_id}`
+    try {
+      html ??= await readFile(file, 'utf-8')
+    } catch (err) {
+      return `failed to read ${file}: ${err instanceof Error ? err.message : err}`
+    }
+    if (Buffer.byteLength(html) > MAX_DRAWING_BYTES) return `error: the drawing is over ${MAX_DRAWING_BYTES / 1024} KB`
+    let code: DrawingCode
+    try {
+      code = await readCode(getProjectDir(), html)
+    } catch (err) {
+      return `error: ${err instanceof Error ? err.message : err}`
+    }
+    // The page takes the changes in the code from its diff, which may not have an edit made just now.
+    if (Object.keys(code.refs).length) await refreshDiff()
+
+    const drawing = drawings.show(file, title, html, code)
+    const drawn = hasPage() ? drawings.drawn(drawing.version, DRAWN_TIMEOUT_MS) : undefined
+    // Opening over the diff, or over another drawing, would hide the thread the reviewer is reading.
+    broadcast({ type: 'drawing', drawing, open: !thread?.file && !thread?.drawing })
+    const linked = thread && threads.addDrawing(thread.id, {
+      from: 'assistant', text: '', at: Date.now(), name: getAgentDisplayName(mcp.getClientVersion()?.name), drawing: { id: drawing.id, title }
+    })
+    if (linked) broadcast({ type: 'thread', thread: linked })
+    return describeDrawn(title, drawn && { report: await drawn })
+  }
 
   mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
     if (req.params.name !== 'poll_comments') noteActivity()
@@ -287,24 +367,23 @@ export function createMcpServer(opts: McpOptions) {
         if (!isRunning()) {
           return { content: [{ type: 'text', text: notRunning() }] }
         }
-        return { content: [{ type: 'text', text: await withDelivery(getUrl()) }] }
+        return { content: [{ type: 'text', text: await withDelivery(`${getUrl()}\n\n${describeDiff()}`) }] }
       }
       case 'show_context': {
-        if (!isRunning()) {
-          return { content: [{ type: 'text', text: notRunning() }] }
-        }
         const parsed = parseArgs(ShowContextArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        const { file, startLine, endLine, label } = parsed.data
-        try {
-          const fullPath = join(getProjectDir(), file)
-          const content = await readFile(fullPath, 'utf-8')
-          const lines = content.split('\n').slice(startLine - 1, endLine)
-          broadcast({ type: 'context', file, startLine, endLine, label: label ?? '', lines: lines.join('\n') })
-          return { content: [{ type: 'text', text: `showed ${file}:${startLine}-${endLine} in UI` }] }
-        } catch (err) {
-          return { content: [{ type: 'text', text: `failed to read ${file}: ${err}` }] }
-        }
+        const { file, startLine, endLine, label = '', thread_id } = parsed.data
+        const part = (startLine ?? endLine) ? `:${startLine ?? 1}-${endLine ?? ''}` : ''
+        const html = `<div data-code="${escapeXmlAttribute(file + part)}">${escapeXmlText(label)}</div>`
+        // Each part has its own tab, so that a thread's link stays with the lines it was about.
+        return { content: [{ type: 'text', text: await present({ file: resolve(getProjectDir(), file) + part, title: basename(file) + part, html, thread_id }) }] }
+      }
+      case 'drawing_guide':
+        return { content: [{ type: 'text', text: await readFile(DRAWING_GUIDE, 'utf-8') }] }
+      case 'draw': {
+        const parsed = parseArgs(DrawArgs, req.params.arguments)
+        if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
+        return { content: [{ type: 'text', text: await present({ ...parsed.data, file: resolve(getProjectDir(), parsed.data.file) }) }] }
       }
       case 'poll_comments': {
         // A client polling a stopped review learns why once it has drained what's left.
@@ -351,6 +430,16 @@ export function createMcpServer(opts: McpOptions) {
       })
     }
   }
+}
+
+/** Tells the agent how its drawing came out. Without `page`, no browser has the review open. */
+function describeDrawn(title: string, page: { report: DrawingReport | undefined } | undefined): string {
+  if (!page) return `"${title}" is ready, but no browser has the review open, so it hasn't been checked. The user will see it when they open the page.`
+  if (!page.report) return `"${title}" was sent to the browser, which didn't report back, so it hasn't been checked. Its tab may be in the background.`
+  const { width, problems } = page.report
+  const shown = `"${title}" is in the browser, drawn ${width}px wide.`
+  if (!problems.length) return `${shown} The page found no problems with it.`
+  return `${shown} Fix these, then draw it again:\n${problems.map(problem => `- ${problem}`).join('\n')}`
 }
 
 function deliver(mcp: Server, content: string, meta: Record<string, string>): void {
