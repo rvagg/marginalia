@@ -1,3 +1,9 @@
+## [0.17.2](https://github.com/rvagg/marginalia/compare/v0.17.1...v0.17.2) (2026-12-28)
+
+### Bug Fixes
+
+* don't lose a comment when the waiting curl dies ([#119](https://github.com/rvagg/marginalia/issues/119)) ([acf1e53](https://github.com/rvagg/marginalia/commit/acf1e534ea47e83c13021c6cbddac5451d629ab7)), closes [#110](https://github.com/rvagg/marginalia/issues/110) [#111](https://github.com/rvagg/marginalia/issues/111)
+
 ## [0.17.1](https://github.com/rvagg/marginalia/compare/v0.17.0...v0.17.1) (2026-12-28)
 
 ### Bug Fixes
