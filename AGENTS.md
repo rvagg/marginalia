@@ -93,7 +93,7 @@ A frame loads once for each version. Diff updates, theme changes and switching t
 
 ### Base picker
 
-The page searches with `GET /api/bases?q=`, one request at a time, and holds only the results: up to 50 each of branches, tags and commits from the last 1,000, newest first. A query that names a commit in any way git understands comes first, so Enter takes what was typed. The picker closes when the diff against the chosen base arrives, and shows the error if it can't be used. `init` and `diff` messages carry `from`, the commit the diff starts at; the header shows it beside the base.
+The page searches with `GET /api/bases?q=`, one request at a time, and holds only the results: up to 50 each of branches, tags and commits from the last 1,000, newest first. A query that names a commit in any way git understands comes first, so Enter takes what was typed. A search of commit messages, such as `:/text`, becomes the hash of the commit it finds, there and in `start`: the base is looked up again for every diff, and the next commit could match too. The picker closes when the diff against the chosen base arrives, and shows the error if it can't be used. `init` and `diff` messages carry `from`, the commit the diff starts at; the header shows it beside the base.
 
 ### UI boundaries
 

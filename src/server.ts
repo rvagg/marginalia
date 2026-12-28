@@ -12,6 +12,7 @@ import { createMcpServer } from './mcp.js'
 import { broadcast as sendToTabs, createHttpServer } from './http.js'
 import { getCurrentDiff, repositoryRoot } from './diff.js'
 import { createDiffPoller, type DiffPoller } from './poller.js'
+import { settleBase } from './refs.js'
 import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
 import { DrawingBoard } from './drawings.js'
@@ -123,7 +124,8 @@ async function startReview(opts: StartOptions): Promise<string> {
   const dir = opts.dir ?? process.cwd()
   const port = opts.port ?? DEFAULT_PORT
   const host = opts.host ?? DEFAULT_HOST
-  const base = opts.base ?? DEFAULT_BASE
+  const asked = opts.base ?? DEFAULT_BASE
+  const base = asked && await settleBase(dir, asked)
 
   // A running review stays up until the new one's diff succeeds.
   const diffStartedAt = Date.now()

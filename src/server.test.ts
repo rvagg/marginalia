@@ -101,6 +101,23 @@ test('a review started in a subfolder takes paths from the root of the repositor
   }
 })
 
+test('a review started against a commit message search keeps the commit it finds', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-search-'))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim()
+  git('init', '-q')
+  git('commit', '-q', '--allow-empty', '-m', 'fix the parser')
+  const { client, call } = await connectClient()
+  try {
+    const report = await call('start', { dir, base: ':/fix' })
+    const { base } = await fetch(`${/http:\S+/.exec(report)![0]}/api/diff`).then(res => res.json()) as { base: string }
+    assert.equal(base, git('rev-parse', '--short', 'HEAD'))
+    assert.match(await call('start', { dir, base: ':/nothing' }), /base ":\/nothing" is not a commit/)
+  } finally {
+    await client.close()
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
 test('an idle review stops, says why, and starts again', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-idle-'))
   execFileSync('git', ['init', '-q'], { cwd: dir })

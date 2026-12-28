@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
-import { searchBases, type BaseMatches } from './refs.js'
+import { searchBases, settleBase, type BaseMatches } from './refs.js'
 
 const execFile = promisify(execFileCb)
 
@@ -92,6 +92,24 @@ test('searchBases resolves whatever git can read as a commit', async () => {
     await git(dir, 'branch', `x-${hash.slice(0, 8)}`)
     assert.equal((await searchBases(dir, hash.slice(0, 6))).exact, null)
     assert.equal((await searchBases(dir, hash.slice(0, 7))).exact?.label, 'add b')
+  })
+})
+
+test('a search of commit messages gives the commit it finds, not the search', async () => {
+  await withRepo(async (dir) => {
+    const first = await commit(dir, 'fix the parser')
+    await writeFile(join(dir, 'a.txt'), 'a')
+    await git(dir, 'add', 'a.txt')
+    await commit(dir, 'add a')
+
+    for (const query of [':/the parser', 'HEAD^{/^fix}']) {
+      assert.deepEqual((await searchBases(dir, query)).exact, { ref: first, label: 'fix the parser' }, query)
+      assert.equal(await settleBase(dir, query), first)
+    }
+    for (const query of [':/', ':/nothing', 'HEAD:a.txt', 'HEAD^{tree}', '^main']) {
+      assert.equal((await searchBases(dir, query)).exact, null, query)
+    }
+    for (const base of [':/nothing', 'main', 'HEAD~1']) assert.equal(await settleBase(dir, base), base)
   })
 })
 
