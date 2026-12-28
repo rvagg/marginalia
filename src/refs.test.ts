@@ -95,6 +95,24 @@ test('searchBases resolves whatever git can read as a commit', async () => {
   })
 })
 
+test('searchBases finds a branch or tag by its whole name, even one that could be a hash', async () => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'add a')
+    await git(dir, 'branch', '1234')
+    await git(dir, 'tag', 'beef')
+    await commit(dir, 'add b')
+    for (const name of ['1234-fix', 'beef-fix']) await git(dir, 'branch', name)
+
+    assert.deepEqual((await searchBases(dir, '1234')).exact, { ref: '1234', label: 'add a' })
+    assert.deepEqual((await searchBases(dir, 'beef')).exact, { ref: 'beef', label: 'add a' })
+
+    // The start of a hash isn't a name because a folder of branches has it.
+    const start = (await git(dir, 'rev-parse', 'HEAD')).slice(0, 6)
+    await git(dir, 'branch', `${start}/fix`)
+    assert.equal((await searchBases(dir, start)).exact, null)
+  })
+})
+
 test('searchBases names a branch so that git does not take a tag for it', async () => {
   await withRepo(async (dir) => {
     await commit(dir, 'add a')
