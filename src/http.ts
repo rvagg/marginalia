@@ -50,6 +50,10 @@ function linePoint(side: unknown, anchor: unknown): { side: 'left' | 'right', an
   }
 }
 
+function commitHash(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[0-9a-f]{40,64}$/.test(value) ? value : undefined
+}
+
 export interface WebState {
   clients: Set<WebSocket>
   lastDiff: string
@@ -136,6 +140,8 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 
     const staticFile = url.pathname.replace(/^\//, '')
     if (/^[\w.-]+\.(css|js)$/.test(staticFile)) {
+      // A drawing's frame has an origin of its own, where a module loads only with this.
+      res.setHeader('Access-Control-Allow-Origin', '*')
       return serveStatic(res, join(uiDir, staticFile))
     }
 
@@ -238,15 +244,15 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
       }
       const drawing = state.drawings.get(String(msg.drawing))
       if (drawing) meta.drawing = drawing.file
-      const commit = typeof msg.commit === 'string' && /^[0-9a-f]{40,64}$/.test(msg.commit) ? msg.commit : undefined
+      const commit = commitHash(msg.commit)
       const keptAt = msg.kept === true && Number.isSafeInteger(msg.kept_at) ? Number(msg.kept_at) : undefined
       let code: string | undefined
       if (end) {
         meta.line = String(end.anchor.line)
         meta.side = end.side
-        // Old-side lines number the file at this commit.
-        if (commit) meta.base = commit
-        else if (state.base !== undefined) meta.base = state.diffFrom
+        // Old-side lines number the file at this commit. A kept copy's stays the one it was compared with.
+        const base = commit ?? commitHash(msg.base) ?? (state.base === undefined ? undefined : state.diffFrom)
+        if (base !== undefined) meta.base = base
         // Its line is numbered as in code a drawing kept, not as in the working tree.
         if (msg.kept === true) meta.kept = 'true'
         if (start) {

@@ -2,6 +2,8 @@
 // the network. The page hands it the drawing and hears back what looks wrong,
 // for the agent to fix, and what the reviewer clicks on and types.
 
+import { markCommenting, pickLines } from './pick-lines.js'
+
 (() => {
   'use strict'
 
@@ -177,6 +179,13 @@
 
   const lineOf = (row) => Number(row.querySelector('.line-num2')?.textContent)
 
+  // As ui/expand.js names it: a deleted line has only an old number.
+  function nameOf(row) {
+    const line = lineOf(row)
+    const old = line ? null : Number(row.querySelector('.line-num1')?.textContent)
+    return line ? `R${line}` : old ? `L${old}` : null
+  }
+
   // The lines the agent wants looked at.
   function markRows(body, marks) {
     for (const row of rowsOf(body)) {
@@ -187,14 +196,17 @@
 
   const codeBlocks = () => [...root.querySelectorAll('.mg-code-rows')]
 
-  // A line can be in more than one piece of code.
-  function rowsAt(source, line) {
-    return codeBlocks().filter((body) => body.dataset.of === source)
-      .flatMap((body) => rowsOf(body).filter((row) => lineOf(row) === line))
+  // The rows from one to another, in each piece of code that shows the last. The first may be above it.
+  function rowsAt(source, first, last) {
+    return codeBlocks().filter((body) => body.dataset.of === source).flatMap((body) => {
+      const rows = rowsOf(body)
+      const [start, end] = [first, last].map((name) => rows.findIndex((row) => nameOf(row) === name))
+      return end === -1 ? [] : [rows.slice(Math.max(start, 0), end + 1)]
+    })
   }
 
-  function land({ source, line }) {
-    const [row] = rowsAt(source, line)
+  function land({ source, name }) {
+    const [[row] = []] = rowsAt(source, name, name)
     if (!row) return
     row.scrollIntoView({ block: 'center' })
     row.classList.add('mg-landed')
@@ -207,11 +219,15 @@
   // copy under its line. What the reviewer presses and types in a copy goes back
   // to the page, which does the same to its own and sends what that changed.
 
-  // Copy's row -> { id, html }. The agent's HTML can't pass for one.
+  // Copy's row -> { id, html, range }: range is the lines of a comment on several.
+  // The agent's HTML can't pass for one.
   const cards = new Map()
   // The copy last pressed in: a line shown twice has its comments twice.
   let pressed = null
+  // Takes away the bar beside the range of the thread under the pointer.
+  let unmark = () => {}
 
+  const numberAt = (el) => el.closest?.('.mg-code-rows .d2h-code-linenumber')
   const cardAt = (el) => cards.get(el.closest?.('.mg-comment-row'))
   const textBoxes = (id) => [...cards].filter(([, card]) => card.id === id).flatMap(([row]) => row.querySelector('textarea') ?? [])
 
@@ -223,29 +239,31 @@
     for (const comment of comments) {
       const isBox = comment.block !== undefined
       if (isBox && textBoxes(comment.id).length) continue
-      for (const line of placesFor(comment)) {
+      for (const lines of placesFor(comment)) {
+        const line = lines.at(-1)
         if (comment.bubble) addBubble(line, comment)
-        if (isBox && comment.line) line.classList.add('mg-commenting')
+        if (isBox && comment.lines) markCommenting(lines)
         if (comment.card === null) continue
         const [row, card] = [...old].find(([, { id }]) => id === comment.id) ?? [commentRow(), {}]
         old.delete(row)
-        cards.set(row, { id: comment.id, html: comment.card })
-        placeCard(row, line, comment.line === null)
+        const [first, last] = comment.lines ?? []
+        cards.set(row, { id: comment.id, html: comment.card, range: first === last ? [] : lines })
+        placeCard(row, line, comment.lines === null)
         fillCard(row, comment, card.html, typing)
       }
     }
     for (const row of old.keys()) row.remove()
+    if (old.size) unmark()
   }
 
-  // The rows a comment belongs to: for a box, one in the piece of code it was
-  // opened in, and the first row there if its own line has changed.
-  function placesFor({ source, line, block }) {
-    if (block === undefined) return rowsAt(source, line)
-    const rows = line === null
-      ? codeBlocks().filter((body) => body.dataset.of === source).map((body) => rowsOf(body)[0])
-      : rowsAt(source, line)
-    const row = rows.find((row) => codeBlocks()[block]?.contains(row)) ?? rows[0]
-    return row ? [row] : []
+  // The lines of a comment, wherever they show: for a box, only in the piece of
+  // code it was opened in, and the first line there if its own have changed.
+  function placesFor({ source, lines, block }) {
+    if (block === undefined) return rowsAt(source, ...lines)
+    const places = lines ? rowsAt(source, ...lines)
+      : codeBlocks().filter((body) => body.dataset.of === source).map((body) => rowsOf(body).slice(0, 1))
+    const place = places.find(([row]) => codeBlocks()[block]?.contains(row)) ?? places[0]
+    return place ? [place] : []
   }
 
   function addBubble(line, { id, bubble }) {
@@ -258,6 +276,8 @@
     const row = document.createElement('tr')
     row.className = 'mg-comment-row'
     row.append(document.createElement('td'), document.createElement('td'))
+    row.addEventListener('mouseenter', () => { unmark = markCommenting(cards.get(row).range, 'mg-in-range') })
+    row.addEventListener('mouseleave', () => unmark())
     return row
   }
 
@@ -361,6 +381,16 @@
   root.addEventListener('focusin', ({ target }) => post({ type: 'writing', id: (target.matches('textarea') && cardAt(target)?.id) || null }))
   root.addEventListener('focusout', () => post({ type: 'writing', id: null }))
 
+  root.addEventListener('pointerdown', (e) => {
+    const number = numberAt(e.target)
+    if (!number || !nameOf(number.closest('tr'))) return
+    const body = number.closest('.mg-code-rows')
+    pickLines(e, number, (rows) => {
+      const lines = [rows[0], rows.at(-1)].map(nameOf)
+      post({ type: 'comment', source: body.dataset.of, lines, block: codeBlocks().indexOf(body) })
+    })
+  })
+
   // --- Links to files ---
 
   // data-file holds a path, or a path and line such as src/http.ts:169.
@@ -388,14 +418,7 @@
   }
 
   function open(e) {
-    if (press(e)) return
-    const number = e.target.closest?.('.mg-code-rows .d2h-code-linenumber')
-    if (number) {
-      const line = lineOf(number.closest('tr'))
-      const body = number.closest('.mg-code-rows')
-      if (line) post({ type: 'comment', source: body.dataset.of, line, block: codeBlocks().indexOf(body) })
-      return
-    }
+    if (press(e) || numberAt(e.target)) return
     const link = e.target.closest?.('[data-file][role="link"], a[href]')
     if (!link || link.getAttribute('href')?.startsWith('#') || getSelection().type === 'Range') return
     // Followed here, a link to a site would replace the drawing.

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import type { DiffResult } from './diff.js'
 import { findCommit } from './refs.js'
 import { filePaths } from '../ui/file-paths.js'
 
@@ -43,6 +44,8 @@ export interface CodeSource {
   keptAt?: number
   /** The file's part of the diff when it was kept, or null if it had none. */
   changes?: string | null
+  /** The commit that diff started from, which has the lines it deleted. */
+  from?: string
 }
 
 /** The project's code that a drawing shows. */
@@ -136,11 +139,11 @@ export async function followCode(projectDir: string, drawn: DrawingCode): Promis
 }
 
 /** Give each copy that was just kept its file's part of the diff, so it keeps its colours too. */
-export function keepChanges({ sources }: DrawingCode, diff: string): void {
+export function keepChanges({ sources }: DrawingCode, { diff, from }: DiffResult): void {
   const copies = Object.values(sources).filter(({ keptAt, changes }) => keptAt && changes === undefined)
   if (!copies.length) return
   const changes = new Map(diff.split(/^(?=diff --git )/m).map(part => [filePaths(part).to, part]))
-  for (const copy of copies) copy.changes = changes.get(copy.file) ?? null
+  for (const copy of copies) Object.assign(copy, { changes: changes.get(copy.file) ?? null, from })
 }
 
 /** Lines that differ between two texts: where each side's start, and how many there are. */

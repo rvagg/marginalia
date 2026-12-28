@@ -82,9 +82,6 @@ svg .end { text-anchor: end; }
 /* Without a change among them, lines have the same number on both sides. */
 .mg-code-rows:not(:has(.d2h-ins, .d2h-del)) .line-num1 { display: none !important; }
 .mg-code-rows .d2h-code-linenumber { user-select: none; }
-/* A comment names a line of the file, which a deleted line isn't. */
-.mg-code-rows .d2h-code-linenumber.d2h-del { cursor: default !important; }
-.mg-code-rows .d2h-code-linenumber.d2h-del::after { display: none; }
 /* A changed line keeps its colour. */
 .mg-marked > td:not(.d2h-ins, .d2h-del) { background: var(--mg-permission-bg) !important; }
 .mg-marked > td:first-child { box-shadow: inset 3px 0 var(--mg-attention); }

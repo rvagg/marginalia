@@ -15,7 +15,8 @@ export function keptTime(keptAt) {
  * reviewer presses and types there.
  * @typedef {object} TabComment
  * @property {string} id
- * @property {number | null} line null for a box whose line has changed, which goes above the code
+ * @property {[first: string, last: string] | null} lines the names of its first and last
+ *   rows, as in ui/expand.js; null for a box whose line has changed, which goes above the code
  * @property {HTMLElement | null} card null while the thread is only a bubble
  * @property {string} [bubble] the bubble's HTML
  * @property {number} [block] for a box, the piece of code it was opened in
@@ -35,8 +36,8 @@ export function keptTime(keptAt) {
  *   the file's part of the diff, for a copy as it was when kept; null if it has none
  * @param {(source: object, range: [number, number], changes: string | null) => string} options.drawCode
  *   turns some lines of a file into HTML
- * @param {(drawing: { id: string, code: object }, source: object, line: number, block: number) => string | null} options.comment
- *   opens a box on a line of a drawing's code, or finds the one already open, and
+ * @param {(drawing: { id: string, code: object }, source: object, lines: [first: string, last: string], block: number) => string | null} options.comment
+ *   opens a box on lines of a drawing's code, or finds the one already open, and
  *   returns its id; `block` counts the pieces of code before the one clicked on
  * @param {(drawing: { id: string }, source: object) => TabComment[]} options.commentsOn the comments on a source's lines
  * @param {(id: string) => void} options.toggleThread opens or closes a thread that is minimized to a bubble
@@ -223,11 +224,11 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   const showsLine = ({ code }, source, line) =>
     Object.values(code.excerpts).some(({ source: of, range: [from, to] }) => of === source && from <= line && line <= to)
 
-  // Whether a drawing shows a line that find gives the number of, and where.
-  function lineIn(drawing, find) {
+  // Whether a drawing shows the row that find gives, and where.
+  function rowIn(drawing, find) {
     for (const [source, of] of Object.entries(drawing.code.sources)) {
-      const line = find(of)
-      if (line !== null && showsLine(drawing, source, line)) return { source, line }
+      const row = find(of)
+      if (row && showsLine(drawing, source, row.at)) return { source, name: row.name }
     }
     return null
   }
@@ -327,7 +328,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         openFile(data.file, data.line)
         break
       case 'comment':
-        if (Object.hasOwn(drawing.code.sources, data.source)) write(drawing, source, comment(drawing, drawing.code.sources[data.source], data.line, data.block))
+        if (Object.hasOwn(drawing.code.sources, data.source)) write(drawing, source, comment(drawing, drawing.code.sources[data.source], data.lines, data.block))
         break
       case 'toggle':
         toggleThread(data.id)
@@ -362,14 +363,14 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     /** Shows a drawing whose tab may be closed. */
     open,
     /**
-     * Shows a line in a drawing that has it, the one on show if it does.
-     * @param {(source: { file: string, text: string, commit?: string, keptAt?: number }) => number | null} find
-     *   the line's number in a source, if it has it
+     * Shows a row of code in a drawing that has it, the one on show if it does.
+     * @param {(source: { file: string, text: string, commit?: string, keptAt?: number }) => import('./expand.js').FileRow | null} find
+     *   the row in a source, if it has it
      */
-    showLine(find) {
+    showRow(find) {
       const all = [...drawings.values()].sort((a, b) => (b.id === shown) - (a.id === shown))
       for (const drawing of all) {
-        const found = lineIn(drawing, find)
+        const found = rowIn(drawing, find)
         if (!found) continue
         open(drawing.id)
         const landing = { type: 'land', ...found }
@@ -378,8 +379,8 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         return
       }
     },
-    /** Whether a drawing shows a line, found as for `showLine`. */
-    hasLine: (id, find) => Boolean(lineIn(drawings.get(id), find)),
+    /** Whether a drawing shows a row, found as for `showRow`. */
+    hasRow: (id, find) => Boolean(rowIn(drawings.get(id), find)),
     /** Shows the comments on code as they are, after a change to any. */
     tellComments: tellAll,
     /** Whether the reviewer is typing a comment in the drawing on show. */

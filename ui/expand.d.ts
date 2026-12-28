@@ -11,6 +11,26 @@ export interface Gap {
   steps: Step[]
 }
 
+/** A line as the diff shows it. */
+export interface FileRow {
+  /** L and its old number for a deleted line, R and its new number for any other. */
+  name: string
+  /** Its number in the old version, null for an added line. */
+  left: number | null
+  /** Its number in the new version, null for a deleted line. */
+  right: number | null
+  /** The line of the new version it shows with: its own or, for a deleted line, the one below. */
+  at: number
+  text: string
+}
+
+/** A file's rows, and line number to text for each side. */
+export interface FileRows {
+  rows: FileRow[]
+  left: Map<number, string>
+  right: Map<number, string>
+}
+
 interface CommentPoint {
   side: 'left' | 'right'
   anchor: Anchor
@@ -23,8 +43,9 @@ export interface CommentTarget extends CommentPoint {
 }
 
 export function fileLines(text: string): string[]
-export function lineTexts(lines: string[]): Map<number, string>
-export function findLine(target: CommentPoint, texts: Map<number, string>): number | null
+export function fileRows(diff: string | null, lines: string[]): FileRows
+export function findRows(target: CommentTarget, file: FileRows): FileRow[] | null
+export function textOf(rows: FileRow[]): string
 export function newBlobId(diff: string): string | null
 export function fitsDiff(diff: string, lines: string[]): boolean
 export function hiddenGaps(diff: string, total?: number | null): Gap[]
