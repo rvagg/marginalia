@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { request } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { fileURLToPath } from 'node:url'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { WebSocket } from 'ws'
 import { CommentMailbox } from './comments.js'
+import { DrawingBoard } from './drawings.js'
 import { createHttpServer, getAgentDisplayName, type WebState } from './http.js'
 import { ThreadLog } from './threads.js'
 
@@ -29,6 +31,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     seq: 0,
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
     token: 'secret',
     poll: { everyMs: 500, error: null },
     instance: 'i1',
@@ -125,6 +128,31 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     c.ws.send(JSON.stringify({ type: 'general', text: 'Still here', client_id: 'c4' }))
     await c.next('ack')
     assert.equal(activity, beforePing + 2)
+
+    const drawing = state.drawings.show('/tmp/path.html', 'Path', '<p>Hi</p>')
+    const d = await connect()
+    assert.deepEqual(d.init.drawings, [drawing])
+    d.ws.send(JSON.stringify({ type: 'general', text: 'Move this', drawing: drawing.id }))
+    assert.deepEqual((await d.next('thread')).thread.drawing, { id: drawing.id, title: 'Path' })
+    const onDrawing: Record<string, string> | undefined = published.at(-1)
+    assert.equal(onDrawing?.drawing, '/tmp/path.html')
+    const called = { line: 7, text: 'call()', before: [], after: [] }
+    d.ws.send(JSON.stringify({ type: 'comment', file: 'src/other.ts', line: 7, side: 'right', anchor: called, text: 'Why here?', drawing: drawing.id }))
+    const onCode = (await d.next('thread')).thread
+    assert.deepEqual([onCode.file, onCode.anchor], ['src/other.ts', called])
+    const { thread_id, ...meta }: Record<string, string> = published.at(-1) ?? {}
+    assert.equal(thread_id, onCode.id)
+    assert.deepEqual(meta, { type: 'inline', file: 'src/other.ts', line: '7', side: 'right', code: 'call()', drawing: '/tmp/path.html' })
+
+    const drawn = state.drawings.drawn(drawing.version, 5000)
+    d.ws.send(JSON.stringify({ type: 'drawing_report', version: drawing.version, width: 800, problems: Array(50).fill('x'.repeat(1000)) }))
+    assert.deepEqual(await drawn, { width: 800, problems: Array(12).fill('x'.repeat(300)) })
+
+    for (const closed of [true, false]) {
+      d.ws.send(JSON.stringify({ type: 'close_drawing', id: drawing.id, closed }))
+      assert.deepEqual(await b.next('drawing_closed'), { type: 'drawing_closed', id: drawing.id, closed })
+      assert.equal(state.drawings.get(drawing.id)?.closed, closed)
+    }
   } finally {
     for (const ws of sockets) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))
@@ -140,6 +168,7 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     seq: 0,
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
     token: 'secret-token-1234',
     poll: { everyMs: 500, error: null },
     instance: 'i1',
@@ -220,6 +249,7 @@ test('a waiting request is held until a comment arrives, and forgotten if it is 
     seq: 0,
     mailbox,
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
     token: 'secret-token-1234',
     poll: { everyMs: 500, error: null },
     instance: 'i1',
@@ -246,6 +276,23 @@ test('a waiting request is held until a comment arrives, and forgotten if it is 
     await until(() => mailbox.waiting)
     mailbox.add({ content: 'look here', meta: { thread_id: 't_1' } })
     assert.match(await held, /^<channel [^>]*thread_id="t_1"[^>]*>\nlook here\n<\/channel>\n\n.*run the same command again/)
+  } finally {
+    await new Promise<void>(resolve => http.close(() => resolve()))
+  }
+})
+
+test('a drawing is served sealed off from the review page', async () => {
+  const state = { drawings: new DrawingBoard(), clients: new Set(), token: 'secret' } as unknown as WebState
+  const http = createHttpServer(fileURLToPath(new URL('../ui', import.meta.url)), state, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {}, async () => {})
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
+  try {
+    const { port } = http.address() as AddressInfo
+    const policy = async (path: string) => (await fetch(`http://127.0.0.1:${port}${path}`)).headers.get('content-security-policy') ?? ''
+    const drawing = await policy('/drawing')
+    assert.match(drawing, /^sandbox allow-scripts; default-src 'none';/)
+    assert.match(drawing, /script-src 'self';/)
+    assert.doesNotMatch(drawing, /connect-src|allow-same-origin/)
+    assert.match(await policy('/'), /script-src 'self';/)
   } finally {
     await new Promise<void>(resolve => http.close(() => resolve()))
   }

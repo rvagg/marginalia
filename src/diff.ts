@@ -88,6 +88,12 @@ export async function readNewVersion(projectDir: string, diff: string, blobId: s
   return stdout
 }
 
+/** The top of the repository, where the paths in its diff start. */
+export async function repositoryRoot(dir: string): Promise<string> {
+  const { stdout } = await execFile('git', ['rev-parse', '--show-toplevel'], { cwd: dir })
+  return stdout.replace(/\n$/, '')
+}
+
 async function defaultBase(opts: { cwd: string }): Promise<string> {
   try {
     const { stdout } = await execFile('git', ['rev-parse', 'HEAD'], opts)

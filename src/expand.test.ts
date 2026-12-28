@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createAnchor } from '../ui/anchor.js'
-import { commentRanges, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type LineRange } from '../ui/expand.js'
+import { commentRanges, cutDiff, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type LineRange } from '../ui/expand.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'marginalia-expand-'))
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
@@ -192,4 +192,29 @@ test('content the hunks were not made from is refused', () => {
   assert.ok(!fitsDiff(diff, []))
   assert.match(newBlobId(diff) ?? '', /^[0-9a-f]{40}$/)
   assert.equal(newBlobId('diff --git a/x b/y\nsimilarity index 100%\nrename from x\nrename to y\n'), null)
+})
+
+test('a cut keeps the changes among the lines asked for, and no others', () => {
+  const before = numbered(60)
+  const now = edit(before, 10, 30).toSpliced(39, 1)
+  const lines = fileLines(text(now))
+  const diff = gitDiff(text(before), text(now))
+  const rows = (cut: string) => cut.split('\n').slice(cut.split('\n').findIndex(line => line.startsWith('@@')), -1)
+
+  assert.deepEqual(rows(cutDiff(diff, 'a', lines, [29, 31])),
+    ['@@ -29,3 +29,3 @@', ' line 29', '-line 30', '+line 30 edited', ' line 31'])
+  assert.deepEqual(rows(cutDiff(diff, 'a', lines, [50, 51])), ['@@ -51,2 +50,2 @@', ' line 51', ' line 52'])
+  // Line 40 is gone: it shows with the line below it, not the one above.
+  assert.deepEqual(rows(cutDiff(diff, 'a', lines, [40, 40])), ['@@ -40,2 +40,1 @@', '-line 40', ' line 41'])
+  assert.deepEqual(rows(cutDiff(diff, 'a', lines, [39, 39])), ['@@ -39,1 +39,1 @@', ' line 39'])
+
+  const shorter = before.slice(0, 58)
+  assert.deepEqual(rows(cutDiff(gitDiff(text(before), text(shorter)), 'a', fileLines(text(shorter)), [58, 58])),
+    ['@@ -58,3 +58,1 @@', ' line 58', '-line 59', '-line 60'])
+
+  // Without a diff, or with one the file has moved on from, every line is context.
+  for (const other of [null, diff]) {
+    const text = other ? edit(now, 11) : now
+    assert.deepEqual(rows(cutDiff(other, 'a', text, [9, 11])), ['@@ -9,3 +9,3 @@', ' line 9', ' line 10 edited', ` ${text[10]}`])
+  }
 })

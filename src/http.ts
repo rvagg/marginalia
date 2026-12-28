@@ -5,6 +5,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
+import type { DrawingBoard } from './drawings.js'
 import { searchBases } from './refs.js'
 import { vendorFile } from './vendor.js'
 import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
@@ -30,6 +31,9 @@ const MAX_COMMENT_BYTES = 64 * 1024
 // largest diff served; a frame beyond this closes the connection.
 const MAX_FRAME_BYTES = MAX_DIFF_BYTES + 1024 * 1024
 const MAX_RECEIVED = 1000
+// A drawing's report quotes it, and goes to the agent.
+const MAX_PROBLEMS = 12
+const MAX_PROBLEM_LENGTH = 300
 
 interface Anchor { line: number, text: string, before: string[], after: string[] }
 
@@ -54,6 +58,7 @@ export interface WebState {
   seq: number
   mailbox: CommentMailbox
   threads: ThreadLog
+  drawings: DrawingBoard
   // Grants browsers on other machines access; see access.ts.
   token: string
   poll: PollStatus
@@ -82,7 +87,21 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'"
 ].join('; ')
 
-async function serveStatic(res: ServerResponse, filePath: string): Promise<void> {
+// A drawing is a page the agent wrote, and may quote code from anywhere. Only
+// marginalia's own script runs in it, and in an origin of its own, it can't
+// reach the review page, its storage or the network.
+const DRAWING_SECURITY_POLICY = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  'img-src data:',
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'"
+].join('; ')
+
+async function serveStatic(res: ServerResponse, filePath: string, policy = CONTENT_SECURITY_POLICY): Promise<void> {
   try {
     const content = await readFile(filePath)
     const ext = filePath.substring(filePath.lastIndexOf('.'))
@@ -90,7 +109,7 @@ async function serveStatic(res: ServerResponse, filePath: string): Promise<void>
       'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
       'Cache-Control': 'no-cache',
       'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': CONTENT_SECURITY_POLICY
+      'Content-Security-Policy': policy
     })
     res.end(content)
   } catch {
@@ -105,6 +124,10 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 
     if (url.pathname === '/') {
       return serveStatic(res, join(uiDir, 'index.html'))
+    }
+
+    if (url.pathname === '/drawing') {
+      return serveStatic(res, join(uiDir, 'drawing.html'), DRAWING_SECURITY_POLICY)
     }
 
     const vendor = url.pathname.startsWith('/vendor/') && vendorFile(url.pathname.slice('/vendor/'.length))
@@ -181,11 +204,16 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 }
 
 
-function sendThread(state: WebState, thread: Thread): void {
-  const data = JSON.stringify({ type: 'thread', thread })
+/** Sends a message to every tab. */
+export function broadcast(state: WebState, msg: Record<string, unknown>): void {
+  const data = JSON.stringify(msg)
   for (const client of state.clients) {
     if (client.readyState === client.OPEN) client.send(data)
   }
+}
+
+function sendThread(state: WebState, thread: Thread): void {
+  broadcast(state, { type: 'thread', thread })
 }
 
 export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
@@ -204,6 +232,8 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
         file: String(msg.file),
         thread_id: threadId
       }
+      const drawing = state.drawings.get(String(msg.drawing))
+      if (drawing) meta.drawing = drawing.file
       let code: string | undefined
       if (end) {
         meta.line = String(end.anchor.line)
@@ -238,7 +268,9 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
     case 'general': {
       const threadId = `t_${++state.seq}`
       const meta: Record<string, string> = { type: 'general', thread_id: threadId }
-      const thread = state.threads.open({ id: threadId, file: null }, String(msg.text))
+      const drawing = state.drawings.get(String(msg.drawing))
+      if (drawing) meta.drawing = drawing.file
+      const thread = state.threads.open({ id: threadId, file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) }, String(msg.text))
       publishComment(String(msg.text), meta)
       sendThread(state, thread)
       break
@@ -291,6 +323,20 @@ function handleWebSocketMessage(
       if (thread) sendThread(state, thread)
       break
     }
+    case 'drawing_report': {
+      const problems = Array.isArray(msg.problems) ? msg.problems : []
+      state.drawings.report(Number(msg.version), {
+        width: Number(msg.width),
+        problems: problems.slice(0, MAX_PROBLEMS).map(problem => String(problem).slice(0, MAX_PROBLEM_LENGTH))
+      })
+      break
+    }
+    case 'close_drawing': {
+      state.noteActivity()
+      const drawing = state.drawings.setClosed(String(msg.id), msg.closed === true)
+      if (drawing) broadcast(state, { type: 'drawing_closed', id: drawing.id, closed: drawing.closed })
+      break
+    }
     case 'set_base': {
       state.noteActivity()
       const base = typeof msg.base === 'string' && msg.base.trim() ? msg.base.trim() : undefined
@@ -329,7 +375,7 @@ function handleWebSocketConnection(
   state.clients.add(ws)
   state.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), drawings: state.drawings.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }

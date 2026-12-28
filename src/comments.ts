@@ -5,14 +5,14 @@ export interface PendingComment {
   meta: Record<string, string>
 }
 
-function escapeXmlText(value: string): string {
+export function escapeXmlText(value: string): string {
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
 }
 
-function escapeXmlAttribute(value: string): string {
+export function escapeXmlAttribute(value: string): string {
   return escapeXmlText(value).replaceAll('"', '&quot;')
 }
 

@@ -27,3 +27,16 @@ test('ThreadLog ignores unknown threads', () => {
   assert.equal(log.setResolved('t_9', true), undefined)
   assert.deepEqual(log.list(), [])
 })
+
+test('ThreadLog links a drawing once for each time the reviewer writes', () => {
+  const log = new ThreadLog()
+  const link = (id: string, at: number) => log.addDrawing('t_1', { from: 'assistant', text: '', at, drawing: { id, title: id } })
+  log.open({ id: 't_1', file: 'a.js' }, 'Draw it?', 1)
+  assert.equal(link('d_1', 2)?.messages.length, 2)
+  log.add('t_1', { from: 'assistant', text: 'Drawn.', at: 3 })
+  assert.equal(link('d_1', 4), undefined)
+  assert.equal(link('d_2', 5)?.messages.length, 4)
+  log.add('t_1', { from: 'user', text: 'Add the cache', at: 6 })
+  assert.equal(link('d_1', 7)?.messages.length, 6)
+  assert.equal(log.addDrawing('t_9', { from: 'assistant', text: '', at: 8, drawing: { id: 'd_1', title: 'x' } }), undefined)
+})

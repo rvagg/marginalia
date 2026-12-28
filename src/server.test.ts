@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -66,20 +66,45 @@ test('closing stdin is logged and exits cleanly', async () => {
   assert.match(stderr(), /marginalia: exiting: parent closed stdin\n/)
 })
 
-test('an idle review stops, says why, and starts again', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'marginalia-idle-'))
-  execFileSync('git', ['init', '-q'], { cwd: dir })
-  const client = new Client({ name: 'idle-test', version: '1' })
+// An agent client of a real server process.
+async function connectClient(settings: Record<string, string> = {}) {
+  const client = new Client({ name: 'test', version: '1' })
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL('./server.js', import.meta.url))],
-    env: { ...process.env, MARGINALIA_IDLE_STOP: '1s', MARGINALIA_PORT: '0', MARGINALIA_HOST: '127.0.0.1' } as Record<string, string>,
+    env: { ...process.env, MARGINALIA_PORT: '0', MARGINALIA_HOST: '127.0.0.1', ...settings } as Record<string, string>,
     stderr: 'ignore'
   }))
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = CallToolResultSchema.parse(await client.callTool({ name, arguments: args }))
     return result.content[0]?.type === 'text' ? result.content[0].text : ''
   }
+  return { client, call }
+}
+
+test('a review started in a subfolder takes paths from the root of the repository, as its diff does', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-root-'))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  await mkdir(join(dir, 'packages/a'), { recursive: true })
+  await writeFile(join(dir, 'packages/a/file.ts'), 'one\n')
+  const { client, call } = await connectClient()
+  try {
+    const report = await call('start', { dir: join(dir, 'packages/a') })
+    const { diff, projectDir } = await fetch(`${/http:\S+/.exec(report)![0]}/api/diff`).then(res => res.json()) as { diff: string, projectDir: string }
+    assert.equal(await realpath(projectDir), await realpath(dir))
+    assert.match(diff, /^\+\+\+ b\/packages\/a\/file\.ts$/m)
+    assert.match(await call('show_context', { file: 'packages/a/file.ts' }), /^"file\.ts" is ready/)
+    assert.match(await call('show_context', { file: 'file.ts' }), /can't read it \(ENOENT\)/)
+  } finally {
+    await client.close()
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('an idle review stops, says why, and starts again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-idle-'))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  const { client, call } = await connectClient({ MARGINALIA_IDLE_STOP: '1s' })
   // Collects a page's messages until its socket closes.
   const openPage = async (startReport: string) => {
     const [, url] = /^marginalia started at (\S+)/.exec(startReport)!

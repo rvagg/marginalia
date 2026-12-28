@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { CallToolResultSchema, ResourceUpdatedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
+import { DrawingBoard, type Drawing } from './drawings.js'
 import { createMcpServer } from './mcp.js'
 import { ThreadLog } from './threads.js'
 
@@ -24,8 +28,12 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
+    refreshDiff: async () => {},
+    describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
+    hasPage: () => false,
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
@@ -94,8 +102,12 @@ test('poll_comments remains a draining fallback', async () => {
     getUrl: () => '',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
+    refreshDiff: async () => {},
+    describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
+    hasPage: () => false,
     version: 'test',
     startServer: async () => '',
     stopServer: async () => {},
@@ -156,8 +168,12 @@ test('once a command has waited, comments go to it and not to a channel as well'
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => 'http://127.0.0.1:3456',
     getProjectDir: () => '.',
+    refreshDiff: async () => {},
+    describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
+    hasPage: () => false,
     version: 'test',
     startServer: async () => '',
     stopServer: async () => {},
@@ -201,8 +217,12 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
+    refreshDiff: async () => {},
+    describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads,
+    drawings: new DrawingBoard(),
+    hasPage: () => false,
     version: 'test',
     startServer: async () => 'http://127.0.0.1:3456',
     stopServer: async () => {},
@@ -244,8 +264,12 @@ test('start passes a title, and set_title renames without a running review', asy
     getUrl: () => '',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
+    refreshDiff: async () => {},
+    describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
+    drawings: new DrawingBoard(),
+    hasPage: () => false,
     version: 'test',
     startServer: async (opts) => { starts.push(opts); return 'http://127.0.0.1:3456' },
     stopServer: async () => {},
@@ -270,5 +294,97 @@ test('start passes a title, and set_title renames without a running review', asy
   } finally {
     await client.close()
     await server.close()
+  }
+})
+
+test('draw shows a file, reports what the page found and links it from the thread', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-draw-'))
+  const drawings = new DrawingBoard()
+  const threads = new ThreadLog()
+  threads.open({ id: 't_1', file: 'a.js' }, 'How?', 1)
+  threads.open({ id: 't_2', file: null }, 'Draw it all', 1)
+  const broadcasts: Array<Record<string, any>> = []
+  let problems: string[] = []
+  let page = false
+  let running = true
+  const { server } = createMcpServer({
+    broadcast: message => {
+      broadcasts.push(message)
+      if (message.type === 'drawing') drawings.report((message.drawing as Drawing).version, { width: 800, problems })
+    },
+    getUrl: () => 'http://127.0.0.1:3456',
+    getLocalUrl: () => undefined,
+    getProjectDir: () => dir,
+    refreshDiff: async () => { broadcasts.push({ type: 'refreshed' }) },
+    describeDiff: () => 'The diff compares this with that.',
+    mailbox: new CommentMailbox(),
+    threads,
+    drawings,
+    hasPage: () => page,
+    version: 'test',
+    startServer: async () => 'http://127.0.0.1:3456',
+    stopServer: async () => {},
+    setTitle: () => {},
+    noteActivity: () => {},
+    notRunning: () => 'marginalia is not running',
+    isRunning: () => running
+  })
+  const client = new Client({ name: 'Claude Code', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  const call = async (name: string, args = {}) => {
+    const [content] = CallToolResultSchema.parse(await client.callTool({ name, arguments: args })).content
+    return content?.type === 'text' ? content.text : ''
+  }
+
+  try {
+    await writeFile(join(dir, 'path.html'), '<p>Hi</p>')
+    assert.match(await call('draw', { file: 'path.html', title: 'Path' }), /no browser has the review open/)
+    assert.deepEqual([broadcasts[0]?.drawing.html, broadcasts[0]?.open], ['<p>Hi</p>', true])
+
+    page = true
+    problems = ['Nothing was drawn.']
+    assert.equal(await call('draw', { file: join(dir, 'path.html'), title: 'Path' }), '"Path" is in the browser, drawn 800px wide. Fix these, then draw it again:\n- Nothing was drawn.')
+    problems = []
+    assert.match(await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_1' }), /found no problems/)
+    assert.equal(drawings.list().length, 1)
+    assert.equal(broadcasts.at(-2)?.open, false)
+    assert.deepEqual(threads.get('t_1')?.messages.at(-1)?.drawing, { id: 'd_1', title: 'Path' })
+    threads.open({ id: 't_3', file: null, drawing: { id: 'd_1', title: 'Path' } }, 'And this box?', 1)
+    await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_3' })
+    assert.equal(broadcasts.at(-2)?.open, false)
+    await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_2' })
+    assert.equal(broadcasts.at(-2)?.open, true)
+
+    await writeFile(join(dir, 'a.js'), 'one\ntwo\nthree\n')
+    assert.match(await call('show_context', { file: 'a.js', startLine: 2, label: 'See <this> & "that"', thread_id: 't_1' }), /"a\.js:2-" is in the browser/)
+    const shown = drawings.list().at(-1)
+    assert.equal(shown?.html, '<div data-code="a.js:2-">See &lt;this&gt; &amp; "that"</div>')
+    assert.deepEqual(shown?.code, { refs: { 'a.js:2-': { file: 'a.js', from: 2, to: 3 } }, files: { 'a.js': 'one\ntwo\nthree\n' } })
+    assert.deepEqual(threads.get('t_1')?.messages.at(-1)?.drawing, { id: shown?.id, title: 'a.js:2-' })
+    await call('show_context', { file: 'a.js', endLine: 1 })
+    await call('show_context', { file: 'a.js' })
+    await call('show_context', { file: 'a.js', startLine: 2 })
+    assert.deepEqual(drawings.list().slice(1).map(({ title }) => title), ['a.js:2-', 'a.js:1-1', 'a.js'])
+    // Only a drawing with code needs the diff to be up to date.
+    assert.deepEqual(broadcasts.slice(-2).map(({ type }) => type), ['refreshed', 'drawing'])
+    assert.equal(broadcasts.filter(({ type }) => type === 'refreshed').length, 4)
+
+    const sent = broadcasts.length
+    assert.match(await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_9' }), /no thread t_9/)
+    assert.match(await call('draw', { file: 'gone.html', title: 'Gone' }), /^failed to read .*gone\.html/)
+    assert.match(await call('show_context', { file: '../x' }), /^error: .*a file in the project/)
+    assert.match(await call('draw', { file: 'path.html', title: 'x'.repeat(61) }), /^error:/)
+    await writeFile(join(dir, 'big.html'), 'x'.repeat(512 * 1024 + 1))
+    assert.equal(await call('draw', { file: 'big.html', title: 'Big' }), 'error: the drawing is over 512 KB')
+    running = false
+    assert.equal(await call('draw', { file: 'path.html', title: 'Path' }), 'marginalia is not running')
+    assert.equal(broadcasts.length, sent)
+    assert.match(await call('drawing_guide'), /^# Drawings in marginalia/)
+  } finally {
+    await client.close()
+    await server.close()
+    await rm(dir, { recursive: true })
   }
 })

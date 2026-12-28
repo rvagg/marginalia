@@ -1,0 +1,71 @@
+import type { DrawingCode } from './code.js'
+
+export interface Drawing {
+  id: string
+  title: string
+  /** Where the agent keeps it. Drawing the same file again updates the drawing. */
+  file: string
+  html: string
+  code: DrawingCode
+  /** Unique across the review's drawings, and higher for a later one. */
+  version: number
+  /** Whether the reviewer closed its tab. A thread that links to it can open it again. */
+  closed: boolean
+}
+
+/** What a page found when it drew a version. */
+export interface DrawingReport {
+  /** The width it was drawn at, in CSS pixels. */
+  width: number
+  problems: string[]
+}
+
+/** Every drawing the agent has made in this review. */
+export class DrawingBoard {
+  #drawings = new Map<string, Drawing>()
+  #lastId = 0
+  #lastVersion = 0
+  #waits = new Map<number, (report: DrawingReport) => void>()
+
+  show(file: string, title: string, html: string, code: DrawingCode = { refs: {}, files: {} }): Drawing {
+    const shown = this.list().find(drawing => drawing.file === file)
+    const drawing = { id: shown?.id ?? `d_${++this.#lastId}`, title, file, html, code, version: ++this.#lastVersion, closed: false }
+    this.#drawings.set(drawing.id, drawing)
+    return drawing
+  }
+
+  /** Wait for the first page to report on a version. Undefined if none does in time. */
+  drawn(version: number, timeoutMs: number): Promise<DrawingReport | undefined> {
+    return new Promise(resolve => {
+      const finish = (report?: DrawingReport) => {
+        clearTimeout(timer)
+        this.#waits.delete(version)
+        resolve(report)
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      this.#waits.set(version, finish)
+    })
+  }
+
+  report(version: number, report: DrawingReport): void {
+    this.#waits.get(version)?.(report)
+  }
+
+  get(id: string): Drawing | undefined {
+    return this.#drawings.get(id)
+  }
+
+  setClosed(id: string, closed: boolean): Drawing | undefined {
+    const drawing = this.#drawings.get(id)
+    if (drawing) drawing.closed = closed
+    return drawing
+  }
+
+  list(): Drawing[] {
+    return [...this.#drawings.values()]
+  }
+
+  clear(): void {
+    this.#drawings.clear()
+  }
+}

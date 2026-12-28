@@ -242,3 +242,45 @@ test('without a browser the poller checks at the fastest pace, and kick polls at
   await waitFor(() => calls() === 2, 30)
   poller.stop()
 })
+
+test('refresh waits for a poll that starts after it', async () => {
+  let file = 'old'
+  let last = { diff: '', from: '' }
+  const poller = createDiffPoller({
+    intervalMs: 5,
+    getProjectDir: () => '.',
+    getBase: () => undefined,
+    getCurrentDiff: async () => {
+      const diff = file
+      await delay(20)
+      return { diff, from: '' }
+    },
+    getLastDiff: () => last,
+    setLastDiff: result => { last = result },
+    hasClients: () => true,
+    broadcast: () => {}
+  })
+  poller.start()
+  // A poll is under way, and has read the file already.
+  await delay(15)
+  file = 'edited'
+  await poller.refresh(1000)
+  assert.equal(last.diff, 'edited')
+
+  file = 'edited again'
+  await poller.refresh(1)
+  assert.equal(last.diff, 'edited', 'gives up on a slow diff')
+
+  const pending = poller.refresh(1000)
+  poller.stop()
+  await pending
+  await poller.refresh(1000)
+})
+
+test('refresh does not wait for a browser', async () => {
+  const { poller, calls } = pacedPoller({ costMs: () => 0, hasClients: () => false })
+  poller.start()
+  await poller.refresh(1000)
+  poller.stop()
+  assert.equal(calls(), 0)
+})

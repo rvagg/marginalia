@@ -11,6 +11,8 @@ export interface DiffPoller {
   stop: () => void
   /** Poll now at the fastest pace, for a change the reviewer is waiting on. */
   kick: () => void
+  /** Poll now, and wait for the diff to include every edit made before the call, or for `timeoutMs`. */
+  refresh: (timeoutMs: number) => Promise<void>
 }
 
 export interface DiffPollerOptions {
@@ -49,6 +51,8 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
   let running = false
   let kicked = false
   let stopped = true
+  // Called when the next poll to start has finished.
+  let waiting: (() => void)[] = []
   let everyMs = opts.intervalMs
   let status: PollStatus = { everyMs, error: null }
 
@@ -71,9 +75,12 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
   async function tick(): Promise<void> {
     timer = null
     if (stopped || running) return
+    const served = waiting
+    waiting = []
 
     // Looking for a browser costs nothing, so a newly opened page waits only the fastest pace.
     if (!opts.hasClients()) {
+      for (const resolve of served) resolve()
       schedule(opts.intervalMs)
       return
     }
@@ -104,6 +111,7 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
         report({ everyMs, error }, elapsed)
       }
       schedule(kicked ? 0 : everyMs)
+      for (const resolve of served) resolve()
     }
   }
 
@@ -111,6 +119,13 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
     if (stopped) return
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => { void tick() }, delayMs)
+  }
+
+  function kick(): void {
+    if (stopped) return
+    everyMs = opts.intervalMs
+    if (running) kicked = true
+    else schedule(0)
   }
 
   return {
@@ -125,12 +140,19 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
         clearTimeout(timer)
         timer = null
       }
+      for (const resolve of waiting.splice(0)) resolve()
     },
-    kick() {
-      if (stopped) return
-      everyMs = opts.intervalMs
-      if (running) kicked = true
-      else schedule(0)
+    kick,
+    refresh(timeoutMs) {
+      if (stopped) return Promise.resolve()
+      return new Promise(resolve => {
+        const timer = setTimeout(resolve, timeoutMs)
+        waiting.push(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+        kick()
+      })
     }
   }
 }
