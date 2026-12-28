@@ -1,3 +1,9 @@
+## [0.17.1](https://github.com/rvagg/marginalia/compare/v0.17.0...v0.17.1) (2026-12-28)
+
+### Bug Fixes
+
+* let a short hex name match its own branch or tag ([#118](https://github.com/rvagg/marginalia/issues/118)) ([f8abea8](https://github.com/rvagg/marginalia/commit/f8abea8395eb306e80588ae70d7e0f18329c9c5a)), closes [#117](https://github.com/rvagg/marginalia/issues/117)
+
 ## [0.17.0](https://github.com/rvagg/marginalia/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 ### Features
