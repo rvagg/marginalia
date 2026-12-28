@@ -1,3 +1,9 @@
+## [0.21.0](https://github.com/rvagg/marginalia/compare/v0.20.0...v0.21.0) (2026-12-28)
+
+### Features
+
+* let the agent start threads ([#125](https://github.com/rvagg/marginalia/issues/125)) ([e060498](https://github.com/rvagg/marginalia/commit/e0604988b24eea93735c273ac9958ddec83f14cf)), closes [#116](https://github.com/rvagg/marginalia/issues/116)
+
 ## [0.20.0](https://github.com/rvagg/marginalia/compare/v0.19.0...v0.20.0) (2026-12-28)
 
 ### Features
