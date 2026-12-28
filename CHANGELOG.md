@@ -1,3 +1,9 @@
+## [0.17.3](https://github.com/rvagg/marginalia/compare/v0.17.2...v0.17.3) (2026-12-28)
+
+### Bug Fixes
+
+* let :/text find a base by commit message ([#120](https://github.com/rvagg/marginalia/issues/120)) ([b441f2d](https://github.com/rvagg/marginalia/commit/b441f2dbaaacca9dc289020ebb85a5f0863b9f8e))
+
 ## [0.17.2](https://github.com/rvagg/marginalia/compare/v0.17.1...v0.17.2) (2026-12-28)
 
 ### Bug Fixes
