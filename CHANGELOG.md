@@ -1,3 +1,9 @@
+## [0.19.0](https://github.com/rvagg/marginalia/compare/v0.18.0...v0.19.0) (2026-12-28)
+
+### Features
+
+* comment under the line in tabs ([#123](https://github.com/rvagg/marginalia/issues/123)) ([3d53c25](https://github.com/rvagg/marginalia/commit/3d53c25ba995cfaf9f36a683e654317d058b043b)), closes [#114](https://github.com/rvagg/marginalia/issues/114)
+
 ## [0.18.0](https://github.com/rvagg/marginalia/compare/v0.17.3...v0.18.0) (2026-12-28)
 
 ### Features
