@@ -144,6 +144,17 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal(thread_id, onCode.id)
     assert.deepEqual(meta, { type: 'inline', file: 'src/other.ts', line: '7', side: 'right', code: 'call()', drawing: '/tmp/path.html' })
 
+    const commit = 'c0ffee'.repeat(7).slice(0, 40)
+    d.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 7, side: 'left', anchor: called, text: 'And then?', drawing: drawing.id, commit }))
+    assert.equal((await d.next('thread')).thread.commit, commit)
+    const onCommit: Record<string, string> = published.at(-1) ?? {}
+    assert.deepEqual([onCommit.side, onCommit.base], ['left', commit])
+    d.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 7, side: 'right', anchor: called, text: 'Before?', drawing: drawing.id, commit: '--all', kept: true, kept_at: 1700000000000 }))
+    const keptThread = (await d.next('thread')).thread
+    assert.deepEqual([keptThread.commit, keptThread.keptAt], [undefined, 1700000000000])
+    const onKept: Record<string, string> = published.at(-1) ?? {}
+    assert.deepEqual([onKept.kept, onKept.base], ['true', undefined])
+
     const drawn = state.drawings.drawn(drawing.version, 5000)
     d.ws.send(JSON.stringify({ type: 'drawing_report', version: drawing.version, width: 800, problems: Array(50).fill('x'.repeat(1000)) }))
     assert.deepEqual(await drawn, { width: 800, problems: Array(12).fill('x'.repeat(300)) })

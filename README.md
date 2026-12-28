@@ -174,7 +174,13 @@ Ask for a picture when it would explain more than prose:
 
 > "show me everywhere we call this from"
 
-The agent draws it in a tab beside the diff, in marginalia's own style. Files named in a drawing link to their place in the diff. It can include code from anywhere in the project, whether or not it's in the diff, with the lines that matter highlighted and a note on each piece; you can comment on its lines as you would in the diff. The Comment button starts a conversation about the tab on show, which stays under the drawing. When the agent draws an answer to a comment, the thread links to it. Closing a tab only puts the drawing away: open it again from the thread's link, or from the list of closed drawings in the header. Drawings last until the review ends.
+> "keep this function up beside your new version while you refactor it"
+
+The agent draws it in a tab beside the diff, in marginalia's own style. Files named in a drawing link to their place in the diff. It can include code from anywhere in the project, whether or not it's in the diff, with the lines that matter highlighted and a note on each piece; you can comment on its lines as you would in the diff. The Comment button starts a conversation about the tab on show, which stays under the drawing. When the agent draws an answer to a comment, the thread links to it.
+
+Code in a tab follows edits, as the diff does. The agent can also show it as it was in a commit, tag or branch, or keep it as it is now, uncommitted changes included, to compare with later.
+
+Closing a tab only puts the drawing away: open it again from the thread's link, or from the list of closed drawings in the header. Drawings last until the review ends.
 
 A drawing is sealed off from the review page. It can't run scripts, or load anything from other sites.
 

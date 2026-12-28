@@ -329,13 +329,6 @@ body { display: flex; flex-direction: column; }
 .mg-thread-body { border-top: 1px solid var(--mg-border); }
 .mg-thread-collapsed .mg-thread-body, .mg-thread-collapsed .mg-thread-footer { display: none; }
 
-.mg-label {
-  display: inline-block;
-  margin-left: 4px; padding: 0 7px;
-  font-size: 12px; font-weight: 500; line-height: 18px;
-  border: 1px solid var(--mg-border); border-radius: 2em;
-  color: var(--mg-text-muted);
-}
 .mg-label-outdated { color: var(--mg-attention); border-color: var(--mg-attention); }
 
 .mg-thread-code {

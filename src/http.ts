@@ -238,12 +238,17 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
       }
       const drawing = state.drawings.get(String(msg.drawing))
       if (drawing) meta.drawing = drawing.file
+      const commit = typeof msg.commit === 'string' && /^[0-9a-f]{40,64}$/.test(msg.commit) ? msg.commit : undefined
+      const keptAt = msg.kept === true && Number.isSafeInteger(msg.kept_at) ? Number(msg.kept_at) : undefined
       let code: string | undefined
       if (end) {
         meta.line = String(end.anchor.line)
         meta.side = end.side
         // Old-side lines number the file at this commit.
-        if (state.base !== undefined) meta.base = state.diffFrom
+        if (commit) meta.base = commit
+        else if (state.base !== undefined) meta.base = state.diffFrom
+        // Its line is numbered as in code a drawing kept, not as in the working tree.
+        if (msg.kept === true) meta.kept = 'true'
         if (start) {
           meta.start_line = String(start.anchor.line)
           meta.start_side = start.side
@@ -254,7 +259,7 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
       const thread = state.threads.open({
         id: threadId,
         file: String(msg.file),
-        ...(end && { side: end.side, anchor: end.anchor }),
+        ...(end && { side: end.side, anchor: end.anchor, ...(commit && { commit }), ...(keptAt && { keptAt }) }),
         ...(start && { start, code })
       }, String(msg.text))
       publishComment(String(msg.text), meta)

@@ -35,9 +35,18 @@ A drawing opens in a tab beside the diff the user is reviewing. Write it as an H
 - For every place something is used, give each its own element, with about 10 lines either side of the one you mark. Order them by what matters, and say in the note why each is worth seeing.
 - With more than about ten places, show the ones that matter as code and list every other one in a table.
 - To compare two pieces, put both in a `<div class="cards">`. They sit side by side, or one above the other in a narrow tab.
-- Never copy code in by hand. `data-code` reads the file each time you call `draw`, so the lines and their numbers are right. Only for an old version, which it can't read, put the output of `git show` in `<pre><code>`.
-- An open drawing doesn't follow later edits to the code. After one, correct any ranges that moved, then draw it again.
+- Never copy code in by hand. `data-code` reads the file, so the lines and their numbers are right.
+- In the tab, an excerpt and its marks keep to their code as edits move it, add to it or rewrite it. Your HTML file doesn't change. If an edit makes a note wrong, correct it and draw again, but first set every range and mark without a `data-ref` to the current line numbers. Leave those with one alone, `now` included.
+- `data-ref` shows a version that doesn't change. A commit, tag or branch shows the file as it is there, and line numbers are then that version's: take them from `git show v1.2:src/a.ts`. A branch means its latest commit when you draw it, so for the code before this branch use the commit from `git merge-base`.
+- `data-ref="now"` keeps a copy of the code as it is the first time you draw it, uncommitted changes included. Drawing the file again leaves the copy alone; for a newer copy, use a new file. For the current code, leave `data-ref` out.
 - The user can comment on any line, as in the diff.
+
+To let the user compare before and after an edit, draw both before you make it. The second follows your edits:
+
+    <div class="cards">
+      <div data-code="src/a.ts:12-30" data-ref="now">Before</div>
+      <div data-code="src/a.ts:12-30">After</div>
+    </div>
 
 ## Links into the diff
 

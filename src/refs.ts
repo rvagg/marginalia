@@ -68,6 +68,17 @@ export async function settleBase(projectDir: string, base: string): Promise<stri
   return (await resolve(base, { cwd: projectDir, maxBuffer: 1024 * 1024 }))?.ref ?? base
 }
 
+/** The full hash of the commit a ref or expression names, or null if it doesn't name one. */
+export async function findCommit(projectDir: string, ref: string): Promise<string | null> {
+  const opts = { cwd: projectDir, maxBuffer: 1024 * 1024 }
+  try {
+    const commit = await findObject(`${await findObject(ref, opts)}^{commit}`, opts)
+    return /^[0-9a-f]+$/.test(commit) ? commit : null
+  } catch {
+    return null
+  }
+}
+
 /** Whether a branch or tag has exactly this name. */
 async function isRefName(name: string, opts: GitOptions): Promise<boolean> {
   const refs = [`refs/heads/${name}`, `refs/tags/${name}`]
@@ -108,12 +119,16 @@ async function searchCommits(query: string, opts: GitOptions): Promise<BaseMatch
 async function resolve(query: string, opts: GitOptions): Promise<Base | null> {
   try {
     // Not query^{commit}, which :/text would take as part of the text. The log is empty for a file or tree.
-    const { stdout } = await execFile('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', query], opts)
-    const [commit] = await log(['-n1', stdout.trim()], opts)
+    const [commit] = await log(['-n1', await findObject(query, opts)], opts)
     return commit ? { ref: MESSAGE_SEARCH.test(query) ? commit.ref : query, label: commit.label } : null
   } catch {
     return null
   }
+}
+
+async function findObject(expression: string, opts: GitOptions): Promise<string> {
+  const { stdout } = await execFile('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', expression], opts)
+  return stdout.trim()
 }
 
 async function log(args: string[], opts: GitOptions): Promise<Array<Required<Base>>> {

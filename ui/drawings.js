@@ -4,6 +4,11 @@
 
 import { hangFrom } from './popover.js'
 
+/** What tells a kept copy of a file from another: the time it was kept. */
+export function keptTime(keptAt) {
+  return new Date(keptAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
 /**
  * @param {object} options
  * @param {HTMLElement} options.tabs names the views; hidden while the diff is the only one
@@ -14,22 +19,26 @@ import { hangFrom } from './popover.js'
  * @param {{ diff: string, drawing: string, close: string }} options.icons
  * @param {(msg: object) => void} options.send
  * @param {(file: string, line: number | null) => void} options.openFile
- * @param {(ref: { file: string, from: number, to: number }, text: string) => string} options.drawCode
+ * @param {(source: { file: string, text: string, live: boolean, changes?: string | null }) => string | null} options.changesIn
+ *   the file's part of the diff, for a copy as it was when kept; null if it has none
+ * @param {(source: object, range: [number, number], changes: string | null) => string} options.drawCode
  *   turns some lines of a file into HTML
- * @param {(drawing: { id: string, code: object }, file: string, line: number) => void} options.comment
+ * @param {(drawing: { id: string, code: object }, source: object, line: number) => void} options.comment
  *   starts a comment on a line of a drawing's code
- * @param {(file: string, text: string) => object[]} options.marksOn the comments on a file's
- *   lines: `line` and, unless it's still being written, the thread's `id` and its button's `html`
+ * @param {(source: object) => object[]} options.marksOn the comments on a source's lines:
+ *   `line` and, unless it's still being written, the thread's `id` and its button's `html`
  * @param {(id: string) => void} options.showThread
  * @param {() => boolean} options.isWriting whether a new tab in front would interrupt the reviewer
  * @param {(id: string | null) => void} options.onShow called with the drawing now on show, or null for the diff
  */
-export function createDrawings({ tabs, diff, frames, closedButton, closedList, icons, send, openFile, drawCode, comment, marksOn, showThread, isWriting, onShow }) {
-  // id -> { id, title, html, code, version, tab, name, close, frame, incoming, scroll, landing }.
+export function createDrawings({ tabs, diff, frames, closedButton, closedList, icons, send, openFile, changesIn, drawCode, comment, marksOn, showThread, isWriting, onShow }) {
+  // id -> { id, title, html, code, version, tab, name, close, frame, incoming, scroll, landing, drawn }.
   // Only a drawing with a tab has a frame. incoming is the frame of a version
   // still being drawn, which then takes over from frame; landing is the line to
-  // go to once it has.
+  // go to once it has. drawn holds its code's rows, to draw only what changes.
   const drawings = new Map()
+  // The code each frame has.
+  const framed = new WeakMap()
   let shown = null
   let files = []
 
@@ -158,7 +167,10 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     }
     const added = !drawing.tab
     if (added) addTab(drawing)
-    if (!added && !changed) return false
+    if (!added && !changed) {
+      tellCode(drawing)
+      return false
+    }
     label(drawing.name, drawing.title)
     drawing.close.title = drawing.close.ariaLabel = `Close ${drawing.title}`
     render(drawing)
@@ -166,16 +178,54 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     return added
   }
 
-  // The rows for each data-code value.
-  function codeOf({ code: { refs, files } }) {
-    return Object.fromEntries(Object.entries(refs).map(([ref, lines]) => [ref, { ...lines, rows: drawCode(lines, files[lines.file]) }]))
+  // What the header says of code that doesn't follow the working tree.
+  function versionOf({ commit, ref, keptAt }, gone) {
+    if (gone) return { textContent: 'Deleted', title: 'This code is no longer in the project. It is shown as it was drawn.' }
+    if (commit) {
+      const hash = commit.slice(0, 7)
+      return { textContent: commit.startsWith(ref) ? hash : `${ref} (${hash})`, title: `As it is in commit ${commit}` }
+    }
+    if (!keptAt) return null
+    return { textContent: `Snapshot from ${keptTime(keptAt)}`, title: 'The code and its changes as they were then. It does not follow edits.' }
   }
 
-  const showsLine = ({ code }, file, line) =>
-    Object.values(code.refs).some((ref) => ref.file === file && ref.from <= line && line <= ref.to)
+  // The code for each data-code element, by its key. An excerpt that hasn't
+  // changed, nor its part of the diff, gives the same object as before.
+  function codeOf(drawing) {
+    const { excerpts, sources } = drawing.code
+    const before = drawing.drawn
+    drawing.drawn = Object.fromEntries(Object.entries(excerpts).map(([key, { source, range, marks, gone }]) => {
+      const of = sources[source]
+      const basis = [of.text, changesIn(of), JSON.stringify([source, range, marks, gone])]
+      const last = before?.[key]
+      if (last?.basis.every((part, i) => part === basis[i])) return [key, last]
+      return [key, { basis, excerpt: { source, file: of.file, live: of.live, range, marks, version: versionOf(of, gone), rows: drawCode(of, range, basis[1]) } }]
+    }))
+    return Object.fromEntries(Object.entries(drawing.drawn).map(([key, { excerpt }]) => [key, excerpt]))
+  }
+
+  // Sends the frames what has changed in their code.
+  function tellCode(drawing) {
+    const frames = [drawing.frame, drawing.incoming].filter((frame) => framed.has(frame))
+    if (!frames.length) return
+    const code = codeOf(drawing)
+    for (const frame of frames) {
+      const has = framed.get(frame)
+      const changed = Object.entries(code).filter(([key, excerpt]) => has[key] !== excerpt)
+      framed.set(frame, code)
+      if (changed.length) frame.contentWindow.postMessage({ type: 'code', code: Object.fromEntries(changed), marks: marks(drawing) }, '*')
+    }
+  }
+
+  function tellAllCode() {
+    for (const drawing of drawings.values()) tellCode(drawing)
+  }
+
+  const showsLine = ({ code }, source, line) =>
+    Object.values(code.excerpts).some(({ source: of, range: [from, to] }) => of === source && from <= line && line <= to)
 
   function marks({ code }) {
-    return Object.entries(code.files).flatMap(([file, text]) => marksOn(file, text).map((mark) => ({ file, ...mark })))
+    return Object.entries(code.sources).flatMap(([source, of]) => marksOn(of).map((mark) => ({ source, ...mark })))
   }
 
   const isDark = () => document.documentElement.dataset.theme === 'dark'
@@ -196,7 +246,9 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     const incoming = source === drawing.incoming?.contentWindow
     switch (data?.type) {
       case 'ready':
-        if (incoming) source.postMessage({ type: 'draw', html: drawing.html, code: codeOf(drawing), marks: marks(drawing), dark: isDark(), files, scroll: drawing.scroll }, '*')
+        if (!incoming) break
+        framed.set(drawing.incoming, codeOf(drawing))
+        source.postMessage({ type: 'draw', html: drawing.html, code: framed.get(drawing.incoming), marks: marks(drawing), dark: isDark(), files, scroll: drawing.scroll }, '*')
         break
       case 'drawn':
         if (!incoming) break
@@ -216,7 +268,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         openFile(data.file, data.line)
         break
       case 'comment':
-        comment(drawing, data.file, data.line)
+        if (Object.hasOwn(drawing.code.sources, data.source)) comment(drawing, drawing.code.sources[data.source], data.line)
         break
       case 'thread':
         showThread(data.id)
@@ -237,19 +289,21 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     open,
     /**
      * Shows a line in a drawing that has it, the one on show if it does.
-     * @param {string} file
-     * @param {(text: string) => number | null} find the line's number in the file as it was drawn
+     * @param {(source: { file: string, text: string, commit?: string, keptAt?: number }) => number | null} find
+     *   the line's number in a source, if it has it
      */
-    showLine(file, find) {
+    showLine(find) {
       const all = [...drawings.values()].sort((a, b) => (b.id === shown) - (a.id === shown))
       for (const drawing of all) {
-        const line = Object.hasOwn(drawing.code.files, file) ? find(drawing.code.files[file]) : null
-        if (line === null || !showsLine(drawing, file, line)) continue
-        open(drawing.id)
-        const landing = { type: 'land', file, line }
-        if (drawing.incoming) drawing.landing = landing
-        else drawing.frame.contentWindow.postMessage(landing, '*')
-        return
+        for (const [source, of] of Object.entries(drawing.code.sources)) {
+          const line = find(of)
+          if (line === null || !showsLine(drawing, source, line)) continue
+          open(drawing.id)
+          const landing = { type: 'land', source, line }
+          if (drawing.incoming) drawing.landing = landing
+          else drawing.frame.contentWindow.postMessage(landing, '*')
+          return
+        }
       }
     },
     /** Marks the lines with comments, after a change to any. */
@@ -259,6 +313,13 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     /** Takes the agent's new or changed drawing, and opens a new one if asked, unless the reviewer is writing. */
     draw(drawing, open) {
       if (update(drawing) && open && !isWriting()) show(drawing.id)
+    },
+    /** Takes the code that changed along with the diff, to show once the page has drawn that diff. */
+    setCode(changes) {
+      for (const [id, { version, code }] of Object.entries(changes)) {
+        const drawing = drawings.get(id)
+        if (drawing?.version === version) drawing.code = code
+      }
     },
     /** Another page closed the drawing's tab, or opened it again. */
     setClosed(id, closed) {
@@ -277,10 +338,11 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
       drawings.clear()
       countTabs()
     },
-    /** The paths in the diff, which a drawing can link to. */
+    /** The page has drawn a diff with these paths, which a drawing can link to and whose changes its code shows. */
     setFiles(paths) {
       files = paths
       tellFrames({ type: 'files', files })
+      tellAllCode()
     }
   }
 }

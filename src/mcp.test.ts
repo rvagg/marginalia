@@ -28,7 +28,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => {},
+    refreshDiff: async () => '',
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
@@ -102,7 +102,7 @@ test('poll_comments remains a draining fallback', async () => {
     getUrl: () => '',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => {},
+    refreshDiff: async () => '',
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
@@ -168,7 +168,7 @@ test('once a command has waited, comments go to it and not to a channel as well'
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => 'http://127.0.0.1:3456',
     getProjectDir: () => '.',
-    refreshDiff: async () => {},
+    refreshDiff: async () => '',
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
@@ -217,7 +217,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => {},
+    refreshDiff: async () => '',
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads,
@@ -264,7 +264,7 @@ test('start passes a title, and set_title renames without a running review', asy
     getUrl: () => '',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => {},
+    refreshDiff: async () => '',
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
@@ -307,6 +307,8 @@ test('draw shows a file, reports what the page found and links it from the threa
   let problems: string[] = []
   let page = false
   let running = true
+  let duringRefresh: (() => Promise<void>) | undefined
+  const DIFF = 'diff --git a/a.js b/a.js\nnew file mode 100644\n--- /dev/null\n+++ b/a.js\n@@ -0,0 +1,3 @@\n+one\n+two\n+three\n'
   const { server } = createMcpServer({
     broadcast: message => {
       broadcasts.push(message)
@@ -315,7 +317,11 @@ test('draw shows a file, reports what the page found and links it from the threa
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => dir,
-    refreshDiff: async () => { broadcasts.push({ type: 'refreshed' }) },
+    refreshDiff: async () => {
+      broadcasts.push({ type: 'refreshed' })
+      await duringRefresh?.()
+      return DIFF
+    },
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads,
@@ -361,15 +367,23 @@ test('draw shows a file, reports what the page found and links it from the threa
     assert.match(await call('show_context', { file: 'a.js', startLine: 2, label: 'See <this> & "that"', thread_id: 't_1' }), /"a\.js:2-" is in the browser/)
     const shown = drawings.list().at(-1)
     assert.equal(shown?.html, '<div data-code="a.js:2-">See &lt;this&gt; &amp; "that"</div>')
-    assert.deepEqual(shown?.code, { refs: { 'a.js:2-': { file: 'a.js', from: 2, to: 3 } }, files: { 'a.js': 'one\ntwo\nthree\n' } })
+    assert.deepEqual(Object.values(shown?.code.excerpts ?? {}), [{ source: 'a.js', range: [2, 3], marks: [], toEnd: true }])
     assert.deepEqual(threads.get('t_1')?.messages.at(-1)?.drawing, { id: shown?.id, title: 'a.js:2-' })
     await call('show_context', { file: 'a.js', endLine: 1 })
     await call('show_context', { file: 'a.js' })
     await call('show_context', { file: 'a.js', startLine: 2 })
     assert.deepEqual(drawings.list().slice(1).map(({ title }) => title), ['a.js:2-', 'a.js:1-1', 'a.js'])
+    await call('show_context', { file: 'a.js', startLine: 2, ref: 'now' })
+    assert.deepEqual([drawings.list().at(-1)?.title, drawings.list().at(-1)?.html], ['a.js:2- (snapshot)', '<div data-code="a.js:2-" data-ref="now"></div>'])
+    assert.equal(broadcasts.at(-1)?.drawing.code.sources['a.js@now'].changes, DIFF)
+    // An edit made while a tab is being drawn is in it.
+    duringRefresh = () => writeFile(join(dir, 'a.js'), 'zero\none\ntwo\nthree\n')
+    await call('show_context', { file: 'a.js', startLine: 3, endLine: 3 })
+    duringRefresh = undefined
+    assert.deepEqual(Object.values<any>(broadcasts.at(-1)?.drawing.code.excerpts).map(({ range }) => range), [[4, 4]])
     // Only a drawing with code needs the diff to be up to date.
     assert.deepEqual(broadcasts.slice(-2).map(({ type }) => type), ['refreshed', 'drawing'])
-    assert.equal(broadcasts.filter(({ type }) => type === 'refreshed').length, 4)
+    assert.equal(broadcasts.filter(({ type }) => type === 'refreshed').length, 6)
 
     const sent = broadcasts.length
     assert.match(await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_9' }), /no thread t_9/)

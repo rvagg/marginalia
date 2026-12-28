@@ -3,6 +3,8 @@
 
 :root { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }
+/* ui/drawing.js keeps the reader's place when code changes. */
+html { overflow-anchor: none; }
 
 body > svg { position: absolute; }
 #drawing { max-width: 1248px; margin: 0 auto; padding: 24px; }
@@ -86,6 +88,13 @@ svg .end { text-anchor: end; }
 /* A changed line keeps its colour. */
 .mg-marked > td:not(.d2h-ins, .d2h-del) { background: var(--mg-permission-bg) !important; }
 .mg-marked > td:first-child { box-shadow: inset 3px 0 var(--mg-attention); }
+
+/* Code that doesn't follow edits: hatched, and with any changes faint, so it isn't taken for the current diff. */
+.mg-fixed .mg-code-rows :is(td.d2h-ins, td.d2h-del, ins, del) {
+  background-image: linear-gradient(color-mix(in srgb, var(--mg-bg) 50%, transparent) 0 0) !important;
+}
+.mg-fixed > .mg-code-header { background: repeating-linear-gradient(135deg, var(--mg-surface) 0 6px, var(--mg-control-hover) 6px 12px); }
+.mg-fixed > .mg-code-header .mg-label { background: var(--mg-bg); }
 
 /* --- Cards, tags and text --- */
 

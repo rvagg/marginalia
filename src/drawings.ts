@@ -1,4 +1,5 @@
-import type { DrawingCode } from './code.js'
+import { isDeepStrictEqual } from 'node:util'
+import { followCode, type DrawingCode } from './code.js'
 
 export interface Drawing {
   id: string
@@ -13,6 +14,9 @@ export interface Drawing {
   closed: boolean
 }
 
+/** The code of the drawings whose code has changed, by id, and the version of each that it's for. */
+export type CodeChanges = Record<string, { version: number, code: DrawingCode }>
+
 /** What a page found when it drew a version. */
 export interface DrawingReport {
   /** The width it was drawn at, in CSS pixels. */
@@ -23,15 +27,39 @@ export interface DrawingReport {
 /** Every drawing the agent has made in this review. */
 export class DrawingBoard {
   #drawings = new Map<string, Drawing>()
+  // Each drawing's code as it was drawn, which its excerpts are followed from.
+  #drawnCode = new Map<string, DrawingCode>()
   #lastId = 0
   #lastVersion = 0
   #waits = new Map<number, (report: DrawingReport) => void>()
 
-  show(file: string, title: string, html: string, code: DrawingCode = { refs: {}, files: {} }): Drawing {
-    const shown = this.list().find(drawing => drawing.file === file)
+  show(file: string, title: string, html: string, code: DrawingCode = { excerpts: {}, sources: {} }): Drawing {
+    const shown = this.of(file)
     const drawing = { id: shown?.id ?? `d_${++this.#lastId}`, title, file, html, code, version: ++this.#lastVersion, closed: false }
     this.#drawings.set(drawing.id, drawing)
+    this.#drawnCode.set(drawing.id, code)
     return drawing
+  }
+
+  /** Read the code that has changed in the working tree since it was last read, in every drawing or only some. */
+  async follow(projectDir: string, ids = [...this.#drawings.keys()]): Promise<CodeChanges> {
+    const changes: CodeChanges = {}
+    for (const id of ids) {
+      const [drawing, drawn] = [this.#drawings.get(id), this.#drawnCode.get(id)]
+      if (!drawing || !drawn) continue
+      const { version } = drawing
+      const code = await followCode(projectDir, drawn)
+      if (!isDeepStrictEqual(code, drawing.code)) changes[id] = { version, code }
+    }
+    return changes
+  }
+
+  /** Take what `follow` read, but for a drawing that has been drawn again since. */
+  update(changes: CodeChanges): void {
+    for (const [id, { version, code }] of Object.entries(changes)) {
+      const drawing = this.#drawings.get(id)
+      if (drawing?.version === version) drawing.code = code
+    }
   }
 
   /** Wait for the first page to report on a version. Undefined if none does in time. */
@@ -51,6 +79,11 @@ export class DrawingBoard {
     this.#waits.get(version)?.(report)
   }
 
+  /** The drawing the agent keeps in a file. */
+  of(file: string): Drawing | undefined {
+    return this.list().find(drawing => drawing.file === file)
+  }
+
   get(id: string): Drawing | undefined {
     return this.#drawings.get(id)
   }
@@ -67,5 +100,6 @@ export class DrawingBoard {
 
   clear(): void {
     this.#drawings.clear()
+    this.#drawnCode.clear()
   }
 }
