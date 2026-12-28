@@ -239,7 +239,7 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
   }
 })
 
-test('a waiting request is held until a comment arrives, and forgotten if it is killed', async () => {
+test('a waiting request is held until a comment arrives, forgotten if it is killed, and names the next', async () => {
   const mailbox = new CommentMailbox()
   const state: WebState = {
     clients: new Set(),
@@ -275,7 +275,15 @@ test('a waiting request is held until a comment arrives, and forgotten if it is 
     const held = fetch(url).then(res => res.text())
     await until(() => mailbox.waiting)
     mailbox.add({ content: 'look here', meta: { thread_id: 't_1' } })
-    assert.match(await held, /^<channel [^>]*thread_id="t_1"[^>]*>\nlook here\n<\/channel>\n\n.*run the same command again/)
+    const answer = await held
+    assert.match(answer, /^<channel [^>]*thread_id="t_1"[^>]*>\nlook here\n<\/channel>\n\n/)
+    assert.ok(answer.endsWith(`\n\ncurl -sS ${url}/1\n`), answer)
+
+    const next = fetch(`${url}/1`).then(res => res.text())
+    await until(() => mailbox.waiting)
+    mailbox.add({ content: 'and here', meta: { thread_id: 't_2' } })
+    assert.match(await next, /^<channel [^>]*>\nand here\n[^]*\/api\/wait\/2\n$/)
+    assert.equal((await fetch(`${url}/x`)).status, 404)
   } finally {
     await new Promise<void>(resolve => http.close(() => resolve()))
   }

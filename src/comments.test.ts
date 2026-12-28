@@ -63,38 +63,59 @@ test('comment mailbox escapes channel attributes and content', () => {
   assert.doesNotMatch(formatted, /<channel source="forged">/)
 })
 
-test('a wait gets each comment once, and leaves it pending until acknowledged', () => {
+test('a wait returns the comments after the last one received, until they are answered', () => {
+  const mailbox = new CommentMailbox()
+  const got: Array<{ text: string, last?: number | undefined }> = []
+  const wait = (after: number) => mailbox.wait(after, (text, last) => { got.push({ text, last }) })
+  const add = (content: string, thread_id: string) => mailbox.add({ content, meta: { thread_id } })
+
+  wait(0)
+  add('one', 't_1')
+  assert.match(got[0]!.text, /one/)
+  assert.equal(got[0]!.last, 1)
+  assert.equal(mailbox.waiting, false)
+
+  // The answer was lost with its command, so the same request is made again.
+  wait(0)
+  assert.deepEqual(got[1], got[0])
+
+  // Received but unanswered: this one holds until something newer arrives.
+  wait(1)
+  assert.equal(got.length, 2)
+  assert.equal(mailbox.waiting, true)
+  add('two', 't_2')
+  assert.match(got[2]!.text, /two/)
+  assert.doesNotMatch(got[2]!.text, /one/)
+  assert.match(mailbox.read(), /one[^]*two/)
+
+  // Comments made between waits arrive together, without any already answered.
+  add('three', 't_3')
+  add('four', 't_4')
+  mailbox.acknowledgeThrough('t_2', 2)
+  wait(1)
+  assert.match(got[3]!.text, /three[^]*four/)
+  assert.doesNotMatch(got[3]!.text, /two/)
+  assert.equal(got[3]!.last, 4)
+})
+
+test('a comment made before the first wait may be a repeat, and says so', () => {
   const mailbox = new CommentMailbox()
   const got: string[] = []
   const take = (text: string) => { got.push(text) }
-  const add = (content: string, thread_id: string) => mailbox.add({ content, meta: { thread_id } })
+  mailbox.add({ content: 'early', meta: { thread_id: 't_1' } })
+  assert.equal(mailbox.waitedOn, false)
 
-  add('before', 't_1')
-  mailbox.wait(take)
-  assert.match(got[0]!, /before/)
-  assert.equal(mailbox.waiting, false)
-
-  // Handed over but unanswered: the next wait holds until something newer arrives.
-  mailbox.wait(take)
-  assert.equal(got.length, 1)
-  assert.equal(mailbox.waiting, true)
-  add('during', 't_2')
-  assert.match(got[1]!, /during/)
-  assert.doesNotMatch(got[1]!, /before/)
-  assert.match(mailbox.read(), /before[^]*during/)
-
-  // Comments made between waits arrive together.
-  add('third', 't_3')
-  add('fourth', 't_4')
-  mailbox.wait(take)
-  assert.match(got[2]!, /third[^]*fourth/)
-  assert.equal(got.length, 3)
+  mailbox.wait(0, take)
+  mailbox.wait(0, take)
+  mailbox.wait(1, take)
+  mailbox.add({ content: 'later', meta: { thread_id: 't_2' } })
+  assert.deepEqual(got.map(text => /may have reached you already/.test(text)), [true, true, false])
 })
 
 test('only the newest live wait gets a comment, and stopping ends them all', () => {
   const mailbox = new CommentMailbox()
   const got: string[] = []
-  const wait = (name: string) => mailbox.wait(text => { got.push(`${name}: ${text}`) })
+  const wait = (name: string) => mailbox.wait(0, text => { got.push(`${name}: ${text}`) })
   wait('first')
   wait('second')
   const giveUp = wait('killed')

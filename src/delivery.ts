@@ -50,10 +50,15 @@ export async function describeDelivery(session: AgentSession): Promise<string> {
   return session.localUrl === undefined ? problem : waitInBackground(session.localUrl, problem)
 }
 
+/** The command that ends when a comment arrives after the one numbered `received`. */
+export function waitCommand(localUrl: string, received?: number): string {
+  return `curl -sS ${localUrl}/api/wait${received === undefined ? '' : `/${received}`}`
+}
+
 function waitInBackground(localUrl: string, otherwise: string): string {
   return `To be woken by comments, run this now with the Bash tool, with run_in_background true and timeout ${MAX_BACKGROUND_MS}:\n\n` +
-    `curl -sS ${localUrl}/api/wait\n\n` +
-    'It ends when a comment arrives. Run it again the same way after each batch of comments, or when it reaches a time limit, but not once it says the review has stopped. ' +
+    `${waitCommand(localUrl)}\n\n` +
+    'It ends when a comment arrives, and gives you the next command to run the same way. If it ends without a comment, as at a time limit, run the same one again, but not once it says the review has stopped. ' +
     "If it fails, call get_url to see whether the review is still running. While it runs the user has nothing extra to do, so don't mention it.\n\n" +
     `Only if you can't run it in the background: ${otherwise}`
 }
