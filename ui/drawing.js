@@ -1,6 +1,6 @@
 // Runs inside a drawing's frame, which can reach neither the review page nor
 // the network. The page hands it the drawing and hears back what looks wrong,
-// for the agent to fix, and which file or line the reviewer clicked on.
+// for the agent to fix, and what the reviewer clicks on and types.
 
 (() => {
   'use strict'
@@ -30,8 +30,8 @@
     const { type } = e.data
     if (type === 'theme') setTheme(e.data.dark)
     if (type === 'files') setFiles(e.data.files)
-    if (type === 'marks') setMarks(e.data.marks)
-    if (type === 'code') updateCode(e.data)
+    if (type === 'update') update(e.data)
+    if (type === 'write') write(e.data.id)
     if (type === 'land') land(e.data)
     if (type === 'draw') draw(e.data)
   })
@@ -42,14 +42,13 @@
     document.getElementById('hljs-dark').disabled = !dark
   }
 
-  function draw({ html, code, marks, dark, files, scroll }) {
+  function draw({ html, code, dark, files, scroll }) {
     setTheme(dark)
     const range = document.createRange()
     range.selectNodeContents(root)
     // Unlike innerHTML, this tries to run any scripts, so the browser reports blocking them.
     root.append(range.createContextualFragment(html))
     fillCode(code)
-    setMarks(marks)
     sizeDrawings()
     for (const code of root.querySelectorAll('td code')) breakAtSlashes(code)
     setFiles(files)
@@ -129,14 +128,15 @@
     markRows(body, marks)
   }
 
-  // Shows code that has changed, in place.
-  function updateCode({ code, marks }) {
-    const hold = holdPlace()
-    for (const el of root.querySelectorAll('.mg-code')) {
-      const found = code[keyOf(el)]
-      if (found) showCode(el, found)
-    }
-    setMarks(marks)
+  // Shows the code that has changed, in place, and the comments as they are.
+  function update({ code, comments, offline }) {
+    const changed = [...root.querySelectorAll('.mg-code')].filter((el) => code[keyOf(el)])
+    const hold = changed.length ? holdPlace() : () => {}
+    // New code takes the box out of the page, and with it the caret.
+    const typing = document.activeElement
+    for (const el of changed) showCode(el, code[keyOf(el)])
+    document.body.classList.toggle('mg-offline', offline)
+    showComments(comments, typing)
     markLinks()
     hold()
   }
@@ -149,10 +149,10 @@
       .filter((at) => at.top <= 0).map((at) => at.bottom))
     const below = (els) => [...els].find((el) => el.getBoundingClientRect().bottom > top)
     const body = below(root.querySelectorAll('.mg-code-rows'))
-    const row = body && body.getBoundingClientRect().top < top ? below(body.querySelectorAll('tr')) : null
-    const textsOf = () => [...body.querySelectorAll('tr')].map((row) => row.textContent)
+    const row = body && body.getBoundingClientRect().top < top ? below(rowsOf(body)) : null
+    const textsOf = () => rowsOf(body).map((row) => row.querySelector('.d2h-code-line-ctn').textContent)
     const before = row && textsOf()
-    const at = row && [...body.querySelectorAll('tr')].indexOf(row)
+    const at = row && rowsOf(body).indexOf(row)
     const fixed = row ?? below(root.querySelectorAll(':scope > *')) ?? root
     const offset = fixed.getBoundingClientRect().top
 
@@ -161,7 +161,7 @@
       const after = textsOf()
       const same = before.findIndex((text, i) => text !== after[i])
       const index = same === -1 || at < same ? at : at + after.length - before.length
-      return body.querySelectorAll('tr')[Math.min(Math.max(index, 0), after.length - 1)]
+      return rowsOf(body)[Math.min(Math.max(index, 0), after.length - 1)]
     }
     return () => scrollBy({ top: (row ? newRow() : fixed).getBoundingClientRect().top - offset, behavior: 'instant' })
   }
@@ -172,41 +172,25 @@
     return el
   }
 
+  // The lines of a piece of code, without the comments between them.
+  const rowsOf = (body) => [...body.querySelectorAll('.d2h-diff-tbody > tr:not(.mg-comment-row)')]
+
   const lineOf = (row) => Number(row.querySelector('.line-num2')?.textContent)
 
   // The lines the agent wants looked at.
   function markRows(body, marks) {
-    for (const row of body.querySelectorAll('tr')) {
+    for (const row of rowsOf(body)) {
       const line = lineOf(row)
       if (line && marks.some(([from, to]) => from <= line && line <= to)) row.classList.add('mg-marked')
     }
   }
 
+  const codeBlocks = () => [...root.querySelectorAll('.mg-code-rows')]
+
   // A line can be in more than one piece of code.
   function rowsAt(source, line) {
-    return [...root.querySelectorAll('.mg-code-rows')].filter((body) => body.dataset.of === source)
-      .flatMap((body) => [...body.querySelectorAll('tr')].filter((row) => lineOf(row) === line))
-  }
-
-  // A thread is a bubble at the end of its line, as in the diff when comments
-  // are minimized; a line being commented on has a bar.
-  function setMarks(marks) {
-    for (const el of root.querySelectorAll('.mg-code-rows .mg-bubble')) el.remove()
-    for (const row of root.querySelectorAll('.mg-commenting')) row.classList.remove('mg-commenting')
-    for (const { source, line, id, html } of marks) {
-      for (const row of rowsAt(source, line)) {
-        if (!id) {
-          row.classList.add('mg-commenting')
-          continue
-        }
-        const bubble = document.createElement('button')
-        bubble.className = 'mg-bubble'
-        bubble.title = 'Show conversation'
-        bubble.innerHTML = html
-        bubble.addEventListener('click', () => post({ type: 'thread', id }))
-        row.querySelector('.d2h-code-line').append(bubble)
-      }
-    }
+    return codeBlocks().filter((body) => body.dataset.of === source)
+      .flatMap((body) => rowsOf(body).filter((row) => lineOf(row) === line))
   }
 
   function land({ source, line }) {
@@ -216,6 +200,166 @@
     row.classList.add('mg-landed')
     row.addEventListener('animationend', () => row.classList.remove('mg-landed'), { once: true })
   }
+
+  // --- Comments ---
+
+  // The page draws each thread, and each box for a new one, and this shows a
+  // copy under its line. What the reviewer presses and types in a copy goes back
+  // to the page, which does the same to its own and sends what that changed.
+
+  // Copy's row -> { id, html }. The agent's HTML can't pass for one.
+  const cards = new Map()
+  // The copy last pressed in: a line shown twice has its comments twice.
+  let pressed = null
+
+  const cardAt = (el) => cards.get(el.closest?.('.mg-comment-row'))
+  const textBoxes = (id) => [...cards].filter(([, card]) => card.id === id).flatMap(([row]) => row.querySelector('textarea') ?? [])
+
+  function showComments(comments, typing) {
+    for (const el of root.querySelectorAll('.mg-code-rows .mg-bubble')) el.remove()
+    for (const row of root.querySelectorAll('.mg-commenting')) row.classList.remove('mg-commenting')
+    const old = new Map(cards)
+    cards.clear()
+    for (const comment of comments) {
+      const isBox = comment.block !== undefined
+      if (isBox && textBoxes(comment.id).length) continue
+      for (const line of placesFor(comment)) {
+        if (comment.bubble) addBubble(line, comment)
+        if (isBox && comment.line) line.classList.add('mg-commenting')
+        if (comment.card === null) continue
+        const [row, card] = [...old].find(([, { id }]) => id === comment.id) ?? [commentRow(), {}]
+        old.delete(row)
+        cards.set(row, { id: comment.id, html: comment.card })
+        placeCard(row, line, comment.line === null)
+        fillCard(row, comment, card.html, typing)
+      }
+    }
+    for (const row of old.keys()) row.remove()
+  }
+
+  // The rows a comment belongs to: for a box, one in the piece of code it was
+  // opened in, and the first row there if its own line has changed.
+  function placesFor({ source, line, block }) {
+    if (block === undefined) return rowsAt(source, line)
+    const rows = line === null
+      ? codeBlocks().filter((body) => body.dataset.of === source).map((body) => rowsOf(body)[0])
+      : rowsAt(source, line)
+    const row = rows.find((row) => codeBlocks()[block]?.contains(row)) ?? rows[0]
+    return row ? [row] : []
+  }
+
+  function addBubble(line, { id, bubble }) {
+    const at = line.querySelector('.d2h-code-line')
+    at.insertAdjacentHTML('beforeend', bubble)
+    at.lastChild.addEventListener('click', () => post({ type: 'toggle', id }))
+  }
+
+  function commentRow() {
+    const row = document.createElement('tr')
+    row.className = 'mg-comment-row'
+    row.append(document.createElement('td'), document.createElement('td'))
+    return row
+  }
+
+  // Leaves a card that's already in place, as moving it would lose the caret.
+  function placeCard(row, line, above) {
+    const kind = above ? null : ['ins', 'del'].find((kind) => line.querySelector(`.d2h-code-linenumber.d2h-${kind}`))
+    row.firstChild.className = 'mg-row-gutter' + (kind ? ` mg-row-gutter-${kind}` : '')
+    let last = above ? line.previousElementSibling : line
+    while (!above && cards.has(last.nextElementSibling) && last.nextElementSibling !== row) last = last.nextElementSibling
+    if (above ? last !== row : last.nextElementSibling !== row) above ? line.before(row) : last.after(row)
+  }
+
+  function fillCard(row, { card, text, caret }, shown, typing) {
+    const cell = row.lastChild
+    const old = cell.querySelector('textarea')
+    if (card !== shown) {
+      const next = document.createElement('td')
+      next.innerHTML = card
+      patchChildren(cell, next)
+    }
+    const box = cell.querySelector('textarea')
+    // What's being typed is newer here than on the page.
+    if (!box || box === document.activeElement) return
+    const resume = old !== null && old === typing
+    if (resume) {
+      text = old.value
+      caret = [old.selectionStart, old.selectionEnd]
+    }
+    if (box.value !== text) box.value = text
+    if (box !== old || resume) box.setSelectionRange(...caret)
+    if (resume) box.focus({ preventScroll: true })
+  }
+
+  // Changes only what differs, so that a box keeps its undo history and selected
+  // text stays selected when a message arrives or its time changes.
+  function patch(el, next) {
+    if (el.isEqualNode(next)) return
+    if (el.nodeName !== next.nodeName) {
+      el.replaceWith(next)
+    } else if (el.nodeType !== Node.ELEMENT_NODE) {
+      el.data = next.data
+    } else {
+      for (const { name } of [...el.attributes]) if (!next.hasAttribute(name)) el.removeAttribute(name)
+      for (const { name, value } of next.attributes) if (el.getAttribute(name) !== value) el.setAttribute(name, value)
+      patchChildren(el, next)
+    }
+  }
+
+  function patchChildren(el, next) {
+    const now = [...el.childNodes]
+    const then = [...next.childNodes]
+    // What's the same at the end stays there, as a reply's box does below a new message.
+    let end = null
+    while (now.length && then.length && now.at(-1).isEqualNode(then.at(-1))) {
+      end = now.pop()
+      then.pop()
+    }
+    for (const [i, node] of then.entries()) {
+      if (now[i]) patch(now[i], node)
+      else el.insertBefore(node, end)
+    }
+    for (const node of now.slice(then.length)) node.remove()
+  }
+
+  function write(id) {
+    const boxes = textBoxes(id)
+    const box = boxes.find((box) => pressed?.contains(box)) ?? boxes[0]
+    box?.focus()
+  }
+
+  // Handles a press in a comment; returns whether it was one.
+  function press(e) {
+    const card = cardAt(e.target)
+    if (!card) return false
+    const button = e.target.closest('[data-action], [data-drawing]')
+    if (!button) return e.target.closest('a[href]') === null
+    const { action, drawing } = button.dataset
+    if (drawing) post({ type: 'drawing', id: drawing })
+    else post({ type: 'press', id: card.id, action })
+    pressed = e.target.closest('.mg-comment-row')
+    return true
+  }
+
+  for (const type of ['input', 'keyup', 'mouseup', 'select']) {
+    root.addEventListener(type, ({ target }) => {
+      const card = target.matches('textarea') && cardAt(target)
+      if (!card) return
+      for (const box of textBoxes(card.id)) if (box !== target) box.value = target.value
+      post({ type: 'type', id: card.id, text: target.value, caret: [target.selectionStart, target.selectionEnd] })
+    })
+  }
+
+  root.addEventListener('keydown', (e) => {
+    const card = e.target.matches('textarea') && cardAt(e.target)
+    const sends = e.key === 'Enter' && (e.ctrlKey || e.metaKey)
+    if (!card || !(sends || e.key === 'Escape')) return
+    e.preventDefault()
+    post({ type: 'key', id: card.id, key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey })
+  })
+
+  root.addEventListener('focusin', ({ target }) => post({ type: 'writing', id: (target.matches('textarea') && cardAt(target)?.id) || null }))
+  root.addEventListener('focusout', () => post({ type: 'writing', id: null }))
 
   // --- Links to files ---
 
@@ -244,10 +388,12 @@
   }
 
   function open(e) {
+    if (press(e)) return
     const number = e.target.closest?.('.mg-code-rows .d2h-code-linenumber')
     if (number) {
       const line = lineOf(number.closest('tr'))
-      if (line) post({ type: 'comment', source: number.closest('.mg-code-rows').dataset.of, line })
+      const body = number.closest('.mg-code-rows')
+      if (line) post({ type: 'comment', source: body.dataset.of, line, block: codeBlocks().indexOf(body) })
       return
     }
     const link = e.target.closest?.('[data-file][role="link"], a[href]')
@@ -258,7 +404,7 @@
     else post({ type: 'visit', url: link.href })
   }
   root.addEventListener('click', open)
-  root.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e) })
+  root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !cardAt(e.target)) open(e) })
 
   // --- What looks wrong ---
 

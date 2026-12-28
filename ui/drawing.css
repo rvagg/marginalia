@@ -10,7 +10,7 @@ body > svg { position: absolute; }
 #drawing { max-width: 1248px; margin: 0 auto; padding: 24px; }
 #drawing > * + svg, #drawing > svg + * { margin-top: 24px; }
 #drawing > svg:not(:last-child) { margin-bottom: 24px; }
-p, li, dd, blockquote { max-width: 80ch; }
+:is(p, li, dd, blockquote):not(.mg-thread *) { max-width: 80ch; }
 
 /* --- Tints, for an SVG group or shape, a card or a tag --- */
 
@@ -48,20 +48,20 @@ svg .end { text-anchor: end; }
 
 /* --- Tables, framed like a file in the diff --- */
 
-#drawing table:not(.d2h-diff-table) {
+#drawing table:not(.mg-code-rows *) {
   display: table; width: 100%;
   border: 1px solid var(--mg-border); border-radius: 6px;
   border-collapse: separate; border-spacing: 0;
 }
 #drawing :is(th, td):not(.mg-code-rows *) { padding: 8px 16px; text-align: left; vertical-align: top; border: none; border-top: 1px solid var(--mg-border); }
-#drawing tr { background: none; }
-#drawing thead th { border-top: none; font-size: 12px; color: var(--mg-text-muted); background: var(--mg-surface); }
-#drawing thead th:first-child { border-top-left-radius: 6px; }
-#drawing thead th:last-child { border-top-right-radius: 6px; }
-#drawing table:not(:has(thead), .d2h-diff-table) tr:first-child > * { border-top: none; }
+#drawing tr:not(.mg-code-rows *) { background: none; }
+#drawing thead:not(.mg-code-rows *) th { border-top: none; font-size: 12px; color: var(--mg-text-muted); background: var(--mg-surface); }
+#drawing thead:not(.mg-code-rows *) th:first-child { border-top-left-radius: 6px; }
+#drawing thead:not(.mg-code-rows *) th:last-child { border-top-right-radius: 6px; }
+#drawing table:not(:has(thead), .mg-code-rows *) tr:first-child > * { border-top: none; }
 #drawing .num { text-align: right; font-variant-numeric: tabular-nums; }
 /* A column of paths reads better without a box around each. */
-#drawing td > code:only-child { padding: 0; background: none; font-size: 12px; }
+#drawing td:not(.mg-code-rows *) > code:only-child { padding: 0; background: none; font-size: 12px; }
 
 /* --- Code, as the diff shows it --- */
 
@@ -78,7 +78,7 @@ svg .end { text-anchor: end; }
 .mg-code-note > :last-child { margin-bottom: 0; }
 /* Undo what shared.css gives a table in Markdown. */
 #drawing .mg-code-rows .d2h-diff-table { display: table; max-width: none; margin: 0; }
-#drawing .mg-code-rows :is(tr, td) { padding: 0; border: none; background: none; }
+#drawing .mg-code-rows :is(tr, td):not(.mg-thread *) { padding: 0; border: none; background: none; }
 /* Without a change among them, lines have the same number on both sides. */
 .mg-code-rows:not(:has(.d2h-ins, .d2h-del)) .line-num1 { display: none !important; }
 .mg-code-rows .d2h-code-linenumber { user-select: none; }
@@ -90,7 +90,7 @@ svg .end { text-anchor: end; }
 .mg-marked > td:first-child { box-shadow: inset 3px 0 var(--mg-attention); }
 
 /* Code that doesn't follow edits: hatched, and with any changes faint, so it isn't taken for the current diff. */
-.mg-fixed .mg-code-rows :is(td.d2h-ins, td.d2h-del, ins, del) {
+.mg-fixed .mg-code-rows :is(td.d2h-ins, td.d2h-del, ins, del, .mg-row-gutter-ins, .mg-row-gutter-del) {
   background-image: linear-gradient(color-mix(in srgb, var(--mg-bg) 50%, transparent) 0 0) !important;
 }
 .mg-fixed > .mg-code-header { background: repeating-linear-gradient(135deg, var(--mg-surface) 0 6px, var(--mg-control-hover) 6px 12px); }

@@ -10,6 +10,18 @@ export function keptTime(keptAt) {
 }
 
 /**
+ * A thread, or the box for a new one, to show under a line of code. The page
+ * keeps the card itself. A frame shows a copy, and passes back what the
+ * reviewer presses and types there.
+ * @typedef {object} TabComment
+ * @property {string} id
+ * @property {number | null} line null for a box whose line has changed, which goes above the code
+ * @property {HTMLElement | null} card null while the thread is only a bubble
+ * @property {string} [bubble] the bubble's HTML
+ * @property {number} [block] for a box, the piece of code it was opened in
+ */
+
+/**
  * @param {object} options
  * @param {HTMLElement} options.tabs names the views; hidden while the diff is the only one
  * @param {HTMLElement} options.diff
@@ -23,22 +35,25 @@ export function keptTime(keptAt) {
  *   the file's part of the diff, for a copy as it was when kept; null if it has none
  * @param {(source: object, range: [number, number], changes: string | null) => string} options.drawCode
  *   turns some lines of a file into HTML
- * @param {(drawing: { id: string, code: object }, source: object, line: number) => void} options.comment
- *   starts a comment on a line of a drawing's code
- * @param {(source: object) => object[]} options.marksOn the comments on a source's lines:
- *   `line` and, unless it's still being written, the thread's `id` and its button's `html`
- * @param {(id: string) => void} options.showThread
+ * @param {(drawing: { id: string, code: object }, source: object, line: number, block: number) => string | null} options.comment
+ *   opens a box on a line of a drawing's code, or finds the one already open, and
+ *   returns its id; `block` counts the pieces of code before the one clicked on
+ * @param {(drawing: { id: string }, source: object) => TabComment[]} options.commentsOn the comments on a source's lines
+ * @param {(id: string) => void} options.toggleThread opens or closes a thread that is minimized to a bubble
  * @param {() => boolean} options.isWriting whether a new tab in front would interrupt the reviewer
  * @param {(id: string | null) => void} options.onShow called with the drawing now on show, or null for the diff
  */
-export function createDrawings({ tabs, diff, frames, closedButton, closedList, icons, send, openFile, changesIn, drawCode, comment, marksOn, showThread, isWriting, onShow }) {
-  // id -> { id, title, html, code, version, tab, name, close, frame, incoming, scroll, landing, drawn }.
+export function createDrawings({ tabs, diff, frames, closedButton, closedList, icons, send, openFile, changesIn, drawCode, comment, commentsOn, toggleThread, isWriting, onShow }) {
+  // id -> { id, title, html, code, version, tab, name, close, frame, incoming, scroll, landing, drawn, writing }.
   // Only a drawing with a tab has a frame. incoming is the frame of a version
   // still being drawn, which then takes over from frame; landing is the line to
-  // go to once it has. drawn holds its code's rows, to draw only what changes.
+  // go to once it has. drawn holds its code's rows, to draw only what changes,
+  // and writing the id of the comment the reviewer is typing in, if any.
   const drawings = new Map()
-  // The code each frame has.
+  // The code and the comments each frame has.
   const framed = new WeakMap()
+  // Whether the page has yet to draw the diff that goes with the drawings' code.
+  let waiting = false
   let shown = null
   let files = []
 
@@ -106,6 +121,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   }
 
   function removeTab(drawing) {
+    drawing.writing = null
     for (const part of ['tab', 'frame', 'incoming']) {
       drawing[part]?.remove()
       drawing[part] = null
@@ -168,7 +184,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     const added = !drawing.tab
     if (added) addTab(drawing)
     if (!added && !changed) {
-      tellCode(drawing)
+      tell(drawing)
       return false
     }
     label(drawing.name, drawing.title)
@@ -204,28 +220,41 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     return Object.fromEntries(Object.entries(drawing.drawn).map(([key, { excerpt }]) => [key, excerpt]))
   }
 
-  // Sends the frames what has changed in their code.
-  function tellCode(drawing) {
-    const frames = [drawing.frame, drawing.incoming].filter((frame) => framed.has(frame))
-    if (!frames.length) return
-    const code = codeOf(drawing)
-    for (const frame of frames) {
-      const has = framed.get(frame)
-      const changed = Object.entries(code).filter(([key, excerpt]) => has[key] !== excerpt)
-      framed.set(frame, code)
-      if (changed.length) frame.contentWindow.postMessage({ type: 'code', code: Object.fromEntries(changed), marks: marks(drawing) }, '*')
-    }
-  }
-
-  function tellAllCode() {
-    for (const drawing of drawings.values()) tellCode(drawing)
-  }
-
   const showsLine = ({ code }, source, line) =>
     Object.values(code.excerpts).some(({ source: of, range: [from, to] }) => of === source && from <= line && line <= to)
 
-  function marks({ code }) {
-    return Object.entries(code.sources).flatMap(([source, of]) => marksOn(of).map((mark) => ({ source, ...mark })))
+  // Whether a drawing shows a line that find gives the number of, and where.
+  function lineIn(drawing, find) {
+    for (const [source, of] of Object.entries(drawing.code.sources)) {
+      const line = find(of)
+      if (line !== null && showsLine(drawing, source, line)) return { source, line }
+    }
+    return null
+  }
+
+  function commentsIn(drawing) {
+    return Object.entries(drawing.code.sources).flatMap(([source, of]) => commentsOn(drawing, of).map(({ card, ...comment }) => {
+      const box = card?.querySelector('textarea')
+      return { ...comment, source, card: card?.innerHTML ?? null, ...(box && { text: box.value, caret: [box.selectionStart, box.selectionEnd] }) }
+    }))
+  }
+
+  // Sends a drawing's frames what has changed in their code and the comments on
+  // it, together, so that a comment is never beside the wrong line.
+  function tell(drawing) {
+    const frames = [drawing.frame, drawing.incoming].filter((frame) => framed.has(frame))
+    if (!frames.length || waiting) return
+    const code = codeOf(drawing)
+    const comments = commentsIn(drawing)
+    const offline = document.body.classList.contains('mg-offline')
+    const now = JSON.stringify([comments, offline])
+    for (const frame of frames) {
+      const has = framed.get(frame)
+      const changed = Object.entries(code).filter(([key, excerpt]) => has.code[key] !== excerpt)
+      if (!changed.length && has.comments === now) continue
+      framed.set(frame, { code, comments: now })
+      frame.contentWindow.postMessage({ type: 'update', code: Object.fromEntries(changed), comments, offline }, '*')
+    }
   }
 
   const isDark = () => document.documentElement.dataset.theme === 'dark'
@@ -240,6 +269,28 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   new MutationObserver(() => tellFrames({ type: 'theme', dark: isDark() }))
     .observe(document.documentElement, { attributeFilter: ['data-theme'] })
 
+  function tellAll() {
+    for (const drawing of drawings.values()) tell(drawing)
+  }
+
+  // Puts the caret in a comment's box, once the frame has it.
+  function write(drawing, frame, id) {
+    tell(drawing)
+    frame.postMessage({ type: 'write', id }, '*')
+  }
+
+  // Does to a card what the reviewer did to a frame's copy of it.
+  function actOn(card, { type, action, text, caret, key, ctrlKey, metaKey }) {
+    if (type === 'press') return [...card.querySelectorAll('[data-action]')].find((el) => el.dataset.action === action)?.click()
+    const box = card.querySelector('textarea')
+    if (!box) return
+    if (type === 'key') return box.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, metaKey }))
+    if (box.readOnly) return
+    box.value = text
+    box.setSelectionRange(...caret)
+    box.dispatchEvent(new Event('input'))
+  }
+
   window.addEventListener('message', ({ source, data }) => {
     const drawing = [...drawings.values()].find(({ frame, incoming }) => source === frame?.contentWindow || source === incoming?.contentWindow)
     if (!drawing) return
@@ -247,19 +298,27 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     switch (data?.type) {
       case 'ready':
         if (!incoming) break
-        framed.set(drawing.incoming, codeOf(drawing))
-        source.postMessage({ type: 'draw', html: drawing.html, code: framed.get(drawing.incoming), marks: marks(drawing), dark: isDark(), files, scroll: drawing.scroll }, '*')
+        framed.set(drawing.incoming, { code: codeOf(drawing), comments: null })
+        source.postMessage({ type: 'draw', html: drawing.html, code: framed.get(drawing.incoming).code, dark: isDark(), files, scroll: drawing.scroll }, '*')
+        tell(drawing)
         break
-      case 'drawn':
+      case 'drawn': {
         if (!incoming) break
+        const resume = drawing.frame && document.activeElement === drawing.frame ? drawing.writing : null
+        drawing.writing = null
         drawing.frame?.remove()
         drawing.frame = drawing.incoming
         drawing.incoming = null
         drawing.frame.className = drawing.id === shown ? 'mg-shown' : ''
         if (drawing.landing) drawing.frame.contentWindow.postMessage(drawing.landing, '*')
         drawing.landing = null
+        if (resume) {
+          drawing.frame.focus()
+          write(drawing, source, resume)
+        }
         send({ type: 'drawing_report', version: drawing.version, width: data.width, problems: data.problems })
         break
+      }
       case 'scroll':
         if (!incoming) drawing.scroll = Number(data.top) || 0
         break
@@ -268,10 +327,25 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         openFile(data.file, data.line)
         break
       case 'comment':
-        if (Object.hasOwn(drawing.code.sources, data.source)) comment(drawing, drawing.code.sources[data.source], data.line)
+        if (Object.hasOwn(drawing.code.sources, data.source)) write(drawing, source, comment(drawing, drawing.code.sources[data.source], data.line, data.block))
         break
-      case 'thread':
-        showThread(data.id)
+      case 'toggle':
+        toggleThread(data.id)
+        break
+      case 'press':
+      case 'type':
+      case 'key': {
+        const card = Object.values(drawing.code.sources).flatMap((of) => commentsOn(drawing, of)).find(({ id }) => id === data.id)?.card
+        if (!card) break
+        actOn(card, data)
+        if (data.action === 'write') write(drawing, source, data.id)
+        break
+      }
+      case 'writing':
+        if (!incoming) drawing.writing = data.id
+        break
+      case 'drawing':
+        open(data.id)
         break
       case 'visit':
         if (/^(https?|mailto):/.test(data.url)) window.open(data.url, '_blank', 'noopener,noreferrer')
@@ -295,31 +369,36 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     showLine(find) {
       const all = [...drawings.values()].sort((a, b) => (b.id === shown) - (a.id === shown))
       for (const drawing of all) {
-        for (const [source, of] of Object.entries(drawing.code.sources)) {
-          const line = find(of)
-          if (line === null || !showsLine(drawing, source, line)) continue
-          open(drawing.id)
-          const landing = { type: 'land', source, line }
-          if (drawing.incoming) drawing.landing = landing
-          else drawing.frame.contentWindow.postMessage(landing, '*')
-          return
-        }
+        const found = lineIn(drawing, find)
+        if (!found) continue
+        open(drawing.id)
+        const landing = { type: 'land', ...found }
+        if (drawing.incoming) drawing.landing = landing
+        else drawing.frame.contentWindow.postMessage(landing, '*')
+        return
       }
     },
-    /** Marks the lines with comments, after a change to any. */
-    markComments() {
-      for (const drawing of drawings.values()) drawing.frame?.contentWindow.postMessage({ type: 'marks', marks: marks(drawing) }, '*')
+    /** Whether a drawing shows a line, found as for `showLine`. */
+    hasLine: (id, find) => Boolean(lineIn(drawings.get(id), find)),
+    /** Shows the comments on code as they are, after a change to any. */
+    tellComments: tellAll,
+    /** Whether the reviewer is typing a comment in the drawing on show. */
+    isWriting() {
+      const { frame, writing } = drawings.get(shown) ?? {}
+      return Boolean(writing) && document.activeElement === frame
     },
     /** Takes the agent's new or changed drawing, and opens a new one if asked, unless the reviewer is writing. */
     draw(drawing, open) {
       if (update(drawing) && open && !isWriting()) show(drawing.id)
     },
-    /** Takes the code that changed along with the diff, to show once the page has drawn that diff. */
-    setCode(changes) {
+    /** Takes the code that changed along with the diff, to show once the page has drawn that diff if it is new. */
+    setCode(changes, newDiff) {
+      waiting ||= newDiff
       for (const [id, { version, code }] of Object.entries(changes)) {
         const drawing = drawings.get(id)
         if (drawing?.version === version) drawing.code = code
       }
+      tellAll()
     },
     /** Another page closed the drawing's tab, or opened it again. */
     setClosed(id, closed) {
@@ -342,7 +421,8 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     setFiles(paths) {
       files = paths
       tellFrames({ type: 'files', files })
-      tellAllCode()
+      waiting = false
+      tellAll()
     }
   }
 }
