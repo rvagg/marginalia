@@ -1,3 +1,9 @@
+## [0.20.0](https://github.com/rvagg/marginalia/compare/v0.19.0...v0.20.0) (2026-12-28)
+
+### Features
+
+* comment on ranges and deleted lines in tabs ([#124](https://github.com/rvagg/marginalia/issues/124)) ([6c3652d](https://github.com/rvagg/marginalia/commit/6c3652d984d41e9f40f7f7d367b3769c9ba4bf6f)), closes [#115](https://github.com/rvagg/marginalia/issues/115)
+
 ## [0.19.0](https://github.com/rvagg/marginalia/compare/v0.18.0...v0.19.0) (2026-12-28)
 
 ### Features
