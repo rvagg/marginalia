@@ -1,6 +1,6 @@
 # Marginalia agent guide
 
-Marginalia is a local, session-scoped code review sidecar for coding agents. It serves the current Git diff in a browser, accepts inline and general comments, sends those comments to the connected agent client, and returns agent replies to browser threads. The agent can also show drawings beside the diff.
+Marginalia is a local, session-scoped code review sidecar for coding agents. It serves the current Git diff in a browser, accepts inline and general comments, sends those comments to the connected agent client, and returns agent replies to browser threads. The agent can also start threads itself, and show drawings beside the diff.
 
 ## Runtime shape
 
@@ -13,7 +13,8 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
 - `src/delivery.ts` works out whether comments will wake the agent, and tells it what to do when they won't.
-- `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits.
+- `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits. It also finds the lines for a thread the agent starts.
+- `src/threads.ts` keeps the review's threads and numbers them.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
@@ -62,6 +63,12 @@ When operating through Marginalia:
 - Replace it with a concise final reply describing the result.
 - Do not duplicate Marginalia replies in the terminal.
 - Terminal prompts without a Marginalia channel tag receive normal terminal responses.
+
+### Threads the agent starts
+
+`comment` opens a thread on a line or range of any file in the project. It takes the names that a reviewer's comment arrives with, `line`, `side`, `start_line` and `start_side`, where `left` is only for a line the diff deletes. `anchorLines` in `src/code.ts` anchors it as the page would, so the page places, keeps and marks it outdated like any other thread. The diff is refreshed first, so the page has the lines before the thread. The tool returns the text of the lines, because an agent may miscount them.
+
+Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only the reviewer resolves it. On the page it opens hidden lines as any comment does, but it never scrolls, opens the panel or changes what's on show, as the agent may start several while the reviewer reads. If a drawing covers the diff, the Diff tab gets the dot that marks something unseen.
 
 ### Diff safety
 
@@ -147,6 +154,7 @@ The server exposes:
 - `set_title`: rename the session's review in the browser; an empty title clears it.
 - `stop`: stop HTTP and diff polling.
 - `reply`: reply to a browser thread; `ephemeral: true` is transient.
+- `comment`: start a thread on a line or range, in the diff or not.
 - `get_url`: return the browser URLs, and what the diff compares, which the reviewer can change.
 - `show_context`: show a project file, or part of it, in a tab beside the diff, as it is or at a ref.
 - `drawing_guide`: return how to write a drawing; it works without a review.

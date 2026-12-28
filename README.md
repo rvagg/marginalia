@@ -164,6 +164,14 @@ The agent calls the `start` tool, picks a port, and gives you the URL. Only the 
 
 The agent also gives the review a title, shown in the page header and the browser tab, so you can tell sessions apart. Name one yourself ("start marginalia, call it hardening") or ask for a new one later. Under Claude Code the header also shows the start of the session ID, as `claude --resume` lists it.
 
+### Reviews by the agent
+
+> "review my changes"
+
+> "what would you worry about in src/poller.ts?"
+
+The agent puts each point on the line it's about, in the diff or anywhere else in the project. Answer it there as you would a comment of your own. Only you can resolve it, so what's unresolved at the end is your list.
+
 ### Drawings
 
 Ask for a picture when it would explain more than prose:

@@ -641,8 +641,9 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
         showSession(msg.title, msg.session)
         showBase(msg.base ?? null, msg.from)
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
-        void showDiff(msg.diff)
+        // First, so that the diff opens the lines they're on.
         loadThreads(msg.threads ?? [])
+        void showDiff(msg.diff)
         drawings.load(msg.drawings ?? [])
         showPoll(msg.poll)
         ready = true
@@ -952,7 +953,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     const openInputs = saveOpenInputs()
 
     drawDiff(diffContainer, shown.join(''))
-    indexDiff(chunks)
+    indexDiff(chunks, shown)
 
     buildFileHeaders(chunks.map(modeChange))
     addExpanders(chunks, shown)
@@ -1107,6 +1108,13 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     if (found.includes(true)) renderDiff(latestDiff)
   }
 
+  // Whether a comment is on lines that the drawn diff hides, in a file already searched.
+  function isHidden({ file, target }) {
+    const entry = target && !isFixed(target) && diffIndex.get(shownPath(file))
+    const lines = entry && expansionOf(entry.chunk)?.lines
+    return Boolean(lines) && commentRanges(entry.shown, lines, [target]).length > 0
+  }
+
   // The render replaces the button just pressed; its successor takes the focus.
   function renderExpanded() {
     const pressed = document.activeElement?.dataset.expand
@@ -1237,8 +1245,9 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
 
   // The page knows a file by its new path, which its wrapper carries as
   // data-path; a comment on an old line is sent with the old path.
-  // path -> { wrapper, chunk, oldPath, left, right }: chunk is its part of the
-  // diff as sent; each side holds line -> text and line -> row.
+  // path -> { wrapper, chunk, shown, oldPath, left, right }: chunk is its part of
+  // the diff as sent, and shown as drawn, with its opened lines; each side holds
+  // line -> text and line -> row.
   let diffIndex = new Map()
   // Old path -> new path.
   let renames = new Map()
@@ -1250,7 +1259,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     return renames.get(file) ?? file
   }
 
-  function indexDiff(chunks) {
+  function indexDiff(chunks, shown = chunks) {
     diffIndex = new Map()
     renames = new Map()
     for (const [i, wrapper] of fileWrappers().entries()) {
@@ -1260,6 +1269,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
       const entry = {
         wrapper,
         chunk: chunks[i],
+        shown: shown[i],
         oldPath: from,
         left: { texts: new Map(), rows: new Map() },
         right: { texts: new Map(), rows: new Map() }
@@ -1811,11 +1821,17 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     thread.resolved = record.resolved
     thread.count = record.messages.length
     threads[record.id] = thread
+    // One the agent starts on code waits to be found, and leaves what the reviewer is reading in place.
+    const waits = !local && !quiet && Boolean(thread.file) && record.messages[0].from === 'assistant'
+    const view = waits ? captureView() : null
     if (local) renderThread(thread)
+    else if (!quiet && isHidden(thread)) renderDiff(latestDiff)
     else placeThread(thread)
+    if (view) restoreView(view)
+    if (waits && diffIndex.has(shownPath(thread.file)) && !isInTab(thread)) drawings.markDiff()
     if (quiet) return
     renderPanel()
-    if (agentReplied || (!local && (!thread.file || drawings.shown())) || (grew && thread.drawing)) reveal(thread)
+    if (agentReplied || (!local && !waits && (!thread.file || drawings.shown())) || (grew && thread.drawing)) reveal(thread)
   }
 
   // A page load or reconnect brings the server's full set.
@@ -1842,14 +1858,19 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     reveal(thread)
   }
 
+  // Whether the drawing on show has the thread's line.
+  function isInTab(thread) {
+    const tab = drawings.shown()
+    return tab !== null && thread.target !== null && drawings.hasRow(tab.id, rowFinder(thread))
+  }
+
   // Bring a thread into view when the agent answers, wherever it lives.
   function reveal(thread) {
     if (thread.where === 'drawing' && thread.drawing.id === drawings.shown()?.id) {
       thread.el.scrollIntoView({ block: 'end' })
       return
     }
-    const tab = drawings.shown()
-    const inTab = tab !== null && thread.target !== null && drawings.hasRow(tab.id, rowFinder(thread))
+    const inTab = isInTab(thread)
     if ((thread.where === 'line' || inTab) && minimized && !thread.shown) toggleThread(thread)
     if (inTab) return
     // A drawing on show covers the diff.

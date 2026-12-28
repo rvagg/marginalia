@@ -94,6 +94,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     // Covered, the diff keeps its layout but takes no focus or clicks.
     diff.inert = shown !== null
     diffName.ariaCurrent = shown === null ? 'page' : null
+    if (shown === null) diffName.classList.remove('mg-unseen')
     for (const { id, tab, name, frame } of drawings.values()) {
       if (!tab) continue
       const current = id === shown
@@ -381,6 +382,10 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     },
     /** Whether a drawing shows a row, found as for `showRow`. */
     hasRow: (id, find) => Boolean(rowIn(drawings.get(id), find)),
+    /** Marks the diff's tab as having something new, if a drawing covers it. */
+    markDiff() {
+      if (shown !== null) diffName.classList.add('mg-unseen')
+    },
     /** Shows the comments on code as they are, after a change to any. */
     tellComments: tellAll,
     /** Whether the reviewer is typing a comment in the drawing on show. */

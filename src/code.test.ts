@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { excerptKey, followCode, keepChanges, moveRange, readCode, type Hunk } from './code.js'
+import { anchorLines, excerptKey, followCode, keepChanges, moveRange, readCode, type Hunk } from './code.js'
 
 test('data-code names a file, a line, a range or the rest of a file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-code-'))
@@ -134,6 +134,47 @@ test('an excerpt keeps to its code through edits, and to its last sight of it on
     assert.deepEqual(await follow(lines), drawn)
   } finally {
     await rm(dir, { recursive: true })
+  }
+})
+
+test('anchorLines places a comment by number, on either side of the diff or outside it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-code-'))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, encoding: 'utf-8' })
+  try {
+    git('init', '-q')
+    const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`)
+    await writeFile(join(dir, 'old name.ts'), lines.join('\n') + '\n')
+    await writeFile(join(dir, 'gone.ts'), 'a\nb\n')
+    await writeFile(join(dir, 'same.ts'), 'x\ny\n')
+    git('add', '.')
+    git('commit', '-qm', 'one')
+    git('mv', 'old name.ts', 'new.ts')
+    await writeFile(join(dir, 'new.ts'), ['added', ...lines.with(5, 'changed')].join('\n') + '\n')
+    git('rm', '-q', 'gone.ts')
+    const diff = git('diff', '-M', 'HEAD')
+
+    const on = { side: 'right', anchor: { line: 7, text: 'changed', before: ['line 5', 'line 4', 'line 3'], after: ['line 7', 'line 8', 'line 9'] } }
+    assert.deepEqual(await anchorLines(dir, diff, { file: 'new.ts', line: 7 }), { file: 'new.ts', ...on, inDiff: true })
+    // A deleted line is read at its old path, as when the reviewer comments on one.
+    const deleted = { side: 'left', anchor: { line: 6, text: 'line 6', before: ['line 5', 'line 4', 'line 3'], after: ['line 7', 'line 8', 'line 9'] } }
+    assert.deepEqual(await anchorLines(dir, diff, { file: 'new.ts', line: 6, side: 'left' }), { file: 'old name.ts', ...deleted, inDiff: true })
+    assert.deepEqual(await anchorLines(dir, diff, { file: 'old name.ts', line: 7, start_line: 6, start_side: 'left' }),
+      { file: 'new.ts', ...on, start: deleted, code: 'line 6\nchanged', inDiff: true })
+    const { file, side, code } = await anchorLines(dir, diff, { file: 'gone.ts', line: 2, side: 'left', start_line: 1 })
+    assert.deepEqual([file, side, code], ['gone.ts', 'left', 'a\nb'])
+    assert.deepEqual(await anchorLines(dir, diff, { file: './same.ts', line: 2 }),
+      { file: 'same.ts', side: 'right', anchor: { line: 2, text: 'y', before: ['x'], after: [] }, inDiff: false })
+
+    for (const [lines, why] of [
+      [{ file: 'new.ts', line: 14 }, /new\.ts has 13 lines/],
+      [{ file: 'new.ts', line: 5, side: 'left' }, /the diff doesn't delete line 5 of old name\.ts/],
+      [{ file: 'same.ts', line: 1, side: 'left' }, /the diff doesn't delete line 1/],
+      [{ file: 'new.ts', line: 3, start_line: 4 }, /start above its last line/],
+      [{ file: 'gone.ts', line: 1 }, /can't read it \(ENOENT\)/],
+      [{ file: '../x', line: 1 }, /a file in the project/]
+    ] as const) await assert.rejects(anchorLines(dir, diff, lines), why)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })
 

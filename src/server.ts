@@ -40,7 +40,6 @@ const state: WebState = {
   lastDiff: '',
   diffFrom: '',
   projectDir: process.cwd(),
-  seq: 0,
   mailbox: new CommentMailbox(),
   threads: new ThreadLog(),
   drawings: new DrawingBoard(),
