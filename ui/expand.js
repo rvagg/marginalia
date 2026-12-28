@@ -37,8 +37,8 @@ export function lineTexts(lines) {
 }
 
 /** The number of a comment's line in the whole of its file, or null when it changed. */
-export function findLine({ side, anchor }, texts) {
-  const found = side === 'right' ? locateAnchor(anchor, texts) : null
+export function findLine({ side, anchor, commit }, texts) {
+  const found = side === 'right' || commit ? locateAnchor(anchor, texts) : null
   return found && found.fuzz <= MAX_HIDDEN_FUZZ ? found.line : null
 }
 

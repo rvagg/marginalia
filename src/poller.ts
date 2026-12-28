@@ -1,4 +1,8 @@
 import type { DiffResult } from './diff.js'
+import type { CodeChanges } from './drawings.js'
+
+/** A diff, and the code in drawings that changed along with it. */
+export type ReviewDiff = DiffResult & { code?: CodeChanges }
 
 /** How the reviewer sees polling: its current pace, and the last poll's error if it failed. */
 export interface PollStatus {
@@ -22,9 +26,9 @@ export interface DiffPollerOptions {
   paceStepsMs?: number[]
   getProjectDir: () => string
   getBase: () => string | undefined
-  getCurrentDiff: (projectDir: string, base?: string) => Promise<DiffResult>
+  getCurrentDiff: (projectDir: string, base?: string) => Promise<ReviewDiff>
   getLastDiff: () => DiffResult
-  setLastDiff: (result: DiffResult) => void
+  setLastDiff: (result: ReviewDiff) => void
   hasClients: () => boolean
   broadcast: (msg: Record<string, unknown>) => void
   log?: (msg: string) => void

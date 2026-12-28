@@ -10,7 +10,7 @@ import {
 import { readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { z } from 'zod'
-import { readCode, type DrawingCode } from './code.js'
+import { keepChanges, readCode, type DrawingCode } from './code.js'
 import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery, findClaudeCommand } from './delivery.js'
 import type { DrawingBoard, DrawingReport } from './drawings.js'
@@ -30,8 +30,8 @@ interface McpOptions {
   /** The address for commands on this machine, if one works without a token. */
   getLocalUrl: () => string | undefined
   getProjectDir: () => string
-  /** Bring the page's diff up to date with the files, or give up on a slow one. */
-  refreshDiff: () => Promise<void>
+  /** The page's diff, brought up to date with the files unless that's slow. */
+  refreshDiff: () => Promise<string>
   /** A sentence on what the diff compares, which the user can change in the page. */
   describeDiff: () => string
   mailbox: CommentMailbox
@@ -84,6 +84,7 @@ const ShowContextArgs = z.object({
   file: z.string().min(1),
   startLine: z.number().int().positive().optional(),
   endLine: z.number().int().positive().optional(),
+  ref: z.string().trim().min(1).optional(),
   label: z.string().optional(),
   thread_id: z.string().optional()
 }).strict()
@@ -115,11 +116,11 @@ Open a tab when the user asks to see something, or when it answers better than p
 - One file, or one part of it: show_context.
 - Code from several places, such as every caller of a function or two versions side by side: draw.
 - How parts connect, what happens in what order, how options or numbers compare, or which files to review first: draw.
-Call drawing_guide once, before your first drawing. When answering a comment, pass its thread_id and the thread links to the tab. Code in a tab is a snapshot: after editing code that a tab shows, open it again the same way to refresh it.
+Call drawing_guide once, before your first drawing. When answering a comment, pass its thread_id and the thread links to the tab. Code in a tab follows your edits by itself, so don't open it again to refresh it. To show an older version, give a ref: a commit, tag or branch. To keep a copy of code before you change it, give the ref "now".
 
 WHERE A COMMENT POINTS
-An inline comment has file, line, side and code, the text of that line. For a range, start_line and start_side give the first line, line and side the last, and code holds them all. side="right" is the new version, numbered as in the working tree. side="left" is a deleted line, numbered as in the old version: read it with git show <commit>:<file>, where the commit is base, or HEAD without one.
-drawing means the comment was made on a tab, and names the file you drew or showed there. If the comment also has a line, it's about that code, not the drawing. The line is numbered as in the snapshot, so if the file has changed since, look for code in it, nearest to that line.
+An inline comment has file, line, side and code, the text of that line. For a range, start_line and start_side give the first line, line and side the last, and code holds them all. side="right" is the new version, numbered as in the working tree. side="left" is an old version, either a deleted line or code you showed at a ref: read it with git show <commit>:<file>, where the commit is base, or HEAD without one.
+drawing means the comment was made on a tab, and names the file you drew or showed there. If the comment also has a line, it's about that code, not the drawing. With kept="true" it's about a copy, either code you kept with the ref "now" or code that has since been deleted, and the line is numbered as in that copy, not the working tree. Look for code in the file to find its place, or if an edit removed it, for the lines that were around it.
 
 RECEIVING COMMENTS
 start and get_url say whether comments will reach you by themselves. If not, do what they say: run the command they give in the background, or tell the user to ask you to check. When asked to check, call poll_comments. When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI}.`
@@ -246,13 +247,14 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'show_context',
-        description: "Show the user one file from the project, or one part of it, in a tab beside the diff, drawn as the diff draws code. They can comment on its lines. It works whether or not the file is in the diff. It shows the code as it is when you call this, so call it again after an edit. For code from several places, use draw.",
+        description: "Show the user one file from the project, or one part of it, in a tab beside the diff, drawn as the diff draws code. They can comment on its lines. It works whether or not the file is in the diff. The tab follows your edits by itself, unless you give a ref. For code from several places, or two versions side by side, use draw.",
         inputSchema: {
           type: 'object' as const,
           properties: {
             file: { type: 'string', description: 'File path relative to the project root' },
             startLine: { type: 'number', description: 'First line to show (1-based). Omit both lines for the whole file.' },
             endLine: { type: 'number', description: 'Last line to show (1-based)' },
+            ref: { type: 'string', description: 'Omit it for the current code, which follows edits. A commit, tag or branch shows the file as it is there; line numbers are then that version\'s. A branch means its latest commit when you call this, so for the code before this branch use the commit from git merge-base. "now" keeps a copy of the code as it is at this moment, uncommitted changes included, to compare with after you edit it.' },
             label: { type: 'string', description: 'A sentence on what to look at, shown above the code' },
             thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the code.' }
           },
@@ -269,7 +271,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'draw',
-        description: 'Show the user a diagram, a table, or code from several places, in a tab beside the diff, from an HTML file you have written. Read drawing_guide before your first. Drawing the same file again updates its tab, so do that to change a drawing or refresh the code in it. Returns what looks wrong in the browser, such as text that does not fit its box, or says that no browser was open to check it.',
+        description: 'Show the user a diagram, a table, or code from several places, in a tab beside the diff, from an HTML file you have written. Read drawing_guide before your first. Drawing the same file again updates its tab. Code in it follows your edits by itself, so draw again only to change the drawing, with its line numbers brought up to date. Returns what looks wrong in the browser, such as text that does not fit its box, or says that no browser was open to check it.',
         inputSchema: {
           type: 'object' as const,
           properties: {
@@ -292,7 +294,7 @@ export function createMcpServer(opts: McpOptions) {
   }))
 
   /** Shows a drawing, its HTML read from `file` unless given, and says how it came out. */
-  async function present({ file, title, html, thread_id }: { file: string, title: string, html?: string, thread_id?: string }): Promise<string> {
+  async function present({ file, title, html, kept, thread_id }: { file: string, title: string, html?: string, kept?: DrawingCode['sources'], thread_id?: string }): Promise<string> {
     if (!isRunning()) return notRunning()
     const thread = thread_id === undefined ? undefined : threads.get(thread_id)
     if (thread_id !== undefined && !thread) return `error: this review has no thread ${thread_id}`
@@ -304,14 +306,17 @@ export function createMcpServer(opts: McpOptions) {
     if (Buffer.byteLength(html) > MAX_DRAWING_BYTES) return `error: the drawing is over ${MAX_DRAWING_BYTES / 1024} KB`
     let code: DrawingCode
     try {
-      code = await readCode(getProjectDir(), html)
+      code = await readCode(getProjectDir(), html, kept)
     } catch (err) {
       return `error: ${err instanceof Error ? err.message : err}`
     }
-    // The page takes the changes in the code from its diff, which may not have an edit made just now.
-    if (Object.keys(code.refs).length) await refreshDiff()
-
     const drawing = drawings.show(file, title, html, code)
+    if (Object.keys(code.excerpts).length) {
+      // The page takes the changes in the code from its diff, which may not have an edit made just now.
+      keepChanges(code, await refreshDiff())
+      // Nor may the code, if the edit came after it was read.
+      drawings.update(await drawings.follow(getProjectDir(), [drawing.id]))
+    }
     const drawn = hasPage() ? drawings.drawn(drawing.version, DRAWN_TIMEOUT_MS) : undefined
     // Opening over the diff, or over another drawing, would hide the thread the reviewer is reading.
     broadcast({ type: 'drawing', drawing, open: !thread?.file && !thread?.drawing })
@@ -372,18 +377,21 @@ export function createMcpServer(opts: McpOptions) {
       case 'show_context': {
         const parsed = parseArgs(ShowContextArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        const { file, startLine, endLine, label = '', thread_id } = parsed.data
+        const { file, startLine, endLine, ref, label = '', thread_id } = parsed.data
         const part = (startLine ?? endLine) ? `:${startLine ?? 1}-${endLine ?? ''}` : ''
-        const html = `<div data-code="${escapeXmlAttribute(file + part)}">${escapeXmlText(label)}</div>`
-        // Each part has its own tab, so that a thread's link stays with the lines it was about.
-        return { content: [{ type: 'text', text: await present({ file: resolve(getProjectDir(), file) + part, title: basename(file) + part, html, thread_id }) }] }
+        const at = ref === undefined ? '' : ref === 'now' ? ' (snapshot)' : `@${ref}`
+        const html = `<div data-code="${escapeXmlAttribute(file + part)}"${ref ? ` data-ref="${escapeXmlAttribute(ref)}"` : ''}>${escapeXmlText(label)}</div>`
+        // Each part and version has its own tab, so that a thread's link stays with the lines it was about.
+        return { content: [{ type: 'text', text: await present({ file: resolve(getProjectDir(), file) + part + at, title: basename(file) + part + at, html, thread_id }) }] }
       }
       case 'drawing_guide':
         return { content: [{ type: 'text', text: await readFile(DRAWING_GUIDE, 'utf-8') }] }
       case 'draw': {
         const parsed = parseArgs(DrawArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        return { content: [{ type: 'text', text: await present({ ...parsed.data, file: resolve(getProjectDir(), parsed.data.file) }) }] }
+        const file = resolve(getProjectDir(), parsed.data.file)
+        // Correcting a note beside code that was kept must not replace that code with today's.
+        return { content: [{ type: 'text', text: await present({ ...parsed.data, file, kept: drawings.of(file)?.code.sources }) }] }
       }
       case 'poll_comments': {
         // A client polling a stopped review learns why once it has drained what's left.

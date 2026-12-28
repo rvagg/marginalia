@@ -13,7 +13,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
 - `src/delivery.ts` works out whether comments will wake the agent, and tells it what to do when they won't.
-- `src/code.ts` reads the lines of the project that a drawing asks for.
+- `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
@@ -85,9 +85,13 @@ The review page can approve permission prompts and holds the access token, so no
 
 The frame checks each version once it's drawn, for blocked scripts and requests, and text that's cut off, overlapping or crossed by a line. `draw` waits up to five seconds for the first page's report and returns it, so the agent can fix what it can't see. Until a frame has reported, it's laid out behind the diff, because Chromium may not give a hidden frame a size; in a background tab the report waits until the reviewer looks at the page. Don't make a frame `inert`: Chromium swallows the first click after that's lifted. The report is capped, because it quotes the drawing.
 
-A drawing shows code by naming it: `data-code="src/a.ts:12-30"`. `src/code.ts` reads those files, from the project only, when the agent draws, so the code is a snapshot and drawing again refreshes it. The review page turns the lines into rows with the code that draws the diff, changes included when the file still matches the diff, and passes them to the frame; a drawing therefore looks like the diff without a second renderer. `show_context` is a drawing with one such element, and each range of a file has its own tab. The + beside a line starts an ordinary thread on it, so it's in the diff too when the file is, and otherwise only in the Comments panel, whose link to the line goes back to the drawing. The box opens in that panel; the frame gets only a bubble for each thread, and asks for a box or a thread to be shown.
+A drawing shows code by naming it: `data-code="src/a.ts:12-30"`. `src/code.ts` reads those files, from the project only. The review page turns the lines into rows with the code that draws the diff, changes included when the file matches the diff, and passes them to the frame; a drawing therefore looks like the diff without a second renderer. `show_context` is a drawing with one such element, and each range of a file has its own tab. The + beside a line starts an ordinary thread on it, so it's in the diff too when the file is, and otherwise only in the Comments panel, whose link to the line goes back to the drawing. The box opens in that panel; the frame gets only a bubble for each thread, and asks for a box or a thread to be shown.
 
-A frame loads once for each version. Diff updates, theme changes and switching tabs leave it alone, and a new version replaces the old only when it's ready, at the same scroll position. Moving a frame within the document reloads it, so don't.
+The code follows the working tree. When the diff changes, the server reads the files again and sends what changed in the `diff` message itself, because the page matches one to the other. An excerpt keeps to its code: `git diff` between the text as drawn and as it is gives the lines' new numbers. Compare with the text as drawn, not the last one read, so that undoing an edit undoes its effect. Code that has left the project stays on show as it was drawn, labelled Deleted. A file git ignores is only read again when the diff changes for some other reason.
+
+`data-ref`, or `ref` for `show_context`, fixes the version. A commit, tag or branch is resolved to its commit once, when drawn. `now` keeps the working tree's code as it is, and drawing the same file again keeps that copy, so the agent can correct a note beside it. A commit's code has none of the diff's colours. A kept copy has those it had when it was kept, in `changes`: plain, it would look like old code. `.mg-fixed` hatches the header of all code that doesn't follow edits, and makes a copy's colours faint, so it isn't taken for the current diff. A comment on a commit's code goes out as `side="left"` with that commit as `base`, and has no place in the diff; its thread keeps the `commit`. One on code kept with `now`, or since deleted, has `kept="true"`, because no commit has its line numbers. A kept copy's thread also stays out of the diff, and keeps `keptAt`, the time that tells one copy from another.
+
+A frame loads once for each version. Theme changes and switching tabs leave it alone, changed code replaces the old in place, with the line being read kept where it is, and a new version replaces the old only when it's ready, at the same scroll position. Moving a frame within the document reloads it, so don't.
 
 `ui/drawing.css` and `ui/drawing-guide.md` describe the same classes; change them together.
 
@@ -138,7 +142,7 @@ The server exposes:
 - `stop`: stop HTTP and diff polling.
 - `reply`: reply to a browser thread; `ephemeral: true` is transient.
 - `get_url`: return the browser URLs, and what the diff compares, which the reviewer can change.
-- `show_context`: show a project file, or part of it, in a tab beside the diff.
+- `show_context`: show a project file, or part of it, in a tab beside the diff, as it is or at a ref.
 - `drawing_guide`: return how to write a drawing; it works without a review.
 - `draw`: show an HTML file as a drawing, linked from a thread if one is given, and return what looks wrong with it.
 - `poll_comments`: drain queued comments for clients without live delivery.

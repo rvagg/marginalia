@@ -1,6 +1,6 @@
 import { createAnchor, locateAnchor } from './anchor.js'
 import { createBasePicker } from './base-picker.js'
-import { createDrawings } from './drawings.js'
+import { createDrawings, keptTime } from './drawings.js'
 import { commentRanges, cutDiff, expandDiff, findLine, fileLines, fitsDiff, hiddenGaps, lineTexts, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
 import { compareTreePaths, sortFileDiffs } from './file-order.js'
 import { filePaths } from './file-paths.js'
@@ -114,6 +114,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     icons: { diff: ICON_FILE_DIFF, drawing: ICON_DRAWING, close: ICON_X },
     send,
     openFile: (file, line) => { void showLine(file, line) },
+    changesIn: ({ file, live, changes = null }) => live ? diffIndex.get(file)?.chunk ?? null : changes,
     drawCode,
     comment: commentOnCode,
     marksOn: commentMarks,
@@ -185,9 +186,9 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   }
 
   // The lines a drawing asks for, as rows that look as they do in the diff.
-  function drawCode({ file, from, to }, text) {
+  function drawCode({ file, text }, range, changes) {
     const holder = document.createElement('div')
-    drawDiff(holder, cutDiff(diffIndex.get(file)?.chunk ?? null, file, fileLines(text), [from, to]))
+    drawDiff(holder, cutDiff(changes, file, fileLines(text), range))
     const table = holder.querySelector('.d2h-diff-table')
     table.querySelector('tr:has(.d2h-info)').remove()
     return table.outerHTML
@@ -195,11 +196,16 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
 
   // A comment on a drawing's code is written in the Comments panel, as its frame
   // has none of the page's code for comments.
-  function commentOnCode(drawing, file, line) {
+  function commentOnCode(drawing, { file, text, live, commit, keptAt }, line) {
+    const anchor = createAnchor(lineTexts(fileLines(text)), line)
+    if (!anchor) return
     openPanel()
-    const open = codeDrafts().find((draft) => draft.file === file && draft.target.anchor.line === line)
+    const kept = !live && !commit
+    const open = codeDrafts().find((draft) => draft.file === file && draft.target.anchor.line === line &&
+      draft.target.commit === commit && draft.target.keptAt === keptAt && draft.target.kept === kept)
     if (open) return open.textarea.focus()
-    const target = { side: 'right', anchor: createAnchor(lineTexts(fileLines(drawing.code.files[file])), line) }
+    // The agent reads a commit's version of a file as it does the diff's old side.
+    const target = { side: commit ? 'left' : 'right', anchor, commit, keptAt, kept }
     const el = document.createElement('div')
     el.className = 'comment-input-row'
     const next = codeDrafts().find((draft) => panelOrder({ file, target }, draft) < 0)
@@ -216,13 +222,35 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     return [...commentsList.children].filter((el) => commentInputs.has(el)).map((el) => ({ el, ...commentInputs.get(el) }))
   }
 
+  // An open box keeps to its line as the code in its tab changes.
+  function moveCodeDrafts() {
+    for (const { file, target, drawing, follow } of codeDrafts()) {
+      const versions = Object.values(drawing?.code.sources ?? {}).filter((source) => source.file === file && !source.commit && !source.keptAt)
+      if (!versions.length || target.commit || target.kept) continue
+      const texts = lineTexts(fileLines(versions.find(({ live }) => live)?.text ?? ''))
+      const line = findLine(target, texts)
+      follow(line === null ? null : createAnchor(texts, line))
+    }
+  }
+
+  // Whether a comment is on a commit's code or a kept copy, which edits don't change.
+  function isFixed(target) {
+    return Boolean(target?.commit || target?.keptAt)
+  }
+
+  // Whether a comment is on a line of this version of a file.
+  function isAbout({ file, target }, version) {
+    return Boolean(target) && target.commit === version.commit && target.keptAt === version.keptAt &&
+      (isFixed(target) ? file : shownPath(file)) === version.file
+  }
+
   // The comments on a file's lines, for a drawing that shows them.
-  function commentMarks(file, text) {
-    const about = (comment) => comment.target && shownPath(comment.file) === file
+  function commentMarks(source) {
+    const about = (comment) => isAbout(comment, source)
     const open = Object.values(threads).filter((thread) => !thread.resolved && about(thread))
     const drafts = codeDrafts().filter(about)
     if (!open.length && !drafts.length) return []
-    const texts = lineTexts(fileLines(text))
+    const texts = lineTexts(fileLines(source.text))
     return [
       ...open.map((thread) => ({ line: findLine(thread.target, texts), id: thread.id, html: bubbleContent(thread) })),
       ...drafts.map(({ target }) => ({ line: findLine(target, texts) }))
@@ -550,6 +578,8 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
         break
       case 'diff':
         showBase(msg.base ?? null, msg.from)
+        drawings.setCode(msg.code ?? {})
+        moveCodeDrafts()
         if (msg.diff !== latestDiff) {
           void showDiff(msg.diff)
           dismissPermission()
@@ -960,7 +990,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   function commentTargets(file) {
     const drafts = [...diffContainer.querySelectorAll('.comment-input-row')].map((row) => commentInputs.get(row))
     return [...Object.values(threads), ...drafts, ...heldDrafts]
-      .filter((comment) => comment?.target && shownPath(comment.file) === file)
+      .filter((comment) => comment && isAbout(comment, { file }))
       .map((comment) => comment.target)
   }
 
@@ -1468,6 +1498,8 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
 
   function lineName(target) {
     if (!target) return 'File'
+    if (target.commit) return `Line ${target.anchor.line} at ${target.commit.slice(0, 7)}`
+    if (target.keptAt) return `Line ${target.anchor.line} as of ${keptTime(target.keptAt)}`
     return target.start ? `Lines ${target.start.anchor.line} to ${target.anchor.line}` : `Line ${target.anchor.line}`
   }
 
@@ -1525,6 +1557,26 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     // no longer names that code, so the comment goes to the file instead.
     let changed = false
 
+    function markChanged(is = true) {
+      if (is === changed) return
+      changed = is
+      if (!is) return cell.querySelector('.mg-label-outdated').remove()
+      const note = document.createElement('span')
+      note.className = 'mg-label mg-label-outdated'
+      note.textContent = 'Outdated'
+      note.title = 'The line changed or left the diff; this sends as a file comment'
+      cell.querySelector('.mg-thread-header').append(note)
+    }
+
+    // For a box in the panel, which isn't redrawn with the diff.
+    input.follow = (anchor) => {
+      markChanged(!anchor)
+      if (!anchor) return
+      target.anchor = anchor
+      cell.querySelector('.mg-thread-title > :last-child').textContent = lineName(target)
+      cell.querySelector('.mg-thread-code > span').textContent = anchor.line
+    }
+
     function cleanup() {
       discard(input.pending)
       tr.remove()
@@ -1534,7 +1586,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     function compose(text) {
       const on = input.drawing && { drawing: input.drawing.id }
       if (!file) return { type: 'general', text, ...on }
-      const path = shownPath(file)
+      const path = isFixed(target) ? file : shownPath(file)
       if (isFileLevel) return { type: 'comment', file: path, line: 0, side: 'right', text }
       if (changed) {
         const where = target.start ? `former lines ${target.start.anchor.line} to ${target.anchor.line}` : `former line ${target.anchor.line}`
@@ -1542,9 +1594,11 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
         return { type: 'comment', file: path, line: 0, side: 'right', text: quoted }
       }
       return {
-        type: 'comment', file: target.side === 'left' ? diffIndex.get(path)?.oldPath ?? path : path,
+        type: 'comment', file: target.side === 'left' && !target.commit ? diffIndex.get(path)?.oldPath ?? path : path,
         line: target.anchor.line, side: target.side, text, anchor: target.anchor,
         ...on,
+        ...(target.commit && { commit: target.commit }),
+        ...(target.kept && { kept: true, kept_at: target.keptAt }),
         ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
       }
     }
@@ -1590,14 +1644,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       el: tr,
       focus: () => textarea.focus(),
       tintFrom: (row) => tintGutter(gutter, row),
-      markChanged() {
-        changed = true
-        const note = document.createElement('span')
-        note.className = 'mg-label mg-label-outdated'
-        note.textContent = 'Outdated'
-        note.title = 'The line changed or left the diff; this sends as a file comment'
-        cell.querySelector('.mg-thread-header').append(note)
-      },
+      markChanged,
       restore(text, focused, [start, end]) {
         textarea.value = text
         if (!focused) return
@@ -1700,7 +1747,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     const local = threads[record.id]
     const thread = local ?? {
       id: record.id,
-      target: record.anchor ? { side: record.side, anchor: record.anchor, ...(record.start && { start: record.start, code: record.code }) } : null,
+      target: record.anchor ? { side: record.side, anchor: record.anchor, commit: record.commit, keptAt: record.keptAt, ...(record.start && { start: record.start, code: record.code }) } : null,
       el: null,
       bubble: null,
       collapsed: record.resolved,
@@ -1782,7 +1829,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   }
 
   // Puts a thread in the diff, or records why it can't go there: thread.where
-  // is line, file, outdated (its line changed), gone (its file left the diff),
+  // is line, file, outdated (its line changed), gone (the diff doesn't have its file),
   // drawing (it's under that) or general. As on GitHub, only the panel shows
   // outdated threads.
   function placeThread(thread) {
@@ -1804,7 +1851,8 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       thread.where = 'general'
       return
     }
-    const top = fileTopRow(thread.file)
+    // A line of another version of the file has no place in the diff.
+    const top = isFixed(thread.target) ? null : fileTopRow(thread.file)
     if (!top) {
       thread.where = 'gone'
       return
@@ -1965,7 +2013,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
         `<button type="button" class="mg-icon-btn mg-chevron" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
         `<span class="mg-thread-title">${title}</span>` +
         (thread.where === 'outdated' ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
-        (thread.where === 'gone' ? '<span class="mg-label" title="The file is not in the diff">Not in diff</span>' : '') +
+        (thread.where === 'gone' && !isFixed(thread.target) ? '<span class="mg-label" title="The file is not in the diff">Not in diff</span>' : '') +
         (thread.resolved ? '<span class="mg-label">Resolved</span>' : '') +
         (view === 'inline' && thread.bubble ? `<button type="button" class="mg-icon-btn mg-thread-minimize" data-action="minimize" title="Minimize to a bubble">${ICON_FOLD}</button>` : '') +
       '</div>' +
@@ -2103,7 +2151,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       return
     }
     if (thread.where === 'gone' && thread.target) {
-      drawings.showLine(shownPath(thread.file), (text) => findLine(thread.target, lineTexts(fileLines(text))))
+      drawings.showLine((source) => isAbout(thread, source) ? findLine(thread.target, lineTexts(fileLines(source.text))) : null)
       uncoverStage()
     }
     if (thread.where !== 'line' && thread.where !== 'file') return

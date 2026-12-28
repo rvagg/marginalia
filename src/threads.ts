@@ -15,6 +15,10 @@ export interface Thread {
   side?: string
   /** The browser's line anchor, kept as sent so a reload can place the thread. */
   anchor?: unknown
+  /** The commit whose version of the file the line is in, when that isn't one of the diff's. */
+  commit?: string
+  /** When the copy the line is in was kept, for a comment on one. */
+  keptAt?: number
   /** A range's first line, as the browser anchored it; anchor is its last. */
   start?: unknown
   /** The text of a range's lines. */
@@ -25,7 +29,7 @@ export interface Thread {
   messages: ThreadMessage[]
 }
 
-export type NewThread = Pick<Thread, 'id' | 'file' | 'side' | 'anchor' | 'start' | 'code' | 'drawing'>
+export type NewThread = Pick<Thread, 'id' | 'file' | 'side' | 'anchor' | 'commit' | 'keptAt' | 'start' | 'code' | 'drawing'>
 
 /**
  * Every review thread for the session, so a reload or another tab shows the

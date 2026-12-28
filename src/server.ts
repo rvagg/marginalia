@@ -11,7 +11,7 @@ import type { WebSocket } from 'ws'
 import { createMcpServer } from './mcp.js'
 import { broadcast as sendToTabs, createHttpServer } from './http.js'
 import { getCurrentDiff, repositoryRoot } from './diff.js'
-import { createDiffPoller, type DiffPoller } from './poller.js'
+import { createDiffPoller, type DiffPoller, type ReviewDiff } from './poller.js'
 import { settleBase } from './refs.js'
 import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
@@ -156,11 +156,10 @@ async function startReview(opts: StartOptions): Promise<string> {
     intervalMs: 500,
     getProjectDir: () => state.projectDir,
     getBase: () => state.base,
-    getCurrentDiff,
+    getCurrentDiff: takeDiff,
     getLastDiff: () => ({ diff: state.lastDiff, from: state.diffFrom }),
-    setLastDiff: ({ diff, from }) => {
-      state.lastDiff = diff
-      state.diffFrom = from
+    setLastDiff: (result) => {
+      keepDiff(result)
       state.noteActivity()
     },
     hasClients: () => state.clients.size > 0,
@@ -183,17 +182,29 @@ async function startReview(opts: StartOptions): Promise<string> {
   return diffSeconds >= 2 ? `${serverUrl}\n(the diff took ${diffSeconds.toFixed(1)}s; live updates will be paced to match)` : serverUrl
 }
 
+// Drawings show code from the diff's files, so the page needs both from the same moment.
+async function takeDiff(dir: string, base?: string): Promise<ReviewDiff> {
+  const result = await getCurrentDiff(dir, base)
+  if (result.diff === state.lastDiff) return result
+  return { ...result, code: await state.drawings.follow(dir) }
+}
+
+function keepDiff({ diff, from, code = {} }: ReviewDiff): void {
+  state.lastDiff = diff
+  state.diffFrom = from
+  state.drawings.update(code)
+}
+
 let baseRequest = 0
 
 // The latest request wins; an earlier one that finishes later is dropped.
 async function setBase(base: string | undefined): Promise<void> {
   const request = ++baseRequest
-  const { diff, from } = await getCurrentDiff(state.projectDir, base)
+  const result = await takeDiff(state.projectDir, base)
   if (request !== baseRequest) return
   state.base = base
-  state.lastDiff = diff
-  state.diffFrom = from
-  broadcast({ type: 'diff', diff, from, base: base ?? null })
+  keepDiff(result)
+  broadcast({ type: 'diff', ...result, base: base ?? null })
   // Refresh the poll status, which may report the old base's failure.
   poller?.kick()
 }
@@ -247,7 +258,10 @@ const { server: mcp, publishComment } = createMcpServer({
   getUrl: () => serverUrl,
   getLocalUrl: () => localUrl,
   getProjectDir: () => state.projectDir,
-  refreshDiff: async () => { await poller?.refresh(DIFF_REFRESH_MS) },
+  refreshDiff: async () => {
+    await poller?.refresh(DIFF_REFRESH_MS)
+    return state.lastDiff
+  },
   describeDiff: () => `The diff compares the files in ${state.projectDir}, new ones included, with commit ${state.diffFrom.slice(0, 12)}, ${state.base ? `the merge-base of HEAD and ${state.base}` : 'the last commit'}.`,
   mailbox: state.mailbox,
   threads: state.threads,

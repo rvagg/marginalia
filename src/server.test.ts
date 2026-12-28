@@ -101,6 +101,36 @@ test('a review started in a subfolder takes paths from the root of the repositor
   }
 })
 
+test('an edit reaches the page as one message, with the diff and the code in a tab that it changed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-live-'))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  await writeFile(join(dir, 'a.ts'), 'one\ntwo\n')
+  const { client, call } = await connectClient()
+  try {
+    const url = /http:\S+/.exec(await call('start', { dir }))![0]
+    await call('show_context', { file: 'a.ts', startLine: 2, endLine: 2 })
+    const ws = new WebSocket(url.replace(/^http/, 'ws'), ['marginalia'])
+    const messages: Array<Record<string, any>> = []
+    const changed = new Promise<Record<string, any>>(resolve => {
+      ws.on('message', raw => {
+        const msg = JSON.parse(raw.toString())
+        messages.push(msg)
+        if (msg.type === 'init') void writeFile(join(dir, 'a.ts'), 'zero\none\ntwo\n')
+        if (msg.type === 'diff') resolve(msg)
+      })
+    })
+    const { diff, code } = await changed
+    const [drawing] = messages[0]!.drawings
+    assert.match(diff, /^\+zero$/m)
+    assert.equal(code[drawing.id].version, drawing.version)
+    assert.deepEqual(Object.values<any>(code[drawing.id].code.excerpts).map(({ range }) => range), [[3, 3]])
+    ws.close()
+  } finally {
+    await client.close()
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
 test('a review started against a commit message search keeps the commit it finds', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-search-'))
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim()

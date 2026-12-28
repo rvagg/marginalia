@@ -31,6 +31,7 @@
     if (type === 'theme') setTheme(e.data.dark)
     if (type === 'files') setFiles(e.data.files)
     if (type === 'marks') setMarks(e.data.marks)
+    if (type === 'code') updateCode(e.data)
     if (type === 'land') land(e.data)
     if (type === 'draw') draw(e.data)
   })
@@ -89,30 +90,80 @@
 
   // --- Code ---
 
+  // As excerptKey in src/code.ts.
+  const keyOf = ({ dataset: { code, ref = null, mark = null } }) => JSON.stringify([code, ref, mark])
+
   // Puts the lines each data-code asks for under a header naming them. What
   // the agent wrote inside the element goes between, as a note.
   function fillCode(code) {
     for (const el of root.querySelectorAll('[data-code]')) {
-      const found = code[el.dataset.code]
+      const found = code[keyOf(el)]
       if (!found) {
         errors.add(`data-code="${el.dataset.code}" has no code: put the attribute's value in quotes.`)
         continue
       }
-      const { file, from, to, rows } = found
       const note = part('mg-code-note')
       note.append(...el.childNodes)
-      const name = document.createElement('code')
-      name.textContent = file
-      name.dataset.file = `${file}:${from}`
-      const header = part('mg-code-header')
-      header.append(name, from === to ? `Line ${from}` : `Lines ${from} to ${to}`)
-      const body = part('mg-code-rows')
-      body.innerHTML = rows
-      body.dataset.of = file
-      markRows(body, el.dataset.mark)
       el.classList.add('mg-code')
-      el.append(header, ...(note.textContent.trim() ? [note] : []), body)
+      el.append(part('mg-code-header'), ...(note.textContent.trim() ? [note] : []), part('mg-code-rows'))
+      showCode(el, found)
     }
+  }
+
+  function showCode(el, { source, file, range: [from, to], marks, rows, live, version }) {
+    const name = document.createElement('code')
+    name.textContent = file
+    // Only the working tree's lines are numbered as in the diff.
+    name.dataset.file = live ? `${file}:${from}` : file
+    const [header, body] = [el.querySelector('.mg-code-header'), el.querySelector('.mg-code-rows')]
+    header.replaceChildren(name, from === to ? `Line ${from}` : `Lines ${from} to ${to}`)
+    el.classList.toggle('mg-fixed', Boolean(version))
+    if (version) {
+      const label = document.createElement('span')
+      label.className = 'mg-label'
+      Object.assign(label, version)
+      header.append(label)
+    }
+    body.innerHTML = rows
+    body.dataset.of = source
+    markRows(body, marks)
+  }
+
+  // Shows code that has changed, in place.
+  function updateCode({ code, marks }) {
+    const hold = holdPlace()
+    for (const el of root.querySelectorAll('.mg-code')) {
+      const found = code[keyOf(el)]
+      if (found) showCode(el, found)
+    }
+    setMarks(marks)
+    markLinks()
+    hold()
+  }
+
+  // Returns what keeps the reader's place through a change: the line at the top
+  // of the window, or outside any code the element there.
+  function holdPlace() {
+    if (!scrollY) return () => {}
+    const top = Math.max(0, ...[...root.querySelectorAll('.mg-code-header')].map((el) => el.getBoundingClientRect())
+      .filter((at) => at.top <= 0).map((at) => at.bottom))
+    const below = (els) => [...els].find((el) => el.getBoundingClientRect().bottom > top)
+    const body = below(root.querySelectorAll('.mg-code-rows'))
+    const row = body && body.getBoundingClientRect().top < top ? below(body.querySelectorAll('tr')) : null
+    const textsOf = () => [...body.querySelectorAll('tr')].map((row) => row.textContent)
+    const before = row && textsOf()
+    const at = row && [...body.querySelectorAll('tr')].indexOf(row)
+    const fixed = row ?? below(root.querySelectorAll(':scope > *')) ?? root
+    const offset = fixed.getBoundingClientRect().top
+
+    // The line's new place, counted from whichever end of the code hasn't changed.
+    const newRow = () => {
+      const after = textsOf()
+      const same = before.findIndex((text, i) => text !== after[i])
+      const index = same === -1 || at < same ? at : at + after.length - before.length
+      return body.querySelectorAll('tr')[Math.min(Math.max(index, 0), after.length - 1)]
+    }
+    return () => scrollBy({ top: (row ? newRow() : fixed).getBoundingClientRect().top - offset, behavior: 'instant' })
   }
 
   function part(className) {
@@ -123,18 +174,17 @@
 
   const lineOf = (row) => Number(row.querySelector('.line-num2')?.textContent)
 
-  // data-mark names the lines to look at, such as 349 or 349-352,360.
-  function markRows(body, marks = '') {
-    const ranges = marks.split(',').map((mark) => mark.split('-').map(Number))
+  // The lines the agent wants looked at.
+  function markRows(body, marks) {
     for (const row of body.querySelectorAll('tr')) {
       const line = lineOf(row)
-      if (line && ranges.some(([from, to = from]) => from <= line && line <= to)) row.classList.add('mg-marked')
+      if (line && marks.some(([from, to]) => from <= line && line <= to)) row.classList.add('mg-marked')
     }
   }
 
   // A line can be in more than one piece of code.
-  function rowsAt(file, line) {
-    return [...root.querySelectorAll('.mg-code-rows')].filter((body) => body.dataset.of === file)
+  function rowsAt(source, line) {
+    return [...root.querySelectorAll('.mg-code-rows')].filter((body) => body.dataset.of === source)
       .flatMap((body) => [...body.querySelectorAll('tr')].filter((row) => lineOf(row) === line))
   }
 
@@ -143,8 +193,8 @@
   function setMarks(marks) {
     for (const el of root.querySelectorAll('.mg-code-rows .mg-bubble')) el.remove()
     for (const row of root.querySelectorAll('.mg-commenting')) row.classList.remove('mg-commenting')
-    for (const { file, line, id, html } of marks) {
-      for (const row of rowsAt(file, line)) {
+    for (const { source, line, id, html } of marks) {
+      for (const row of rowsAt(source, line)) {
         if (!id) {
           row.classList.add('mg-commenting')
           continue
@@ -159,8 +209,8 @@
     }
   }
 
-  function land({ file, line }) {
-    const [row] = rowsAt(file, line)
+  function land({ source, line }) {
+    const [row] = rowsAt(source, line)
     if (!row) return
     row.scrollIntoView({ block: 'center' })
     row.classList.add('mg-landed')
@@ -197,7 +247,7 @@
     const number = e.target.closest?.('.mg-code-rows .d2h-code-linenumber')
     if (number) {
       const line = lineOf(number.closest('tr'))
-      if (line) post({ type: 'comment', file: number.closest('.mg-code-rows').dataset.of, line })
+      if (line) post({ type: 'comment', source: number.closest('.mg-code-rows').dataset.of, line })
       return
     }
     const link = e.target.closest?.('[data-file][role="link"], a[href]')

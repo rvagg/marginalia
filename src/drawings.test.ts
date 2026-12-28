@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readCode } from './code.js'
 import { DrawingBoard } from './drawings.js'
 
 test('drawing a file again updates its drawing and opens a closed tab', () => {
@@ -24,4 +28,32 @@ test('a wait takes the report on its own version, or gives up', async () => {
   board.report(2, { width: 390, problems: ['from a second page'] })
   assert.deepEqual(await drawn, { width: 800, problems: [] })
   assert.equal(await board.drawn(3, 1), undefined)
+})
+
+test('a board follows the code in its drawings, but for one drawn again meanwhile', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-board-'))
+  try {
+    await writeFile(join(dir, 'a.ts'), 'one\n')
+    const board = new DrawingBoard()
+    const draw = async () => board.show('/tmp/a.html', 'Code', '', await readCode(dir, '<p data-code="a.ts"></p>'))
+    const drawing = await draw()
+    board.show('/tmp/b.html', 'No code', '<p>1</p>')
+    assert.deepEqual(await board.follow(dir), {})
+
+    await writeFile(join(dir, 'a.ts'), 'zero\none\n')
+    const changes = await board.follow(dir)
+    assert.deepEqual([Object.keys(changes), changes[drawing.id]?.version], [[drawing.id], drawing.version])
+    board.update(changes)
+    assert.equal(board.get(drawing.id)?.code.sources['a.ts']?.text, 'zero\none\n')
+    assert.deepEqual(await board.follow(dir), {})
+
+    await writeFile(join(dir, 'a.ts'), 'two\n')
+    const late = await board.follow(dir)
+    await writeFile(join(dir, 'a.ts'), 'three\n')
+    await draw()
+    board.update(late)
+    assert.equal(board.get(drawing.id)?.code.sources['a.ts']?.text, 'three\n')
+  } finally {
+    await rm(dir, { recursive: true })
+  }
 })
