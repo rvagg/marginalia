@@ -251,14 +251,6 @@ body { display: flex; flex-direction: column; }
 
 /* --- File header controls --- */
 
-.mg-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0;
-  border: 1px solid transparent; border-radius: 6px;
-  background: transparent; color: var(--mg-text-muted);
-  cursor: pointer; user-select: none;
-}
-.mg-icon-btn:hover { background: var(--mg-control-hover); }
 .mg-chevron svg { transition: transform 0.1s; }
 .mg-chevron[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .mg-copy-path { margin-left: 4px; }
@@ -294,100 +286,6 @@ body { display: flex; flex-direction: column; }
 @media (max-width: 600px) {
   .mg-diffstat-bar, .mg-viewed-toggle span, .mg-expand-file { display: none; }
 }
-
-/* --- Comment rows and thread cards --- */
-
-.mg-comment-row > td {
-  padding: 0 !important;
-  border: none !important;
-  background: var(--mg-bg) !important;
-}
-.mg-comment-row > td.mg-row-gutter-ins { background: var(--mg-diff-ins-gutter-bg) !important; }
-.mg-comment-row > td.mg-row-gutter-del { background: var(--mg-diff-del-gutter-bg) !important; }
-
-.mg-thread {
-  max-width: 760px;
-  margin: 4px 16px 8px 6px;
-  background: var(--mg-bg);
-  border: 1px solid var(--mg-border);
-  border-radius: 6px;
-  box-shadow: 0 1px 1px rgba(31, 35, 40, 0.04);
-  font-family: var(--mg-sans); font-size: 14px; line-height: 1.5;
-  color: var(--mg-text);
-  white-space: normal;
-}
-
-.mg-thread-header {
-  display: flex; align-items: center; gap: 4px;
-  min-height: 36px; padding: 0 8px 0 4px;
-  font-size: 12px; color: var(--mg-text-muted);
-}
-.mg-thread-header strong { color: var(--mg-text); font-weight: 500; }
-.mg-thread-minimize { margin-left: auto; }
-.mg-label + .mg-thread-minimize { margin-left: 0; }
-.mg-comment-form .mg-thread-header { padding-left: 12px; }
-.mg-thread-body { border-top: 1px solid var(--mg-border); }
-.mg-thread-collapsed .mg-thread-body, .mg-thread-collapsed .mg-thread-footer { display: none; }
-
-.mg-label-outdated { color: var(--mg-attention); border-color: var(--mg-attention); }
-
-.mg-thread-code {
-  margin: 0; padding: 4px 12px;
-  font-family: var(--mg-mono); font-size: 12px; line-height: 20px;
-  white-space: pre-wrap; overflow-wrap: anywhere;
-  background: var(--mg-surface); border-bottom: 1px solid var(--mg-border);
-}
-.mg-thread-code span { display: inline-block; min-width: 32px; color: var(--mg-text-muted); }
-
-.mg-comment { padding: 12px 12px 8px; }
-.mg-comment-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.mg-comment-header strong { font-weight: 500; }
-.mg-time { font-size: 12px; color: var(--mg-text-muted); }
-.mg-comment-ephemeral { opacity: 0.6; font-style: italic; }
-.mg-drawing-link { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin-top: 4px; }
-.mg-drawing-link svg { flex: none; color: var(--mg-text-muted); }
-.mg-drawing-link span { overflow: hidden; text-overflow: ellipsis; }
-
-.mg-thread-reply { padding: 0 8px 8px; }
-.mg-reply-trigger {
-  width: 100%; height: 32px; padding: 0 12px;
-  text-align: left; font-family: inherit; font-size: 14px;
-  border: 1px solid var(--mg-border); border-radius: 6px;
-  background: var(--mg-bg); color: var(--mg-text-muted);
-  cursor: text;
-}
-.mg-thread-footer { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--mg-border); }
-
-.mg-form-body { padding: 8px; }
-.mg-comment-form .mg-thread-code { border-top: 1px solid var(--mg-border); border-bottom: none; }
-.mg-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
-.mg-tab {
-  height: 32px; padding: 0 12px;
-  font-family: inherit; font-size: 14px; font-weight: 500;
-  border: 1px solid transparent; border-radius: 6px;
-  background: none; color: var(--mg-text-muted);
-  cursor: pointer;
-}
-.mg-tab.selected { color: var(--mg-text); background: var(--mg-btn-bg); border-color: var(--mg-border); }
-.mg-preview { min-height: 98px; padding: 8px 10px; border: 1px solid var(--mg-border); border-radius: 6px; }
-.mg-preview.hidden, .mg-textarea.hidden { display: none; }
-
-.mg-textarea {
-  display: block; width: 100%; box-sizing: border-box;
-  background: var(--mg-bg); color: var(--mg-text);
-  border: 1px solid var(--mg-border); border-radius: 6px;
-  padding: 8px 10px;
-  font-family: inherit; font-size: 14px; line-height: 1.5;
-  resize: vertical; outline: none;
-}
-.mg-textarea:focus { border-color: var(--mg-accent); box-shadow: inset 0 0 0 1px var(--mg-accent); }
-.comment-input-actions { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
-
-/* A submission's progress; a box stays open until the server has it. */
-.mg-send-state { margin-right: auto; align-self: center; font-size: 12px; color: var(--mg-text-muted); }
-#chat-toggle .mg-send-state { margin-right: 0; }
-.mg-send-state.mg-send-failed, body.mg-offline .mg-send-state:empty::before { color: var(--mg-danger); }
-body.mg-offline .mg-send-state:empty::before { content: 'Disconnected'; }
 
 /* --- Comments panel --- */
 
@@ -429,15 +327,6 @@ body.mg-offline .mg-send-state:empty::before { content: 'Disconnected'; }
 .mg-panel-summary:empty + #comments-list > .comment-input-row:first-child { margin-top: 12px; }
 #comments-list .mg-thread { margin: 0; max-width: none; }
 .mg-panel-empty { padding: 24px; text-align: center; color: var(--mg-text-muted); }
-
-.mg-thread-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.mg-thread-file {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding: 0; border: none; background: none;
-  font-family: var(--mg-mono); font-size: 12px; color: var(--mg-text);
-}
-button.mg-thread-file { cursor: pointer; }
-button.mg-thread-file:hover { color: var(--mg-accent); text-decoration: underline; }
 
 /* --- Popovers --- */
 
@@ -512,7 +401,7 @@ button.mg-thread-file:hover { color: var(--mg-accent); text-decoration: underlin
 }
 
 #general-input:focus { border-color: var(--mg-accent); box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.15); }
-
+#chat-toggle .mg-send-state { margin-right: 0; }
 
 /* --- Buttons --- */
 

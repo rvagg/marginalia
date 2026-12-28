@@ -128,28 +128,16 @@ html, body {
 .mg-btn-primary { background: var(--mg-btn-primary); border-color: rgba(31, 35, 40, 0.15); color: #fff; }
 .mg-btn-primary:hover { background: var(--mg-btn-primary-hover); }
 
-/* --- Comments --- */
-
-.mg-avatar {
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 24px; height: 24px; border-radius: 50%;
-  font-size: 11px; font-weight: 600; color: #fff;
-  background: var(--mg-comment-user);
-}
-.mg-avatar-assistant { background: var(--mg-comment-assistant); }
-
-/* A thread minimized to the end of its line. */
-.mg-bubble {
-  flex: none; align-self: flex-start;
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 20px; margin: 0 8px 0 auto; padding: 0 6px 0 2px;
-  font-family: var(--mg-sans); font-size: 12px; line-height: 1;
-  border: 1px solid transparent; border-radius: 2em;
+.mg-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 1px solid transparent; border-radius: 6px;
   background: transparent; color: var(--mg-text-muted);
-  cursor: pointer;
+  cursor: pointer; user-select: none;
 }
-.mg-bubble:hover, .mg-bubble.pressed { border-color: var(--mg-border); background: var(--mg-bg); }
-.mg-bubble .mg-avatar { width: 16px; height: 16px; font-size: 9px; }
+.mg-icon-btn:hover { background: var(--mg-control-hover); }
+
+/* --- Lines of code --- */
 
 /* The line a link leads to. */
 .mg-landed > td { animation: mg-landed 2s ease-out; }
