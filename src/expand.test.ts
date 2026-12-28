@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createAnchor } from '../ui/anchor.js'
-import { commentRanges, cutDiff, expandDiff, fileLines, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type LineRange } from '../ui/expand.js'
+import { commentRanges, cutDiff, expandDiff, fileLines, fileRows, findRows, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, wholeFileRanges, type CommentTarget, type LineRange } from '../ui/expand.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'marginalia-expand-'))
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
@@ -169,7 +169,37 @@ test('a commented range with a deletion inside is found', () => {
   const before = numbered(200)
   const now = before.toSpliced(99, 1)
   const target = { ...comment(now, 80, 110), code: before.slice(79, 111).join('\n') }
-  assert.deepEqual(commentRanges(gitDiff(text(before), text(now)), fileLines(text(now)), [target]), [[77, 113]])
+  const ranges = (target: CommentTarget) => commentRanges(gitDiff(text(before), text(now)), fileLines(text(now)), [target])
+  assert.deepEqual(ranges(target), [[77, 113]])
+
+  // Or at an end: the deleted line itself is never hidden, but the range reaches lines that are.
+  const deleted = { side: 'left' as const, anchor: comment(before, 100).anchor }
+  assert.deepEqual(ranges(deleted), [])
+  assert.deepEqual(ranges({ ...deleted, start: comment(now, 80), code: before.slice(79, 100).join('\n') }), [[77, 103]])
+  assert.deepEqual(ranges({ ...comment(now, 110), start: deleted, code: before.slice(99, 111).join('\n') }), [[97, 113]])
+})
+
+test('a file has its deleted lines among its own, and comments are found on both', () => {
+  const before = numbered(60)
+  const now = edit(before, 10).toSpliced(39, 1).toSpliced(20, 0, 'new').slice(0, -1)
+  const file = fileRows(gitDiff(text(before), text(now)), fileLines(text(now)))
+  const names = (rows: typeof file.rows | null) => rows?.map(({ name }) => name)
+  assert.equal(file.rows.map(({ name, text }) => (name.startsWith('L') ? '-' : ' ') + text).join('\n') + '\n',
+    gitDiff(text(before), text(now), 1000).split(/^@@.*\n/m)[1]?.replaceAll(/^\+/gm, ' '))
+  assert.deepEqual([...file.left.values()], before)
+  assert.deepEqual([...file.right.values()], now)
+  assert.deepEqual(file.rows.filter(({ right }) => right === null).map(({ name, at }) => [name, at]), [['L10', 10], ['L40', 41], ['L60', 59]])
+
+  const deleted = { side: 'left' as const, anchor: comment(before, 40).anchor }
+  assert.deepEqual(names(findRows(deleted, file)), ['L40'])
+  const range = { ...comment(now, 41), start: { side: 'right' as const, anchor: comment(now, 40).anchor }, code: 'line 39\nline 40\nline 41' }
+  assert.deepEqual(names(findRows(range, file)), ['R40', 'L40', 'R41'])
+  assert.equal(findRows({ ...range, code: 'line 39\nline 41' }, file), null)
+  assert.equal(findRows({ ...comment(now, 40), start: comment(now, 41) }, file), null)
+
+  // Once the line is back, it's an ordinary one.
+  assert.deepEqual(names(findRows(deleted, fileRows(gitDiff(text(before), text(edit(before, 10))), fileLines(text(edit(before, 10)))))), ['R40'])
+  assert.deepEqual(names(findRows(deleted, fileRows(null, fileLines(text(now))))), undefined)
 })
 
 test('ranges follow their lines through an edit', () => {

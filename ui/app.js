@@ -1,11 +1,12 @@
 import { createAnchor, locateAnchor } from './anchor.js'
 import { createBasePicker } from './base-picker.js'
 import { createDrawings, keptTime } from './drawings.js'
-import { commentRanges, cutDiff, expandDiff, findLine, fileLines, fitsDiff, hiddenGaps, lineTexts, moveRanges, newBlobId, stepRange, wholeFileRanges } from './expand.js'
-import { compareTreePaths, sortFileDiffs } from './file-order.js'
+import { commentRanges, cutDiff, expandDiff, fileLines, fileRows, findRows, fitsDiff, hiddenGaps, moveRanges, newBlobId, stepRange, textOf, wholeFileRanges } from './expand.js'
+import { sortFileDiffs } from './file-order.js'
 import { filePaths } from './file-paths.js'
 import { buildTree, treeKey } from './file-tree.js'
 import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
+import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
 
 (function () {
   'use strict'
@@ -114,7 +115,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     icons: { diff: ICON_FILE_DIFF, drawing: ICON_DRAWING, close: ICON_X },
     send,
     openFile: (file, line) => { void showLine(file, line) },
-    changesIn: ({ file, live, changes = null }) => live ? diffIndex.get(file)?.chunk ?? null : changes,
+    changesIn,
     drawCode,
     comment: commentOnCode,
     commentsOn,
@@ -162,7 +163,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       input.drawing = null
       if (input.target) input.setAway(true)
       else box.querySelector('.mg-thread-title').textContent = 'General comment'
-      commentsList.prepend(box)
+      commentsList.append(box)
     }
     tabComments.replaceChildren()
     if (boxes.length) openPanel()
@@ -206,15 +207,60 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   new MutationObserver(() => drawings.tellComments()).observe(tabCards, { subtree: true, childList: true, characterData: true, attributes: true })
   let drafts = 0
 
-  function commentOnCode(drawing, { file, text, live, commit, keptAt }, line, block) {
-    const anchor = createAnchor(lineTexts(fileLines(text)), line)
-    if (!anchor) return null
-    const kept = !live && !commit
-    const open = codeDrafts().find((draft) => draft.drawing === drawing && draft.file === file && draft.target.anchor.line === line &&
-      draft.target.commit === commit && draft.target.keptAt === keptAt && draft.target.kept === kept)
+  // The rows of a version of a file that a tab shows, deleted lines included.
+  // Kept with the changes they were read from, until those or the file differ.
+  const sourceRows = new WeakMap()
+  function rowsOf(source) {
+    const changes = changesIn(source)
+    if (sourceRows.get(source)?.changes !== changes) sourceRows.set(source, { changes, file: fileRows(changes, fileLines(source.text)) })
+    return sourceRows.get(source).file
+  }
+
+  // A file's part of the diff, for a kept copy as it was then.
+  function changesIn({ file, live, changes = null }) {
+    return live ? diffIndex.get(file)?.chunk ?? null : changes
+  }
+
+  // The path a comment on a kept copy carries: for a deleted line, the one it was deleted from.
+  function pathIn({ file, changes }, { side }) {
+    return side === 'left' && changes ? filePaths(changes).from : file
+  }
+
+  // A target as lineTarget makes for the diff, from the names of the first and last rows.
+  function codeTarget(source, [first, last]) {
+    const { live, commit, keptAt, from } = source
+    const file = rowsOf(source)
+    const [start, end] = [first, last].map((name) => file.rows.findIndex((row) => row.name === name))
+    const rows = start === -1 ? [] : file.rows.slice(start, end + 1)
+    if (!rows.length) return null
+    const point = (row) => {
+      // The agent reads a commit's version of a file as it does the diff's old side.
+      const side = commit || row.right === null ? 'left' : 'right'
+      return { side, anchor: createAnchor(file[side], row[side]) }
+    }
+    return {
+      ...point(rows.at(-1)), commit, keptAt, kept: !live && !commit,
+      // The commit that has a copy's deleted lines. The diff may have moved on from it.
+      ...(from && rows.some(({ right }) => right === null) && { base: from }),
+      ...(rows.length > 1 && { start: point(rows[0]), code: textOf(rows) })
+    }
+  }
+
+  // A target with its lines numbered as in the file now, or null if they changed.
+  function movedTarget(target, file) {
+    const rows = findRows(target, file)
+    if (!rows) return null
+    const move = ({ side }, row) => ({ side, anchor: createAnchor(file[side], row[side]) })
+    return { ...move(target, rows.at(-1)), ...(target.start && { start: move(target.start, rows[0]) }) }
+  }
+
+  function commentOnCode(drawing, source, lines, block) {
+    const target = codeTarget(source, lines)
+    if (!target) return null
+    const file = pathIn(source, target)
+    const isOn = (other) => ['side', 'commit', 'keptAt', 'kept'].every((key) => other[key] === target[key]) && other.anchor.line === target.anchor.line
+    const open = codeDrafts().find((draft) => draft.drawing === drawing && draft.file === file && isOn(draft.target))
     if (open) return open.el.dataset.draft
-    // The agent reads a commit's version of a file as it does the diff's old side.
-    const target = { side: commit ? 'left' : 'right', anchor, commit, keptAt, kept }
     const el = document.createElement('div')
     el.className = 'comment-input-row'
     el.dataset.draft = `d_${++drafts}`
@@ -234,14 +280,12 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   // Keeps each open box by its line as the code in its tab changes.
   function placeCodeDrafts() {
     for (const { el, file, target, drawing, follow, setAway } of codeDrafts()) {
-      const { sources } = drawing.code
-      const versions = Object.values(sources).filter((source) => isAbout({ file, target }, source))
+      const versions = Object.values(drawing.code.sources).filter((source) => isAbout({ file, target }, source))
       if (versions.length && !isFixed(target) && !target.kept) {
-        const texts = lineTexts(fileLines(versions.find(({ live }) => live)?.text ?? ''))
-        const line = findLine(target, texts)
-        follow(line === null ? null : createAnchor(texts, line))
+        const live = versions.find(({ live }) => live)
+        follow(live ? movedTarget(target, rowsOf(live)) : null)
       }
-      const away = commentInputs.get(el).changed ? !versions.length : !drawings.hasLine(drawing.id, lineFinder({ file, target }))
+      const away = commentInputs.get(el).changed ? !versions.length : !drawings.hasRow(drawing.id, rowFinder({ file, target }))
       const host = away ? tabNotes(drawing.id) : tabCards
       if (el.parentElement !== host) host.append(el)
       setAway(away)
@@ -256,12 +300,12 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   // Whether a comment is on a line of this version of a file.
   function isAbout({ file, target }, version) {
     return Boolean(target) && target.commit === version.commit && target.keptAt === version.keptAt &&
-      (isFixed(target) ? file : shownPath(file)) === version.file
+      (isFixed(target) ? file === pathIn(version, target) : shownPath(file) === version.file)
   }
 
-  // Finds a comment's line in a version of a file, if it's on that version.
-  function lineFinder(comment) {
-    return (source) => isAbout(comment, source) ? findLine(comment.target, lineTexts(fileLines(source.text))) : null
+  // Finds the row a comment goes under in a version of a file, if it's on that version.
+  function rowFinder({ file, target }) {
+    return (source) => isAbout({ file, target }, source) ? findRows(target, rowsOf(source))?.at(-1) ?? null : null
   }
 
   // The threads and open boxes on a version of a file, for a drawing that shows it.
@@ -270,14 +314,17 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     const open = Object.values(threads).filter(about)
     const boxes = [...tabCards.children].map((el) => ({ el, ...commentInputs.get(el) })).filter((box) => box.drawing?.id === drawing.id && about(box))
     if (!open.length && !boxes.length) return []
-    const texts = lineTexts(fileLines(source.text))
+    const linesOf = (target) => {
+      const rows = findRows(target, rowsOf(source))
+      return rows && [rows[0].name, rows.at(-1).name]
+    }
     return [
       ...open.map((thread) => ({
-        id: thread.id, line: findLine(thread.target, texts),
+        id: thread.id, lines: linesOf(thread.target),
         card: minimized && !thread.shown ? null : tabCard(thread),
         ...(minimized && { bubble: bubble(thread).outerHTML })
-      })).filter(({ line }) => line !== null),
-      ...boxes.map(({ el, target, changed, block }) => ({ id: el.dataset.draft, line: changed ? null : findLine(target, texts), card: el, block }))
+      })).filter(({ lines }) => lines),
+      ...boxes.map(({ el, target, changed, block }) => ({ id: el.dataset.draft, lines: changed ? null : linesOf(target), card: el, block }))
     ]
   }
 
@@ -613,10 +660,11 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       case 'diff':
         showBase(msg.base ?? null, msg.from)
         drawings.setCode(msg.code ?? {}, msg.diff !== latestDiff)
-        placeCodeDrafts()
         if (msg.diff !== latestDiff) {
           void showDiff(msg.diff)
           dismissPermission()
+        } else {
+          placeCodeDrafts()
         }
         break
       case 'stopped':
@@ -1230,6 +1278,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       }
       diffIndex.set(to, entry)
     }
+    placeCodeDrafts()
     drawings.setFiles([...diffIndex.keys(), ...renames.keys()])
   }
 
@@ -1488,28 +1537,9 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     inputRow.focus()
   }
 
-  function markCommenting(rows, className = 'mg-commenting') {
-    for (const row of rows) row.classList.add(className)
-    return () => { for (const row of rows) row.classList.remove(className) }
-  }
-
   // The rows a placed range thread covers, for showing its range on hover.
   function threadRangeRows(thread) {
     return thread.target?.start ? locateRange(thread.file, thread.target) ?? [] : []
-  }
-
-  // The diff lines from one row to another, in either order, within one hunk:
-  // as on GitHub, a range stops at a hunk boundary.
-  function rowsBetween(from, to) {
-    if (!from || !to) return to ? [to] : []
-    const forward = from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING
-    const rows = [from]
-    for (let row = from; row !== to;) {
-      row = forward ? row.nextElementSibling : row.previousElementSibling
-      if (!row || row.classList.contains('d2h-info') || row.querySelector('td.d2h-info')) break
-      if (row.querySelector('.d2h-code-linenumber')) rows.push(row)
-    }
-    return forward ? rows : rows.reverse()
   }
 
   // A comment row spans the diff table: a gutter cell that keeps its line's
@@ -1530,17 +1560,17 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     gutter.className = 'mg-row-gutter' + (kind ? ' mg-row-gutter-' + kind : '')
   }
 
-  // Sides belong to the diff: a commit's code or a kept copy has only lines.
+  // A commit's code has only one side.
   function lineLabel(target) {
-    const label = (t) => (isFixed(target) ? '' : t.side === 'left' ? 'L' : 'R') + t.anchor.line
+    const label = (t) => (target.commit ? '' : t.side === 'left' ? 'L' : 'R') + t.anchor.line
     return target.start ? `lines <strong>${label(target.start)}</strong> to <strong>${label(target)}</strong>` : `line <strong>${label(target)}</strong>`
   }
 
   function lineName(target) {
     if (!target) return 'File'
-    if (target.commit) return `Line ${target.anchor.line} at ${target.commit.slice(0, 7)}`
-    if (target.keptAt) return `Line ${target.anchor.line} as of ${keptTime(target.keptAt)}`
-    return target.start ? `Lines ${target.start.anchor.line} to ${target.anchor.line}` : `Line ${target.anchor.line}`
+    const { start, anchor, commit, keptAt } = target
+    const lines = start ? `Lines ${start.anchor.line} to ${anchor.line}` : `Line ${anchor.line}`
+    return lines + (commit ? ` at ${commit.slice(0, 7)}` : keptAt ? ` as of ${keptTime(keptAt)}` : '')
   }
 
   // The commented code, for the panel, which has no diff around it.
@@ -1605,9 +1635,9 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     }
 
     // For a box on a tab's code, which isn't redrawn with the diff.
-    input.follow = (anchor) => {
-      markChanged(!anchor)
-      if (anchor) target.anchor = anchor
+    input.follow = (moved) => {
+      markChanged(!moved)
+      Object.assign(target, moved)
     }
 
     // Away from its line, the box names the file and quotes the line.
@@ -1635,10 +1665,11 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
         return { type: 'comment', file: path, line: 0, side: 'right', text: quoted }
       }
       return {
-        type: 'comment', file: target.side === 'left' && !target.commit ? diffIndex.get(path)?.oldPath ?? path : path,
+        type: 'comment', file: target.side === 'left' && !isFixed(target) ? diffIndex.get(path)?.oldPath ?? path : path,
         line: target.anchor.line, side: target.side, text, anchor: target.anchor,
         ...on,
         ...(target.commit && { commit: target.commit }),
+        ...(target.base && { base: target.base }),
         ...(target.kept && { kept: true, kept_at: target.keptAt }),
         ...(target.start && { start_line: target.start.anchor.line, start_side: target.start.side, start: target.start, code: target.code })
       }
@@ -1707,51 +1738,14 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
 
   // --- Gutter click handlers ---
 
-  // Press on a line number and release on the same line to comment on it, or
-  // drag over more lines in the hunk to comment on the range.
   function attachGutterHandlers() {
-    diffContainer.querySelectorAll('.d2h-code-linenumber').forEach((el) => {
+    for (const el of diffContainer.querySelectorAll('.d2h-code-linenumber:not(.d2h-info)')) {
       el.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return
-        const startRow = el.closest('tr')
-        if (!startRow || startRow.querySelector('td.d2h-info') || !parseLineInfo(el)) return
-        e.preventDefault()
         const { path } = el.closest('.d2h-file-wrapper').dataset
-        const tbody = startRow.parentElement
-        let rows = [startRow]
-        let overRow = startRow
-        // The range keeps its bar, and each end its +, until the comment box opens.
-        const mark = () => {
-          const unbar = markCommenting(rows)
-          const unedge = markCommenting([rows[0], rows.at(-1)], 'mg-range-edge')
-          return () => { unbar(); unedge() }
-        }
-        let unmark = mark()
-
-        const move = (ev) => {
-          const row = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('tr')
-          if (!row || row === overRow || row.parentElement !== tbody || !row.querySelector('.d2h-code-linenumber')) return
-          overRow = row
-          unmark()
-          rows = rowsBetween(startRow, row)
-          unmark = mark()
-        }
-        // A touch scroll cancels the drag, and a re-render mid-drag discards it.
-        const end = (ev) => {
-          document.removeEventListener('pointermove', move)
-          document.removeEventListener('pointerup', end)
-          document.removeEventListener('pointercancel', end)
-          unmark()
-          if (ev.type === 'pointerup' && rows.every(row => row.isConnected)) openCommentInput(path, rows)
-        }
-        // Captured, a release outside the window still ends the drag.
-        el.setPointerCapture?.(e.pointerId)
-        document.addEventListener('pointermove', move)
-        document.addEventListener('pointerup', end)
-        document.addEventListener('pointercancel', end)
+        if (parseLineInfo(el)) pickLines(e, el, (rows) => openCommentInput(path, rows))
       })
       el.addEventListener('click', (e) => e.stopPropagation())
-    })
+    }
   }
 
   function parseLineInfo(lineNumEl) {
@@ -1793,6 +1787,8 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       el: null,
       tabEl: null,
       bubble: null,
+      // Takes away the bar beside its range, which shows while the pointer is over it.
+      unmark: null,
       collapsed: record.resolved,
       panelCollapsed: record.resolved,
       reply: null,
@@ -1853,7 +1849,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       return
     }
     const tab = drawings.shown()
-    const inTab = tab !== null && thread.target !== null && drawings.hasLine(tab.id, lineFinder(thread))
+    const inTab = tab !== null && thread.target !== null && drawings.hasRow(tab.id, rowFinder(thread))
     if ((thread.where === 'line' || inTab) && minimized && !thread.shown) toggleThread(thread)
     if (inTab) return
     // A drawing on show covers the diff.
@@ -1883,6 +1879,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       return
     }
     thread.el?.remove()
+    thread.unmark?.()
     thread.bubble?.remove()
     thread.bubble = null
     if (!thread.file) {
@@ -1909,9 +1906,8 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     if (!thread.el) {
       const { tr } = commentRow('comment-thread-row')
       tr.dataset.threadId = thread.id
-      let unmark = null
-      tr.addEventListener('mouseenter', () => { unmark = markCommenting(threadRangeRows(thread), 'mg-in-range') })
-      tr.addEventListener('mouseleave', () => { unmark?.() })
+      tr.addEventListener('mouseenter', () => { thread.unmark = markCommenting(threadRangeRows(thread), 'mg-in-range') })
+      tr.addEventListener('mouseleave', () => thread.unmark?.())
       thread.el = tr
     }
     tintGutter(thread.el.firstChild, row)
@@ -2197,7 +2193,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       thread.collapsed = false
       if (minimized && !thread.shown) toggleThread(thread)
       renderThread(thread)
-      drawings.showLine(lineFinder(thread))
+      drawings.showRow(rowFinder(thread))
       uncoverStage()
     }
     if (thread.where !== 'line' && thread.where !== 'file') return
@@ -2232,7 +2228,7 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
     const found = locateAnchor(target.anchor, lines.texts)
     // Until the file is searched, a near match may stand in for a hidden line,
     // and mustn't replace its anchor.
-    const provisional = found?.fuzz !== 0 && target.side === 'right' && searchFile(path)
+    const provisional = found?.fuzz !== 0 && searchFile(path)
     if (!found) return null
     if (!provisional) target.anchor = createAnchor(lines.texts, found.line)
     return lines.rows.get(found.line)
@@ -2248,15 +2244,9 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
   minimizeToggle.innerHTML = ICON_FOLD
   document.getElementById('comments-close').innerHTML = ICON_X
 
-  // General threads first, then threads in file tree and line order.
-  function panelOrder(a, b) {
-    const at = ({ messages }) => messages?.[0].at ?? Number.MAX_SAFE_INTEGER
-    if (!a.file || !b.file) return (a.file ? 1 : 0) - (b.file ? 1 : 0) || at(a) - at(b)
-    return compareTreePaths(shownPath(a.file), shownPath(b.file)) || ((a.target?.start ?? a.target)?.anchor.line ?? 0) - ((b.target?.start ?? b.target)?.anchor.line ?? 0)
-  }
-
   function renderPanel() {
-    const all = Object.values(threads).sort(panelOrder)
+    // In the order they were started, as the server sends them.
+    const all = Object.values(threads)
     const unresolved = all.filter(t => !t.resolved)
     commentsCount.textContent = unresolved.length || ''
     renderTree()
@@ -2277,20 +2267,18 @@ import { createPanels, createTabPanel, TREE_BESIDE } from './panels.js'
       ? active.closest('[data-thread-id]')?.dataset.threadId
       : null
     panelCards.clear()
-    // Boxes left from a review that restarted. Threads are placed around them,
-    // as moving one would lose the caret.
-    const drafts = [...commentsList.children].filter((el) => commentInputs.has(el)).map((el) => ({ el, ...commentInputs.get(el) }))
     for (const el of [...commentsList.children]) if (!commentInputs.has(el)) el.remove()
+    // Boxes left from a review that restarted stay last. Moving one would lose the caret.
+    const box = commentsList.firstElementChild
     for (const thread of shown) {
       const wrap = document.createElement('div')
       wrap.dataset.threadId = thread.id
-      const next = drafts.find((draft) => panelOrder(thread, draft) <= 0)
-      commentsList.insertBefore(wrap, next?.el ?? null)
+      commentsList.insertBefore(wrap, box)
       mountCard(thread, 'panel', wrap)
       panelCards.set(thread.id, wrap)
     }
     if (focusId) panelCards.get(focusId)?.querySelector('.thread-reply-input')?.focus()
-    if (!shown.length && !drafts.length) {
+    if (!shown.length && !box) {
       const empty = document.createElement('p')
       empty.className = 'mg-panel-empty'
       empty.textContent = all.length ? 'No unresolved conversations' : 'No conversations yet'

@@ -31,15 +31,46 @@ export function fileLines(text) {
   return lines
 }
 
-/** Line number to text, as the page shows it and anchors record it. */
-export function lineTexts(lines) {
-  return new Map(lines.map((line, i) => [i + 1, line.replace(/\r?(\n.*)?$/, '')]))
+/**
+ * A file as its diff shows it with nothing hidden, deleted lines included.
+ * Without a diff that fits `lines`, every line is context.
+ * @param {string | null} diff the file's diff, if it has one
+ * @param {string[]} lines the file's new version, from fileLines
+ * @returns {FileRows}
+ */
+export function fileRows(diff, lines) {
+  const rows = allRows(diff, lines).rows.map(({ row, oldLine, newLine, at }) => ({
+    name: isNew(row) ? `R${newLine}` : `L${oldLine}`,
+    left: isOld(row) ? oldLine : null,
+    right: isNew(row) ? newLine : null,
+    at,
+    // As the page shows it and anchors record it.
+    text: row.slice(1).replace(/\r?(\n.*)?$/, '')
+  }))
+  const texts = (side) => new Map(rows.filter((row) => row[side] !== null).map((row) => [row[side], row.text]))
+  return { rows, left: texts('left'), right: texts('right') }
 }
 
-/** The number of a comment's line in the whole of its file, or null when it changed. */
-export function findLine({ side, anchor, commit }, texts) {
-  const found = side === 'right' || commit ? locateAnchor(anchor, texts) : null
-  return found && found.fuzz <= MAX_HIDDEN_FUZZ ? found.line : null
+/**
+ * The rows of a comment's line or range, or null when any of them changed.
+ * @param {CommentTarget} target
+ * @param {FileRows} file
+ */
+export function findRows({ start, code, ...end }, file) {
+  const find = ({ side, anchor }) => {
+    const found = locateAnchor(anchor, file[side])
+    return found && found.fuzz <= MAX_HIDDEN_FUZZ ? file.rows.findIndex((row) => row[side] === found.line) : -1
+  }
+  const last = find(end)
+  const first = start ? find(start) : last
+  if (first === -1 || first > last) return null
+  const rows = file.rows.slice(first, last + 1)
+  return start && code !== undefined && textOf(rows) !== code ? null : rows
+}
+
+/** The text of a range of rows, as a comment on them records it. */
+export function textOf(rows) {
+  return rows.map(({ text }) => text).join('\n')
 }
 
 /** The blob ID of the file's new version, or null when the diff names none. */
@@ -95,8 +126,8 @@ export function wholeFileRanges(diff, total) {
 
 /**
  * The ranges that show the comments whose lines a file's diff hides, with
- * context around each as GitHub gives it. A comment on a line that changed, or
- * on a range that did or that ends on a deleted line, gets none.
+ * context around each as GitHub gives it. A comment on a line or a range that
+ * changed gets none.
  * @param {string} diff
  * @param {string[]} lines the file's new version, from fileLines
  * @param {CommentTarget[]} targets
@@ -104,25 +135,13 @@ export function wholeFileRanges(diff, total) {
 export function commentRanges(diff, lines, targets) {
   if (!targets.length) return []
   const gaps = hiddenGaps(diff, lines.length)
-  const texts = lineTexts(lines)
-  const find = (target) => findLine(target, texts)
-  // code can have deleted lines among the file's own.
-  const holds = (code, from, to) => {
-    let line = from
-    for (const text of code.split('\n')) if (line <= to && text === texts.get(line)) line++
-    return line > to
-  }
-
-  const ranges = []
-  for (const target of targets) {
-    const to = find(target)
-    const from = target.start ? find(target.start) : to
-    if (from === null || to === null || from > to) continue
-    if (!gaps.some((gap) => gap.from <= to && from <= gap.to)) continue
-    if (target.start && target.code !== undefined && !holds(target.code, from, to)) continue
-    ranges.push([from - CONTEXT, to + CONTEXT])
-  }
-  return ranges
+  const file = fileRows(diff, lines)
+  return targets.flatMap((target) => {
+    const rows = findRows(target, file)
+    if (!rows) return []
+    const [from, to] = [rows[0].at, rows.at(-1).at]
+    return gaps.some((gap) => gap.from <= to && from <= gap.to) ? [[from - CONTEXT, to + CONTEXT]] : []
+  })
 }
 
 /**
@@ -167,31 +186,34 @@ export function expandDiff(diff, lines, ranges) {
 
 /**
  * One hunk with only some lines of a file's new version, changes among them
- * included. A deleted line goes with the line below it. Without a diff that
- * fits `lines`, every line is context.
+ * included. Without a diff that fits `lines`, every line is context.
  * @param {string | null} diff the file's diff, if it has one
  * @param {string} file
  * @param {string[]} lines the file's new version, from fileLines
  * @param {[number, number]} range inclusive, within the file
  */
 export function cutDiff(diff, file, lines, [from, to]) {
-  const plain = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n` +
-    format({ oldStart: 1, newStart: 1, heading: '', rows: lines.map((line) => ' ' + line) })
-  const changed = diff && parse(diff).hunks.length && fitsDiff(diff, lines)
-  const { head, hunks } = parse(changed ? expandDiff(diff, lines, [[from, to]]) : plain)
-  const hunk = hunks.find((hunk) => hunk.newStart <= from && newEnd(hunk) >= to)
+  const { head, rows } = allRows(diff, lines)
+  const cut = rows.filter(({ at }) => from <= at && at <= to)
+  return (head ?? `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n`) +
+    format({ oldStart: cut[0].oldLine, newStart: cut[0].newLine, heading: '', rows: cut.map(({ row }) => row) })
+}
+
+// Every row of a file's diff, with nothing hidden: the number its line has, or
+// the next would have, on each side, and as `at` the line of the new version it
+// shows with. For a deleted line that's the one below, or the file's last.
+function allRows(diff, lines) {
+  const changed = Boolean(diff) && parse(diff).hunks.length > 0 && fitsDiff(diff, lines)
+  const { head, hunks: [hunk] } = changed ? parse(expandDiff(diff, lines, [[1, lines.length]]))
+    : { head: null, hunks: [{ oldStart: 1, newStart: 1, rows: lines.map((line) => ' ' + line) }] }
   let { oldStart: oldLine, newStart: newLine } = hunk
-  const cut = { heading: '', rows: [] }
-  for (const row of hunk.rows) {
-    // What's deleted at the end of the file has no line below it.
-    if (newLine >= from && (newLine <= to || to === lines.length)) {
-      if (!cut.rows.length) Object.assign(cut, { oldStart: oldLine, newStart: newLine })
-      cut.rows.push(row)
-    }
+  const rows = hunk.rows.map((row) => {
+    const numbered = { row, oldLine, newLine, at: Math.min(newLine, lines.length) }
     if (isOld(row)) oldLine++
     if (isNew(row)) newLine++
-  }
-  return head + format(cut)
+    return numbered
+  })
+  return { head, rows }
 }
 
 /**

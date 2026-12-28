@@ -28,7 +28,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => '',
+    refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
@@ -102,7 +102,7 @@ test('poll_comments remains a draining fallback', async () => {
     getUrl: () => '',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => '',
+    refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
@@ -168,7 +168,7 @@ test('once a command has waited, comments go to it and not to a channel as well'
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => 'http://127.0.0.1:3456',
     getProjectDir: () => '.',
-    refreshDiff: async () => '',
+    refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
     threads: new ThreadLog(),
@@ -217,7 +217,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => '',
+    refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads,
@@ -264,7 +264,7 @@ test('start passes a title, and set_title renames without a running review', asy
     getUrl: () => '',
     getLocalUrl: () => undefined,
     getProjectDir: () => '.',
-    refreshDiff: async () => '',
+    refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
     threads: new ThreadLog(),
@@ -320,7 +320,7 @@ test('draw shows a file, reports what the page found and links it from the threa
     refreshDiff: async () => {
       broadcasts.push({ type: 'refreshed' })
       await duringRefresh?.()
-      return DIFF
+      return { diff: DIFF, from: '' }
     },
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),

@@ -260,7 +260,7 @@ const { server: mcp, publishComment } = createMcpServer({
   getProjectDir: () => state.projectDir,
   refreshDiff: async () => {
     await poller?.refresh(DIFF_REFRESH_MS)
-    return state.lastDiff
+    return { diff: state.lastDiff, from: state.diffFrom }
   },
   describeDiff: () => `The diff compares the files in ${state.projectDir}, new ones included, with commit ${state.diffFrom.slice(0, 12)}, ${state.base ? `the merge-base of HEAD and ${state.base}` : 'the last commit'}.`,
   mailbox: state.mailbox,

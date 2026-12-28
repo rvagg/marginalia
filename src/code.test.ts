@@ -81,9 +81,9 @@ test('data-ref shows a file at a commit, or keeps it as it is', async () => {
 
     // Only the copy takes its part of the diff, and only once.
     const part = (file: string) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-old\n+new\n`
-    keepChanges(after, part('b.ts') + part('a.ts'))
-    keepChanges(after, '')
-    assert.deepEqual(Object.values(after.sources).map(({ changes }) => changes), [undefined, part('a.ts'), undefined])
+    keepChanges(after, { diff: part('b.ts') + part('a.ts'), from: first })
+    keepChanges(after, { diff: '', from: 'later' })
+    assert.deepEqual(Object.values(after.sources).map(({ changes, from }) => [changes, from]), [[undefined, undefined], [part('a.ts'), first], [undefined, undefined]])
 
     // Drawn again, it still has the copy it kept.
     const again = await readCode(dir, '<p data-code="a.ts:1" data-ref="now"></p><p data-code="a.ts"></p>', after.sources)

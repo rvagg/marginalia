@@ -154,6 +154,10 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.deepEqual([keptThread.commit, keptThread.keptAt], [undefined, 1700000000000])
     const onKept: Record<string, string> = published.at(-1) ?? {}
     assert.deepEqual([onKept.kept, onKept.base], ['true', undefined])
+    d.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 7, side: 'left', anchor: called, text: 'Why drop it?', drawing: drawing.id, base: commit, kept: true, kept_at: 1700000000000 }))
+    assert.equal((await d.next('thread')).thread.commit, undefined)
+    const onKeptDeletion: Record<string, string> = published.at(-1) ?? {}
+    assert.deepEqual([onKeptDeletion.side, onKeptDeletion.kept, onKeptDeletion.base], ['left', 'true', commit])
 
     const drawn = state.drawings.drawn(drawing.version, 5000)
     d.ws.send(JSON.stringify({ type: 'drawing_report', version: drawing.version, width: 800, problems: Array(50).fill('x'.repeat(1000)) }))

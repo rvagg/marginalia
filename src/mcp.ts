@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { z } from 'zod'
 import { keepChanges, readCode, type DrawingCode } from './code.js'
+import type { DiffResult } from './diff.js'
 import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery, findClaudeCommand } from './delivery.js'
 import type { DrawingBoard, DrawingReport } from './drawings.js'
@@ -31,7 +32,7 @@ interface McpOptions {
   getLocalUrl: () => string | undefined
   getProjectDir: () => string
   /** The page's diff, brought up to date with the files unless that's slow. */
-  refreshDiff: () => Promise<string>
+  refreshDiff: () => Promise<DiffResult>
   /** A sentence on what the diff compares, which the user can change in the page. */
   describeDiff: () => string
   mailbox: CommentMailbox
@@ -120,7 +121,7 @@ Call drawing_guide once, before your first drawing. When answering a comment, pa
 
 WHERE A COMMENT POINTS
 An inline comment has file, line, side and code, the text of that line. For a range, start_line and start_side give the first line, line and side the last, and code holds them all. side="right" is the new version, numbered as in the working tree. side="left" is an old version, either a deleted line or code you showed at a ref: read it with git show <commit>:<file>, where the commit is base, or HEAD without one.
-drawing means the comment was made on a tab, and names the file you drew or showed there. If the comment also has a line, it's about that code, not the drawing. With kept="true" it's about a copy, either code you kept with the ref "now" or code that has since been deleted, and the line is numbered as in that copy, not the working tree. Look for code in the file to find its place, or if an edit removed it, for the lines that were around it.
+drawing means the comment was made on a tab, and names the file you drew or showed there. If the comment also has a line, it's about that code, not the drawing. With kept="true" it's about a copy, either code you kept with the ref "now" or code that has since been deleted, and side="right" is numbered as in that copy, not the working tree. Look for code in the file to find its place, or if an edit removed it, for the lines that were around it.
 
 RECEIVING COMMENTS
 start and get_url say whether comments will reach you by themselves. If not, do what they say: run the command they give in the background, or tell the user to ask you to check. When asked to check, call poll_comments. When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI}.`
