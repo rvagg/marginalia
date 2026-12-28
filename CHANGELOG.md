@@ -1,3 +1,9 @@
+## [0.18.0](https://github.com/rvagg/marginalia/compare/v0.17.3...v0.18.0) (2026-12-28)
+
+### Features
+
+* keep code in tabs up to date with edits ([#122](https://github.com/rvagg/marginalia/issues/122)) ([dbb3510](https://github.com/rvagg/marginalia/commit/dbb3510a7ce3ff9370c6086edab98bed59b7272c)), closes [#113](https://github.com/rvagg/marginalia/issues/113)
+
 ## [0.17.3](https://github.com/rvagg/marginalia/compare/v0.17.2...v0.17.3) (2026-12-28)
 
 ### Bug Fixes
