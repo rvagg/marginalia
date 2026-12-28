@@ -29,19 +29,21 @@ export interface Thread {
   messages: ThreadMessage[]
 }
 
-export type NewThread = Pick<Thread, 'id' | 'file' | 'side' | 'anchor' | 'commit' | 'keptAt' | 'start' | 'code' | 'drawing'>
+export type NewThread = Pick<Thread, 'file' | 'side' | 'anchor' | 'commit' | 'keptAt' | 'start' | 'code' | 'drawing'>
 
 /**
  * Every review thread for the session, so a reload or another tab shows the
- * same conversation. Only the reviewer resolves a thread; any new message
- * reopens it.
+ * same conversation. Either side starts one. Only the reviewer resolves a
+ * thread; any new message reopens it.
  */
 export class ThreadLog {
   #threads = new Map<string, Thread>()
+  /** Counts on through a restart, so that an id from the review before names nothing. */
+  #count = 0
 
-  open(thread: NewThread, text: string, at = Date.now()): Thread {
-    const opened: Thread = { ...thread, resolved: false, messages: [{ from: 'user', text, at }] }
-    this.#threads.set(thread.id, opened)
+  open(thread: NewThread, message: ThreadMessage): Thread {
+    const opened: Thread = { id: `t_${++this.#count}`, ...thread, resolved: false, messages: [message] }
+    this.#threads.set(opened.id, opened)
     return opened
   }
 

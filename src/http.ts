@@ -60,7 +60,6 @@ export interface WebState {
   diffFrom: string
   projectDir: string
   base?: string
-  seq: number
   mailbox: CommentMailbox
   threads: ThreadLog
   drawings: DrawingBoard
@@ -234,20 +233,24 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
   if (Buffer.byteLength(String(msg.text)) > MAX_COMMENT_BYTES) return `the comment is over ${MAX_COMMENT_BYTES / 1024} KB`
   switch (msg.type) {
     case 'comment': {
-      const threadId = `t_${++state.seq}`
       const end = Number(msg.line) === 0 ? undefined : linePoint(msg.side, msg.anchor)
       const start = end && msg.start !== undefined ? linePoint(msg.start_side, (msg.start as { anchor?: unknown } | undefined)?.anchor) : undefined
+      const commit = commitHash(msg.commit)
+      const keptAt = msg.kept === true && Number.isSafeInteger(msg.kept_at) ? Number(msg.kept_at) : undefined
+      const code = start && typeof msg.code === 'string' ? msg.code : end?.anchor.text
+      const thread = state.threads.open({
+        file: String(msg.file),
+        ...(end && { side: end.side, anchor: end.anchor, ...(commit && { commit }), ...(keptAt && { keptAt }) }),
+        ...(start && { start, code })
+      }, { from: 'user', text: String(msg.text), at: Date.now() })
       const meta: Record<string, string> = {
         type: end ? 'inline' : 'file',
         file: String(msg.file),
-        thread_id: threadId
+        thread_id: thread.id
       }
       const drawing = state.drawings.get(String(msg.drawing))
       if (drawing) meta.drawing = drawing.file
-      const commit = commitHash(msg.commit)
-      const keptAt = msg.kept === true && Number.isSafeInteger(msg.kept_at) ? Number(msg.kept_at) : undefined
-      let code: string | undefined
-      if (end) {
+      if (end && code !== undefined) {
         meta.line = String(end.anchor.line)
         meta.side = end.side
         // Old-side lines number the file at this commit. A kept copy's stays the one it was compared with.
@@ -259,15 +262,8 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
           meta.start_line = String(start.anchor.line)
           meta.start_side = start.side
         }
-        code = start && typeof msg.code === 'string' ? msg.code : end.anchor.text
         meta.code = code.length > MAX_CODE_ATTR ? code.slice(0, MAX_CODE_ATTR) + '...' : code
       }
-      const thread = state.threads.open({
-        id: threadId,
-        file: String(msg.file),
-        ...(end && { side: end.side, anchor: end.anchor, ...(commit && { commit }), ...(keptAt && { keptAt }) }),
-        ...(start && { start, code })
-      }, String(msg.text))
       publishComment(String(msg.text), meta)
       sendThread(state, thread)
       break
@@ -281,12 +277,11 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
       break
     }
     case 'general': {
-      const threadId = `t_${++state.seq}`
-      const meta: Record<string, string> = { type: 'general', thread_id: threadId }
       const drawing = state.drawings.get(String(msg.drawing))
-      if (drawing) meta.drawing = drawing.file
-      const thread = state.threads.open({ id: threadId, file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) }, String(msg.text))
-      publishComment(String(msg.text), meta)
+      const thread = state.threads.open(
+        { file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) },
+        { from: 'user', text: String(msg.text), at: Date.now() })
+      publishComment(String(msg.text), { type: 'general', thread_id: thread.id, ...(drawing && { drawing: drawing.file }) })
       sendThread(state, thread)
       break
     }

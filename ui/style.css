@@ -193,7 +193,7 @@ body { display: flex; flex-direction: column; }
 .mg-view-name:hover { background: var(--mg-control-hover); }
 .mg-view-name[aria-current="page"] { font-weight: 600; }
 .mg-view-name svg { color: var(--mg-text-muted); }
-/* A drawing that has changed since it was last on show. */
+/* A tab with something new since it was last on show. */
 .mg-view-name.mg-unseen::after {
   content: '';
   width: 8px; height: 8px; border-radius: 50%;

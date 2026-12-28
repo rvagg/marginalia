@@ -10,13 +10,13 @@ import {
 import { readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { z } from 'zod'
-import { keepChanges, readCode, type DrawingCode } from './code.js'
+import { anchorLines, keepChanges, readCode, type DrawingCode, type LinePoint, type ThreadPlace } from './code.js'
 import type { DiffResult } from './diff.js'
 import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery, findClaudeCommand } from './delivery.js'
 import type { DrawingBoard, DrawingReport } from './drawings.js'
 import { getAgentDisplayName } from './http.js'
-import type { ThreadLog } from './threads.js'
+import type { ThreadLog, ThreadMessage } from './threads.js'
 
 const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
 const MAX_DRAWING_BYTES = 512 * 1024
@@ -81,6 +81,17 @@ const ReplyArgs = z.object({
   ephemeral: d.ephemeral ?? false
 }))
 
+const Side = z.enum(['left', 'right'])
+
+const CommentArgs = z.object({
+  file: z.string().min(1),
+  line: z.number().int().positive(),
+  side: Side.optional(),
+  start_line: z.number().int().positive().optional(),
+  start_side: Side.optional(),
+  text: z.string().trim().min(1)
+}).strict()
+
 const ShowContextArgs = z.object({
   file: z.string().min(1),
   startLine: z.number().int().positive().optional(),
@@ -110,7 +121,10 @@ const INSTRUCTIONS = `Marginalia is a review page the user has open in a browser
 
 ANSWERING COMMENTS
 A comment arrives as a <channel source="marginalia"> message. Write your answer with the reply tool, using its thread_id and message_id, and don't repeat it in the terminal. If it takes any work, first send an ephemeral reply saying what you're doing, then do the work, then send a final reply saying what you found or changed. The diff follows your edits by itself.
-Answer a request made in the terminal in the terminal, never with reply. You can open tabs for both.
+Answer a request made in the terminal in the terminal, never with reply. You can open tabs and start threads for both.
+
+STARTING THREADS
+When the user asks you to review code, or to point something out in it, put each point on its line with the comment tool: one point to a thread, in a sentence or two. If the trouble is that something was removed, that's the deleted line. Then say in the terminal what matters most, without listing them all again. Don't start threads to explain your own changes. An answer reaches you as a comment with that thread_id. Only the user resolves a thread.
 
 SHOWING THINGS
 Open a tab when the user asks to see something, or when it answers better than prose:
@@ -239,6 +253,22 @@ export function createMcpServer(opts: McpOptions) {
         }
       },
       {
+        name: 'comment',
+        description: "Start a thread on a line of code, or a range, for the user to answer and resolve. For each point you'd make when they ask for a review, or to have something pointed out. To answer their own comment, use reply. The code can be any in the project, in the diff or not. Returns the lines it's on, so check they're the ones you meant.",
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            file: { type: 'string', description: 'File path relative to the project root' },
+            line: { type: 'number', description: 'The line, or the last line of a range, as numbered in the file now (1-based). For a deleted line, its old number, with side "left".' },
+            side: { type: 'string', enum: ['left', 'right'], description: '"left" for a line the diff deletes, which is where to say that it was needed. Defaults to "right", for any other.' },
+            start_line: { type: 'number', description: 'The first line of a range' },
+            start_side: { type: 'string', enum: ['left', 'right'], description: 'The side start_line is on. Defaults to that of line.' },
+            text: { type: 'string', description: 'Your comment (supports markdown)' }
+          },
+          required: ['file', 'line', 'text']
+        }
+      },
+      {
         name: 'get_url',
         description: 'Get the URLs of the running review, which commit its diff starts from, and whether comments will reach you by themselves. When the user needs a URL, give it exactly as written.',
         inputSchema: {
@@ -294,6 +324,11 @@ export function createMcpServer(opts: McpOptions) {
     ]
   }))
 
+  /** A message of the agent's, for a thread. */
+  function agentMessage(text: string): ThreadMessage {
+    return { from: 'assistant', text, at: Date.now(), name: getAgentDisplayName(mcp.getClientVersion()?.name) }
+  }
+
   /** Shows a drawing, its HTML read from `file` unless given, and says how it came out. */
   async function present({ file, title, html, kept, thread_id }: { file: string, title: string, html?: string, kept?: DrawingCode['sources'], thread_id?: string }): Promise<string> {
     if (!isRunning()) return notRunning()
@@ -321,9 +356,7 @@ export function createMcpServer(opts: McpOptions) {
     const drawn = hasPage() ? drawings.drawn(drawing.version, DRAWN_TIMEOUT_MS) : undefined
     // Opening over the diff, or over another drawing, would hide the thread the reviewer is reading.
     broadcast({ type: 'drawing', drawing, open: !thread?.file && !thread?.drawing })
-    const linked = thread && threads.addDrawing(thread.id, {
-      from: 'assistant', text: '', at: Date.now(), name: getAgentDisplayName(mcp.getClientVersion()?.name), drawing: { id: drawing.id, title }
-    })
+    const linked = thread && threads.addDrawing(thread.id, { ...agentMessage(''), drawing: { id: drawing.id, title } })
     if (linked) broadcast({ type: 'thread', thread: linked })
     return describeDrawn(title, drawn && { report: await drawn })
   }
@@ -364,10 +397,28 @@ export function createMcpServer(opts: McpOptions) {
         // A final reply joins the thread's record; an ephemeral one is shown only until replaced.
         const thread = ephemeral
           ? undefined
-          : threads.add(thread_id, { from: 'assistant', text, at: Date.now(), name: getAgentDisplayName(mcp.getClientVersion()?.name) })
+          : threads.add(thread_id, agentMessage(text))
         broadcast(thread ? { type: 'thread', thread } : { type: 'reply', thread_id, text, ephemeral })
         mailbox.acknowledgeThrough(thread_id, message_id)
         return { content: [{ type: 'text', text: `replied to ${thread_id} through message ${message_id}${ephemeral ? ' (ephemeral)' : ''}` }] }
+      }
+      case 'comment': {
+        if (!isRunning()) {
+          return { content: [{ type: 'text', text: notRunning() }] }
+        }
+        const parsed = parseArgs(CommentArgs, req.params.arguments)
+        if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
+        const { text, ...lines } = parsed.data
+        try {
+          // The page looks for the lines in its diff, which may not have an edit made just now.
+          const { diff } = await refreshDiff()
+          const { inDiff, ...place } = await anchorLines(getProjectDir(), diff, lines)
+          const thread = threads.open(place, agentMessage(text))
+          broadcast({ type: 'thread', thread })
+          return { content: [{ type: 'text', text: describeThread(thread.id, place, inDiff) }] }
+        } catch (err) {
+          return { content: [{ type: 'text', text: `error: ${err instanceof Error ? err.message : err}` }] }
+        }
       }
       case 'get_url': {
         if (!isRunning()) {
@@ -439,6 +490,14 @@ export function createMcpServer(opts: McpOptions) {
       })
     }
   }
+}
+
+/** Tells the agent which lines its thread is on, as it may have counted them wrongly. */
+function describeThread(id: string, { file, start, code, ...end }: ThreadPlace, inDiff: boolean): string {
+  const describe = ({ side, anchor }: LinePoint) => `${side} ${anchor.line}: ${anchor.text}`
+  const lines = [...(start ? [describe(start)] : []), ...(code && code.split('\n').length > 2 ? ['...'] : []), describe(end)]
+  return `Started thread ${id} on ${file}:\n${lines.join('\n')}` +
+    (inDiff ? '' : "\n\nThe file isn't in the diff, so the thread is only in the Comments panel. If the user needs to see the code around it, open that with show_context and the thread shows there too.")
 }
 
 /** Tells the agent how its drawing came out. Without `page`, no browser has the review open. */

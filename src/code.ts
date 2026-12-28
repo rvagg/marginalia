@@ -5,6 +5,8 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { DiffResult } from './diff.js'
 import { findCommit } from './refs.js'
+import { createAnchor, type Anchor } from '../ui/anchor.js'
+import { fileLines, fileRows, textOf, type FileRow } from '../ui/expand.js'
 import { filePaths } from '../ui/file-paths.js'
 
 const execFile = promisify(execFileCb)
@@ -14,6 +16,7 @@ const MAX_LINES = 5000
 const MAX_BYTES = 2 * 1024 * 1024
 /** The data-ref that keeps the working tree's code as it is when drawn. */
 const NOW = 'now'
+const NOT_IN_PROJECT = 'the path must be a file in the project'
 
 /** A first and last line, inclusive. */
 export type Range = [from: number, to: number]
@@ -83,8 +86,8 @@ export async function readCode(projectDir: string, html: string, kept: DrawingCo
     const fail = (why: string) => new Error(`data-code="${value}"${ref ? ` data-ref="${ref}"` : ''}: ${why}`)
 
     const [, path = '', first, last] = /^(.*?)(?::(\d+)(?:-(\d*))?)?$/.exec(value) ?? []
-    const file = relative(projectDir, resolve(projectDir, path)).replaceAll('\\', '/')
-    if (!file || file.startsWith('../') || isAbsolute(file)) throw fail('the path must be a file in the project')
+    const file = projectPath(projectDir, path)
+    if (file === null) throw fail(NOT_IN_PROJECT)
     const commit = ref && ref !== NOW ? await findCommit(projectDir, ref) : undefined
     if (commit === null) throw fail(`git finds no commit "${ref}"`)
 
@@ -142,8 +145,77 @@ export async function followCode(projectDir: string, drawn: DrawingCode): Promis
 export function keepChanges({ sources }: DrawingCode, { diff, from }: DiffResult): void {
   const copies = Object.values(sources).filter(({ keptAt, changes }) => keptAt && changes === undefined)
   if (!copies.length) return
-  const changes = new Map(diff.split(/^(?=diff --git )/m).map(part => [filePaths(part).to, part]))
+  const changes = new Map(fileDiffs(diff).map(({ to, part }) => [to, part]))
   for (const copy of copies) Object.assign(copy, { changes: changes.get(copy.file) ?? null, from })
+}
+
+/** A line or a range by number, in the terms the reviewer's own comments reach the agent in. */
+export interface Lines {
+  file: string
+  /** The line or, for a range, its last. */
+  line: number
+  /** Left for a deleted line, by its old number. */
+  side?: 'left' | 'right'
+  start_line?: number
+  start_side?: 'left' | 'right'
+}
+
+/** A line of a file as a comment keeps it. */
+export interface LinePoint {
+  side: 'left' | 'right'
+  anchor: Anchor
+}
+
+/** Where a thread goes: its line or, for a range, its last line, its first and the text of them all. */
+export interface ThreadPlace extends LinePoint {
+  file: string
+  start?: LinePoint
+  code?: string
+}
+
+/**
+ * Anchor a comment to its lines as the page does, for a thread the agent starts.
+ * `diff` is the review's. Rejects with the reason, for the agent, when it can't
+ * go there.
+ */
+export async function anchorLines(projectDir: string, diff: string, lines: Lines): Promise<ThreadPlace & { inDiff: boolean }> {
+  const { line, side = 'right', start_line = line, start_side = side } = lines
+  const path = projectPath(projectDir, lines.file)
+  if (path === null) throw new Error(NOT_IN_PROJECT)
+  const changes = fileDiffs(diff)
+  const changed = changes.find(({ to }) => to === path) ?? changes.find(({ from }) => from === path)
+  const { from, to, part } = changed ?? { from: path, to: path, part: null }
+  const text = await readText(projectDir, to).catch((err: Error) => {
+    // A file that was deleted, or emptied, still has its deleted lines.
+    if (part && side === 'left') return ''
+    throw err
+  })
+  const file = fileRows(part, fileLines(text))
+  const find = (side: 'left' | 'right', line: number) => {
+    const at = file.rows.findIndex(row => row[side] === line && (side === 'right' || row.right === null))
+    if (at !== -1) return at
+    throw new Error(side === 'right'
+      ? `${to} has ${file.right.size} lines`
+      : `the diff doesn't delete line ${line} of ${from}. For any other line, give its number in the file now, with side "right"`)
+  }
+  const [first, last] = [find(start_side, start_line), find(side, line)]
+  if (first > last) throw new Error('the range has to start above its last line')
+  const point = (row: FileRow): LinePoint => {
+    const side = row.right === null ? 'left' : 'right'
+    return { side, anchor: createAnchor(file[side], row[side]!)! }
+  }
+  const rows = file.rows.slice(first, last + 1)
+  return {
+    file: side === 'left' ? from : to,
+    ...point(rows.at(-1)!),
+    ...(rows.length > 1 && { start: point(rows[0]!), code: textOf(rows) }),
+    inDiff: part !== null
+  }
+}
+
+/** Each file's part of a diff, with its paths before and after. */
+function fileDiffs(diff: string): Array<{ from: string, to: string, part: string }> {
+  return diff ? diff.split(/^(?=diff --git )/m).map(part => ({ ...filePaths(part), part })) : []
 }
 
 /** Lines that differ between two texts: where each side's start, and how many there are. */
@@ -183,6 +255,12 @@ function moveExcerpt(excerpt: Excerpt, hunks: Hunk[], total: number): Excerpt | 
   const [from] = moved
   const to = Math.min(excerpt.toEnd ? total : moved[1], from + MAX_LINES - 1)
   return { ...excerpt, range: [from, to], marks: excerpt.marks.flatMap(mark => { const at = moveRange(mark, hunks); return at ? [at] : [] }) }
+}
+
+/** A path from the project's root, as the diff has it, or null for one outside. */
+function projectPath(projectDir: string, path: string): string | null {
+  const file = relative(projectDir, resolve(projectDir, path)).replaceAll('\\', '/')
+  return !file || file.startsWith('../') || isAbsolute(file) ? null : file
 }
 
 async function readText(projectDir: string, file: string, commit?: string): Promise<string> {

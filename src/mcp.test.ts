@@ -209,7 +209,7 @@ test('once a command has waited, comments go to it and not to a channel as well'
 
 test('a final reply joins the thread record and an ephemeral one does not', async () => {
   const threads = new ThreadLog()
-  threads.open({ id: 't_1', file: 'a.js' }, 'Why?', 1)
+  threads.open({ file: 'a.js' }, { from: 'user', text: 'Why?', at: 1 })
   threads.setResolved('t_1', true)
   const broadcasts: Array<Record<string, unknown>> = []
   const { server } = createMcpServer({
@@ -253,6 +253,74 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
   } finally {
     await client.close()
     await server.close()
+  }
+})
+
+test('comment starts a thread, which the reviewer answers and the agent replies to', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-comment-'))
+  await writeFile(join(dir, 'a.js'), 'one\ntwo\nthree\nfour\n')
+  const threads = new ThreadLog()
+  const mailbox = new CommentMailbox()
+  const broadcasts: Array<Record<string, any>> = []
+  let running = false
+  const { server, publishComment } = createMcpServer({
+    broadcast: message => { broadcasts.push(message) },
+    getUrl: () => 'http://127.0.0.1:3456',
+    getLocalUrl: () => undefined,
+    getProjectDir: () => dir,
+    refreshDiff: async () => {
+      broadcasts.push({ type: 'refreshed' })
+      return { diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,3 +1,4 @@\n one\n+two\n three\n four\n', from: '' }
+    },
+    describeDiff: () => 'The diff compares this with that.',
+    mailbox,
+    threads,
+    drawings: new DrawingBoard(),
+    hasPage: () => false,
+    version: 'test',
+    startServer: async () => 'http://127.0.0.1:3456',
+    stopServer: async () => {},
+    setTitle: () => {},
+    noteActivity: () => {},
+    notRunning: () => 'marginalia is not running',
+    isRunning: () => running
+  })
+  const client = new Client({ name: 'Claude Code', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const [content] = CallToolResultSchema.parse(await client.callTool({ name, arguments: args })).content
+    return content?.type === 'text' ? content.text : ''
+  }
+
+  try {
+    assert.equal(await call('comment', { file: 'a.js', line: 2, text: 'Why two?' }), 'marginalia is not running')
+    running = true
+    assert.equal(await call('comment', { file: 'a.js', line: 2, text: 'Why two?' }), 'Started thread t_1 on a.js:\nright 2: two')
+    // The page has the diff the line is in before the thread.
+    assert.deepEqual(broadcasts.map(({ type }) => type), ['refreshed', 'thread'])
+    const [thread] = threads.list()
+    assert.deepEqual(broadcasts[1]?.thread, thread)
+    assert.deepEqual([thread?.file, thread?.side, thread?.resolved], ['a.js', 'right', false])
+    assert.deepEqual(thread?.messages.map(({ from, text, name }) => [from, text, name]), [['assistant', 'Why two?', 'claude']])
+    assert.equal(mailbox.read(), '')
+
+    assert.equal(await call('comment', { file: 'a.js', start_line: 1, line: 3, text: 'These' }), 'Started thread t_2 on a.js:\nright 1: one\n...\nright 3: three')
+    assert.match(await call('comment', { file: 'a.js', line: 9, text: 'Here' }), /^error: a\.js has 4 lines$/)
+    assert.equal(threads.list().length, 2)
+
+    publishComment('Because.', { type: 'thread_reply', thread_id: 't_1' })
+    assert.match(await call('reply', { thread_id: 't_1', message_id: '1', text: 'I see.' }), /^replied to t_1/)
+    assert.equal(threads.get('t_1')?.messages.length, 2)
+    assert.equal(mailbox.read(), '')
+
+    await writeFile(join(dir, 'b.js'), 'alone\n')
+    assert.match(await call('comment', { file: 'b.js', line: 1, text: 'And this' }), /right 1: alone\n\nThe file isn't in the diff/)
+  } finally {
+    await client.close()
+    await server.close()
+    await rm(dir, { recursive: true, force: true })
   }
 })
 
@@ -301,8 +369,8 @@ test('draw shows a file, reports what the page found and links it from the threa
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-draw-'))
   const drawings = new DrawingBoard()
   const threads = new ThreadLog()
-  threads.open({ id: 't_1', file: 'a.js' }, 'How?', 1)
-  threads.open({ id: 't_2', file: null }, 'Draw it all', 1)
+  threads.open({ file: 'a.js' }, { from: 'user', text: 'How?', at: 1 })
+  threads.open({ file: null }, { from: 'user', text: 'Draw it all', at: 1 })
   const broadcasts: Array<Record<string, any>> = []
   let problems: string[] = []
   let page = false
@@ -357,7 +425,7 @@ test('draw shows a file, reports what the page found and links it from the threa
     assert.equal(drawings.list().length, 1)
     assert.equal(broadcasts.at(-2)?.open, false)
     assert.deepEqual(threads.get('t_1')?.messages.at(-1)?.drawing, { id: 'd_1', title: 'Path' })
-    threads.open({ id: 't_3', file: null, drawing: { id: 'd_1', title: 'Path' } }, 'And this box?', 1)
+    threads.open({ file: null, drawing: { id: 'd_1', title: 'Path' } }, { from: 'user', text: 'And this box?', at: 1 })
     await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_3' })
     assert.equal(broadcasts.at(-2)?.open, false)
     await call('draw', { file: 'path.html', title: 'Path', thread_id: 't_2' })
