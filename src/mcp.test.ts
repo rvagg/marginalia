@@ -190,7 +190,7 @@ test('once a command has waited, comments go to it and not to a channel as well'
   await client.connect(clientTransport)
   try {
     const handed: string[] = []
-    mailbox.wait(text => { handed.push(text) })
+    mailbox.wait(0, text => { handed.push(text) })
     const report = CallToolResultSchema.parse(await client.callTool({ name: 'get_url', arguments: {} }))
     assert.match(report.content[0]?.type === 'text' ? report.content[0].text : '', /leave it running/)
 

@@ -5,6 +5,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
 import { CommentMailbox } from './comments.js'
+import { waitCommand } from './delivery.js'
 import type { DrawingBoard } from './drawings.js'
 import { searchBases } from './refs.js'
 import { vendorFile } from './vendor.js'
@@ -189,10 +190,13 @@ function handleHttpRequest(uiDir: string, state: WebState) {
     }
 
     // Holds the request until a comment arrives, for an agent that is woken when a background command ends.
-    if (url.pathname === '/api/wait') {
-      const giveUp = state.mailbox.wait(text => {
+    const wait = /^\/api\/wait(?:\/(\d+))?$/.exec(url.pathname)
+    if (wait) {
+      const giveUp = state.mailbox.wait(Number(wait[1] ?? 0), (text, last) => {
+        const next = last === undefined ? ''
+          : `\nOnce you have replied, run this in the background to wait for more:\n\n${waitCommand(`http://${req.headers.host}`, last)}\n`
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
-        res.end(`${text}\n`)
+        res.end(`${text}\n${next}`)
       })
       res.on('close', giveUp)
       return

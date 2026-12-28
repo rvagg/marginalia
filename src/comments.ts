@@ -27,12 +27,15 @@ function formatComments(comments: PendingComment[]): string {
   }).join('\n\n')
 }
 
+/** Takes the comments a wait was for and the number of the last, or without one, why the wait ended. */
+export type WaitDone = (text: string, last?: number) => void
+
 export class CommentMailbox {
   #comments: PendingComment[] = []
   #nextMessageId = 0
-  #waits: Array<(text: string) => void> = []
-  #lastHandedOver = 0
-  #waitedOn = false
+  #waits: Array<{ after: number, done: WaitDone }> = []
+  // The last comment that may have gone to a channel, set when a command first waits and takes over.
+  #lastChannelled: number | undefined
 
   /** Whether a command is waiting for comments. */
   get waiting(): boolean {
@@ -41,7 +44,7 @@ export class CommentMailbox {
 
   /** Whether a command has waited in this review, which makes that the way its comments are delivered. */
   get waitedOn(): boolean {
-    return this.#waitedOn
+    return this.#lastChannelled !== undefined
   }
 
   add(comment: PendingComment): PendingComment {
@@ -50,36 +53,40 @@ export class CommentMailbox {
       meta: { ...comment.meta, message_id: String(++this.#nextMessageId) }
     }
     this.#comments.push(pending)
-    this.#handOver()
+    const newest = this.#waits.at(-1)
+    if (newest && this.#answer(newest)) this.#waits.pop()
     return pending
   }
 
   /**
-   * Wait for new comments, then pass them to `done` as text. Comments that an
-   * earlier wait already received don't count as new. If several waits are
-   * open, only the latest gets the comments, so the agent isn't woken twice for
-   * the same one. Comments stay in the mailbox until the agent replies to them.
-   * Returns a function that cancels the wait.
+   * Wait for a comment numbered above `after`, the last one the agent has
+   * received. Only the agent's own request shows that: an answer can be lost
+   * with the command that asked for it, and asking again gives it again. If
+   * several waits are open, only the latest gets a new comment, so the agent
+   * isn't woken twice for it. Comments stay in the mailbox until the agent
+   * replies to them. Returns a function that cancels the wait.
    */
-  wait(done: (text: string) => void): () => void {
-    this.#waitedOn = true
-    this.#waits.push(done)
-    this.#handOver()
-    return () => { this.#waits = this.#waits.filter(wait => wait !== done) }
+  wait(after: number, done: WaitDone): () => void {
+    this.#lastChannelled ??= this.#nextMessageId
+    const wait = { after, done }
+    if (!this.#answer(wait)) this.#waits.push(wait)
+    return () => { this.#waits = this.#waits.filter(other => other !== wait) }
   }
 
   /** End every wait with a reason, as when the review stops. */
   endWaits(why: string): void {
-    for (const done of this.#waits.splice(0)) done(why)
+    for (const { done } of this.#waits.splice(0)) done(why)
   }
 
-  #handOver(): void {
-    const fresh = this.#comments.filter(comment => Number(comment.meta.message_id) > this.#lastHandedOver)
-    if (fresh.length === 0) return
-    const done = this.#waits.pop()
-    if (!done) return
-    this.#lastHandedOver = this.#nextMessageId
-    done(`${formatComments(fresh)}\n\nOnce you have replied, run the same command again in the background to wait for more.`)
+  /** Gives a wait the comments it is for. Returns false if there are none yet. */
+  #answer({ after, done }: { after: number, done: WaitDone }): boolean {
+    const number = (comment: PendingComment) => Number(comment.meta.message_id)
+    const fresh = this.#comments.filter(comment => number(comment) > after)
+    const [first, last] = [fresh[0], fresh.at(-1)]
+    if (!first || !last) return false
+    const repeated = number(first) <= (this.#lastChannelled ?? 0)
+    done(formatComments(fresh) + (repeated ? '\n\nSome of this may have reached you already as a channel message. Answer each message_id once.' : ''), number(last))
+    return true
   }
 
   read(): string {
@@ -106,6 +113,6 @@ export class CommentMailbox {
 
   clear(): void {
     this.#comments.length = 0
-    this.#waitedOn = false
+    this.#lastChannelled = undefined
   }
 }
