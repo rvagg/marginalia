@@ -1,3 +1,9 @@
+## [0.22.0](https://github.com/rvagg/marginalia/compare/v0.21.0...v0.22.0) (2026-12-29)
+
+### Features
+
+* show the reviewer's GitHub username on comments ([#126](https://github.com/rvagg/marginalia/issues/126)) ([16375a3](https://github.com/rvagg/marginalia/commit/16375a333f337afc9ab8672a535bc024639d23da)), closes [#121](https://github.com/rvagg/marginalia/issues/121)
+
 ## [0.21.0](https://github.com/rvagg/marginalia/compare/v0.20.0...v0.21.0) (2026-12-28)
 
 ### Features
