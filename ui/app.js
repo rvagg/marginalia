@@ -67,6 +67,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   const collapsedFiles = {}
   let pendingPermission = null
   let agentName = 'agent'
+  let reviewerName = 'you'
 
   // --- Elements ---
   const fileTree = document.getElementById('file-tree')
@@ -641,6 +642,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
         showSession(msg.title, msg.session)
         showBase(msg.base ?? null, msg.from)
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
+        reviewerName = msg.reviewer || 'you'
         // First, so that the diff opens the lines they're on.
         loadThreads(msg.threads ?? [])
         void showDiff(msg.diff)
@@ -2033,11 +2035,11 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   }, 30000)
 
   function authorName(m) {
-    return m.from === 'user' ? 'you' : (m.name ?? agentName)
+    return m.from === 'user' ? reviewerName : (m.name ?? agentName)
   }
 
   function avatar(m) {
-    return `<span class="mg-avatar mg-avatar-${m.from}">${escapeHtml(authorName(m)[0].toUpperCase())}</span>`
+    return `<span class="mg-avatar mg-avatar-${m.from}">${escapeHtml([...authorName(m)][0].toUpperCase())}</span>`
   }
 
   function renderMessage(m) {

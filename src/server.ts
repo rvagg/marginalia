@@ -13,6 +13,7 @@ import { broadcast as sendToTabs, createHttpServer } from './http.js'
 import { getCurrentDiff, repositoryRoot } from './diff.js'
 import { createDiffPoller, type DiffPoller, type ReviewDiff } from './poller.js'
 import { settleBase } from './refs.js'
+import { findReviewer } from './reviewer.js'
 import type { WebState } from './http.js'
 import { CommentMailbox } from './comments.js'
 import { DrawingBoard } from './drawings.js'
@@ -49,6 +50,7 @@ const state: WebState = {
   title: '',
   // Claude Code names its session to the servers it starts.
   session: process.env.CLAUDE_CODE_SESSION_ID || null,
+  reviewer: null,
   noteActivity: () => { idleWatch?.touch() },
   received: new Set()
 }
@@ -128,9 +130,11 @@ async function startReview(opts: StartOptions): Promise<string> {
 
   // A running review stays up until the new one's diff succeeds.
   const diffStartedAt = Date.now()
+  const reviewer = findReviewer(dir)
   const { diff, from } = await getCurrentDiff(dir, base)
   const diffSeconds = (Date.now() - diffStartedAt) / 1000
   const projectDir = await repositoryRoot(dir)
+  state.reviewer = await reviewer
   if (httpServer) {
     await stopServer()
   }

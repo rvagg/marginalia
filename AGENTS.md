@@ -19,6 +19,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
 - `src/refs.ts` searches branches, tags and recent commits for the base picker.
+- `src/reviewer.ts` finds the name that heads the reviewer's comments.
 - `ui/app.js` is the uncompiled browser application.
 - `ui/base-picker.js` is the popover that picks what to review against.
 - `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
@@ -127,6 +128,8 @@ The light theme intentionally tracks GitHub's review palette and proportional UI
 ### Lifecycle
 
 The MCP process starts idle unless `MARGINALIA_AUTO_START=1`. The `start` tool accepts optional `dir`, `base`, `port`, `host` and `title` values. Pass `dir`, `base`, `port` and `host` only when the user explicitly requests them; environment variables and defaults handle the rest. Always pass a `title`, a few words naming the session's work: the user's if they give one, otherwise your own. The title belongs to the MCP process, so it outlasts a stop or restart, and the page shows it in its header and tab. With it the header shows the first 8 characters of `CLAUDE_CODE_SESSION_ID`, which Claude Code passes to the servers it starts; a user with several sessions can match it to `claude --resume`.
+
+The reviewer's comments are headed with their GitHub username, as `gh` has it in its config or git in `github.user`, then with git's `user.name`, and with "you" when there is none. The lookup reads local settings only, never the network, and runs beside a start's first diff. A command that takes over half a second is given up on.
 
 - `MARGINALIA_PORT`: preferred port, default `0` for an available port.
 - `MARGINALIA_HOST`: listen address, default `127.0.0.1`.

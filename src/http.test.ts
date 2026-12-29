@@ -36,6 +36,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     instance: 'i1',
     title: 'Hardening',
     session: '1019b442-4fc0-4b12-84f7-37ac7fd57da1',
+    reviewer: 'octocat',
     noteActivity: () => { activity++ },
     received: new Set()
   }
@@ -101,6 +102,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal(reloaded.init.instance, 'i1')
     assert.equal(reloaded.init.title, 'Hardening')
     assert.equal(reloaded.init.session, '1019b442-4fc0-4b12-84f7-37ac7fd57da1')
+    assert.equal(reloaded.init.reviewer, 'octocat')
 
     const general = JSON.stringify({ type: 'general', text: 'Overall?', client_id: 'c1' })
     a.ws.send(general)
@@ -187,6 +189,7 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     instance: 'i1',
     title: '',
     session: null,
+    reviewer: null,
     noteActivity: () => {},
     received: new Set()
   }
@@ -267,6 +270,7 @@ test('a waiting request is held until a comment arrives, forgotten if it is kill
     instance: 'i1',
     title: '',
     session: null,
+    reviewer: null,
     noteActivity: () => { assert.fail('waiting is not activity') },
     received: new Set()
   }
