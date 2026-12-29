@@ -50,7 +50,7 @@ export async function describeDelivery(session: AgentSession): Promise<string> {
   return session.localUrl === undefined ? problem : waitInBackground(session.localUrl, problem)
 }
 
-/** The command that ends when a comment arrives after the one numbered `received`. */
+/** The command that ends when a comment arrives after the one numbered `received`. The README's approval hook matches it exactly. */
 export function waitCommand(localUrl: string, received?: number): string {
   return `curl -sS ${localUrl}/api/wait${received === undefined ? '' : `/${received}`}`
 }

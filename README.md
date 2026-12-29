@@ -61,11 +61,23 @@ claude --dangerously-load-development-channels server:marginalia
 
 Channels are a research preview, and marginalia isn't on Anthropic's channel allowlist, so it needs the development flag. They work in the interactive CLI only, not in VS Code, the desktop app, `claude -p` or an app built on the Agent SDK, such as Orca's chat mode.
 
-Without channels, Claude waits for comments with a background `curl` command instead, which ends when a comment arrives and so wakes it. Leave that command running. To approve it and those that follow it in advance, add this to `permissions.allow` in your Claude Code settings:
+Without channels, Claude waits for comments with a background `curl` command instead, which ends when a comment arrives and so wakes it. Leave that command running. Claude Code may ask you to approve it, and the one that follows each comment. To approve them in advance, add this hook to `~/.claude/settings.json`; it needs `jq`:
 
 ```json
-"Bash(curl -sS http://127.0.0.1:*/api/wait*)"
+{
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "Bash",
+      "hooks": [{
+        "type": "command",
+        "command": "jq -c 'select(.tool_input.command | test(\"^curl -sS http://127[.]0[.]0[.]1:[0-9]+/api/wait(/[0-9]+)?$\")) | {hookSpecificOutput: {hookEventName: \"PreToolUse\", permissionDecision: \"allow\"}}'"
+      }]
+    }]
+  }
+}
 ```
+
+Don't use a permission rule for this. The `*` it needs for the port matches extra arguments too, so it would let `curl` send your files to any site.
 
 Permission prompts appear in the browser only with channels. If comments can't reach the agent either way, it tells you when the review starts, and you can ask it to check marginalia after you comment.
 
@@ -163,6 +175,8 @@ By default, marginalia starts idle. Ask the agent to start it:
 The agent calls the `start` tool, picks a port, and gives you the URL. Only the directory, base, port and host you mention are set; everything else uses defaults.
 
 The agent also gives the review a title, shown in the page header and the browser tab, so you can tell sessions apart. Name one yourself ("start marginalia, call it hardening") or ask for a new one later. Under Claude Code the header also shows the start of the session ID, as `claude --resume` lists it.
+
+Your comments carry your GitHub username, if `gh` or your git settings have it. marginalia reads it from those and never goes online for it.
 
 ### Reviews by the agent
 

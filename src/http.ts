@@ -72,6 +72,8 @@ export interface WebState {
   // and the client's session ID when it passes one.
   title: string
   session: string | null
+  // Heads the reviewer's comments, when this machine knows their name.
+  reviewer: string | null
   // Called for whatever shows the reviewer is still there; see idle-stop.ts.
   noteActivity: () => void
   // client_ids of handled submissions, so a resent one is acknowledged but not repeated.
@@ -385,7 +387,7 @@ function handleWebSocketConnection(
   state.clients.add(ws)
   state.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, threads: state.threads.list(), drawings: state.drawings.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, reviewer: state.reviewer, threads: state.threads.list(), drawings: state.drawings.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }
