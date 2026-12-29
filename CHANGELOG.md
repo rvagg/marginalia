@@ -1,3 +1,9 @@
+## [0.23.0](https://github.com/rvagg/marginalia/compare/v0.22.0...v0.23.0) (2026-12-29)
+
+### Features
+
+* show when the agent hasn't picked up a comment ([#127](https://github.com/rvagg/marginalia/issues/127)) ([9c79e24](https://github.com/rvagg/marginalia/commit/9c79e24b694bfbca0c8c8c18475cca7a6972c57a)), closes [#104](https://github.com/rvagg/marginalia/issues/104)
+
 ## [0.22.0](https://github.com/rvagg/marginalia/compare/v0.21.0...v0.22.0) (2026-12-29)
 
 ### Features
