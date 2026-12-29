@@ -23,6 +23,7 @@ const ChannelNotificationSchema = z.object({
 test('comments resource notifies subscribers and replies acknowledge delivery', async () => {
   const mailbox = new CommentMailbox()
   const broadcasts: Array<Record<string, unknown>> = []
+  const asks: boolean[] = []
   const { server, publishComment } = createMcpServer({
     broadcast: message => { broadcasts.push(message) },
     getUrl: () => 'http://127.0.0.1:3456',
@@ -31,6 +32,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
+    setAsk: ask => { asks.push(ask) },
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     hasPage: () => false,
@@ -62,7 +64,10 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     const listed = await client.listResources()
     assert.deepEqual(listed.resources.map(resource => resource.uri), [COMMENTS_RESOURCE_URI])
 
+    // The page tells the reviewer to ask until the client subscribes.
+    assert.equal(asks.at(-1), true)
     await client.subscribeResource({ uri: COMMENTS_RESOURCE_URI })
+    assert.equal(asks.at(-1), false)
     publishComment('Please review this.', { type: 'general', thread_id: 't_1' })
     assert.equal(await update, COMMENTS_RESOURCE_URI)
     assert.equal(channelNotifications, 0)
@@ -105,6 +110,7 @@ test('poll_comments remains a draining fallback', async () => {
     refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
+    setAsk: () => {},
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     hasPage: () => false,
@@ -171,6 +177,7 @@ test('once a command has waited, comments go to it and not to a channel as well'
     refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
+    setAsk: () => {},
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     hasPage: () => false,
@@ -220,6 +227,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
+    setAsk: () => {},
     threads,
     drawings: new DrawingBoard(),
     hasPage: () => false,
@@ -274,6 +282,7 @@ test('comment starts a thread, which the reviewer answers and the agent replies 
     },
     describeDiff: () => 'The diff compares this with that.',
     mailbox,
+    setAsk: () => {},
     threads,
     drawings: new DrawingBoard(),
     hasPage: () => false,
@@ -335,6 +344,7 @@ test('start passes a title, and set_title renames without a running review', asy
     refreshDiff: async () => ({ diff: '', from: '' }),
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
+    setAsk: () => {},
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     hasPage: () => false,
@@ -392,6 +402,7 @@ test('draw shows a file, reports what the page found and links it from the threa
     },
     describeDiff: () => 'The diff compares this with that.',
     mailbox: new CommentMailbox(),
+    setAsk: () => {},
     threads,
     drawings,
     hasPage: () => page,

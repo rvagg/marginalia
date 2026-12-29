@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { test } from 'node:test'
-import { describeDelivery, type AgentSession } from './delivery.js'
+import { describeDelivery, type AgentSession, type Delivery } from './delivery.js'
 
 const CHANNELS = '--dangerously-load-development-channels'
 
-function describe(session: Partial<AgentSession>): Promise<string> {
+function judge(session: Partial<AgentSession>): Promise<Delivery> {
   return describeDelivery({
     client: 'claude-code',
     subscribed: false,
@@ -20,6 +20,8 @@ function describe(session: Partial<AgentSession>): Promise<string> {
     ...session
   })
 }
+
+const describe = async (session: Partial<AgentSession>) => (await judge(session)).text
 
 const launchedAs = (command: string | undefined) => describe({ claudeCommand: async () => command })
 
@@ -80,6 +82,15 @@ test('other clients are told to poll, and omp which setting to change', async ()
     assert.match(other, /won't reach you by themselves: this client doesn't subscribe/)
     assert.match(other, /poll_comments/)
   }
+})
+
+test('the reviewer is told to ask only when marginalia is sure of it', async () => {
+  const ask = async (session: Partial<AgentSession>) => (await judge(session)).ask
+  assert.equal(await ask({ client: 'codex-mcp-client' }), true)
+  assert.equal(await ask({}), true)
+  assert.equal(await ask({ client: 'omp-coding-agent', subscribed: true }), false)
+  assert.equal(await ask({ localUrl: 'http://127.0.0.1:3456' }), false)
+  assert.equal(await ask({ claudeCommand: async () => undefined }), false)
 })
 
 test('Claude Code is found through a shell between it and marginalia', { skip: process.platform === 'win32' }, async (t) => {

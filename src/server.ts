@@ -15,6 +15,7 @@ import { createDiffPoller, type DiffPoller, type ReviewDiff } from './poller.js'
 import { settleBase } from './refs.js'
 import { findReviewer } from './reviewer.js'
 import type { WebState } from './http.js'
+import { watchPickup } from './pickup.js'
 import { CommentMailbox } from './comments.js'
 import { DrawingBoard } from './drawings.js'
 import { ThreadLog } from './threads.js'
@@ -42,6 +43,7 @@ const state: WebState = {
   diffFrom: '',
   projectDir: process.cwd(),
   mailbox: new CommentMailbox(),
+  pickup: { ask: false, unseen: [] },
   threads: new ThreadLog(),
   drawings: new DrawingBoard(),
   token: '',
@@ -67,6 +69,11 @@ let idleWatch: IdleWatch | null = null
 function broadcast(msg: Record<string, unknown>): void {
   sendToTabs(state, msg)
 }
+
+const pickupWatch = watchPickup(state.mailbox, pickup => {
+  state.pickup = pickup
+  broadcast({ type: 'pickup', ...pickup })
+})
 
 // Lifecycle
 
@@ -256,7 +263,7 @@ export async function stopServer(why?: string): Promise<void> {
 // MCP channel server
 
 
-const { server: mcp, publishComment } = createMcpServer({
+const { server: mcp, publishComment, checkDelivery } = createMcpServer({
   broadcast,
   getUrl: () => serverUrl,
   getLocalUrl: () => localUrl,
@@ -267,6 +274,7 @@ const { server: mcp, publishComment } = createMcpServer({
   },
   describeDiff: () => `The diff compares the files in ${state.projectDir}, new ones included, with commit ${state.diffFrom.slice(0, 12)}, ${state.base ? `the merge-base of HEAD and ${state.base}` : 'the last commit'}.`,
   mailbox: state.mailbox,
+  setAsk: pickupWatch.setAsk,
   threads: state.threads,
   drawings: state.drawings,
   hasPage: () => state.clients.size > 0,
@@ -313,6 +321,7 @@ async function main(): Promise<void> {
   if (AUTO_START) {
     try {
       await startServer()
+      if (mcp.getClientVersion()) await checkDelivery()
     } catch (err) {
       process.stderr.write(`marginalia: auto-start failed: ${err instanceof Error ? err.message : err}\n`)
       // Don't exit — keep MCP server alive so the user can retry with start tool

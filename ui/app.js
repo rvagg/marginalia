@@ -21,6 +21,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   const ICON_X = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>'
   const ICON_DIR = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>'
   const ICON_DIR_OPEN = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M.513 1.513A1.75 1.75 0 0 1 1.75 1h3.5c.55 0 1.07.26 1.4.7l.9 1.2a.25.25 0 0 0 .2.1H13a1 1 0 0 1 1 1v.5H2.75a.75.75 0 0 0 0 1.5h11.978a1 1 0 0 1 .994 1.117L15 13.25A1.75 1.75 0 0 1 13.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75c0-.464.184-.91.513-1.237Z"/></svg>'
+  const ICON_CLOCK = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm7-3.25v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A.751.751 0 0 1 7 8.25v-3.5a.75.75 0 0 1 1.5 0Z"></path></svg>'
   const ICON_FILE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"/></svg>'
   const ICON_SIDEBAR = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="m4.177 7.823 2.396-2.396A.25.25 0 0 1 7 5.604v4.792a.25.25 0 0 1-.427.177L4.177 8.177a.25.25 0 0 1 0-.354Z"/><path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25H9.5v-13Zm12.5 13a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11v13Z"/></svg>'
   const ICON_SIDEBAR_CLOSE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M6.823 7.823a.25.25 0 0 1 0 .354l-2.396 2.396A.25.25 0 0 1 4 10.396V5.604a.25.25 0 0 1 .427-.177Z"/><path d="M1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25V1.75C0 .784.784 0 1.75 0ZM1.5 1.75v12.5c0 .138.112.25.25.25H9.5v-13H1.75a.25.25 0 0 0-.25.25ZM11 14.5h3.25a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H11Z"/></svg>'
@@ -68,6 +69,8 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   let pendingPermission = null
   let agentName = 'agent'
   let reviewerName = 'you'
+  // Threads with a comment the agent has had a while and shows no sign of having.
+  let unseen = new Set()
 
   // --- Elements ---
   const fileTree = document.getElementById('file-tree')
@@ -82,6 +85,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   const sessionIdEl = document.getElementById('session-id')
   const sessionSepEl = document.getElementById('session-sep')
   const statusEl = document.getElementById('status')
+  const askNotice = document.getElementById('ask-notice')
   const permissionBar = document.getElementById('permission-bar')
   const permissionText = document.getElementById('permission-text')
   const permissionApprove = document.getElementById('permission-approve')
@@ -643,6 +647,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
         showBase(msg.base ?? null, msg.from)
         agentName = typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent'
         reviewerName = msg.reviewer || 'you'
+        showPickup(msg.pickup)
         // First, so that the diff opens the lines they're on.
         loadThreads(msg.threads ?? [])
         void showDiff(msg.diff)
@@ -659,6 +664,9 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
       }
       case 'poll':
         showPoll(msg)
+        break
+      case 'pickup':
+        showPickup(msg)
         break
       case 'diff':
         showBase(msg.base ?? null, msg.from)
@@ -2080,6 +2088,8 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
         (view === 'inline' && minimized && thread.target ? `<button type="button" class="mg-icon-btn mg-thread-minimize" data-action="minimize" title="Minimize to a bubble">${ICON_FOLD}</button>` : '') +
       '</div>' +
       '<div class="mg-thread-body">' + code + thread.messages.map(renderMessage).join('') +
+        (unseen.has(thread.id) && !thread.resolved
+          ? `<div class="mg-thread-unseen">${ICON_CLOCK}<span>The agent hasn't picked this up yet. If it isn't busy, ask it to check marginalia.</span></div>` : '') +
         '<div class="mg-thread-reply"></div>' +
       '</div>' +
       `<div class="mg-thread-footer"><button type="button" class="mg-btn" data-action="resolve">${thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}</button></div>`
@@ -2195,6 +2205,19 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     }
     if (thread.el) mountCard(thread, 'inline', thread.el.lastChild)
     if (thread.tabEl) mountCard(thread, 'inline', thread.tabEl)
+  }
+
+  // Whether comments reach the agent, as the server sees it.
+  function showPickup({ ask = false, unseen: ids = [] } = {}) {
+    askNotice.classList.toggle('hidden', !ask)
+    const before = unseen
+    unseen = new Set(ids)
+    const changed = Object.values(threads).filter(({ id }) => before.has(id) !== unseen.has(id))
+    if (changed.length === 0) return
+    const view = captureView()
+    for (const thread of changed) renderThread(thread)
+    renderPanel()
+    restoreView(view)
   }
 
   function reinjectThreads() {

@@ -34,6 +34,7 @@ body { display: flex; flex-direction: column; }
 #header #status { color: var(--mg-text-muted); margin-left: auto; min-width: 0; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A stale or refused view is worth the reviewer's attention. */
 #header #status.mg-status-alert { color: var(--mg-danger); }
+#header #ask-notice { color: var(--mg-attention); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #base {
   display: inline-flex; align-items: center; gap: 6px;
@@ -73,15 +74,17 @@ body { display: flex; flex-direction: column; }
 /* Too long, the path loses its start rather than its end; bdi keeps the text left to right. */
 #project-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 #header > * { flex-shrink: 0; }
-#header > #project-dir { flex-shrink: 1; }
-#header > #session-title { flex-shrink: 2; max-width: 40ch; }
+/* The notice gives way only once the path and the title have. */
+#header > #ask-notice { flex-shrink: 1; }
+#header > #project-dir { flex-shrink: 100; }
+#header > #session-title { flex-shrink: 100; max-width: 40ch; }
 
 /* A phone keeps the controls and the end of the project path; the tab names the session. */
 @media (max-width: 600px) {
   .mg-base-name { max-width: 10ch; }
   .mg-base-from { display: none; }
   #header { gap: 4px; padding: 0 8px; }
-  #header .brand, #header .sep, #header #status, #header #session-title, #header #session-id { display: none; }
+  #header .brand, #header .sep, #header #status, #header #ask-notice, #header #session-title, #header #session-id { display: none; }
   #header #status.mg-status-alert { display: block; max-width: 24ch; }
   #minimize-toggle { margin-left: auto; }
 }
