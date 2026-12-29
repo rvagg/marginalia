@@ -36,6 +36,8 @@ interface McpOptions {
   /** A sentence on what the diff compares, which the user can change in the page. */
   describeDiff: () => string
   mailbox: CommentMailbox
+  /** Called with whether the agent has to be asked before it sees a comment. */
+  setAsk: (ask: boolean) => void
   threads: ThreadLog
   drawings: DrawingBoard
   /** Whether a browser has the review open. */
@@ -141,7 +143,7 @@ RECEIVING COMMENTS
 start and get_url say whether comments will reach you by themselves. If not, do what they say: run the command they give in the background, or tell the user to ask you to check. When asked to check, call poll_comments. When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI}.`
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getLocalUrl, getProjectDir, refreshDiff, describeDiff, mailbox, threads, drawings, hasPage, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
+  const { broadcast, getUrl, getLocalUrl, getProjectDir, refreshDiff, describeDiff, mailbox, setAsk, threads, drawings, hasPage, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -162,8 +164,8 @@ export function createMcpServer(opts: McpOptions) {
 
   let commentsSubscribed = false
 
-  async function withDelivery(text: string): Promise<string> {
-    const delivery = await describeDelivery({
+  async function checkDelivery(): Promise<string> {
+    const { text, ask } = await describeDelivery({
       client: mcp.getClientVersion()?.name,
       subscribed: commentsSubscribed,
       waiting: mailbox.waiting,
@@ -171,8 +173,21 @@ export function createMcpServer(opts: McpOptions) {
       env: process.env,
       claudeCommand: findClaudeCommand
     })
-    return `${text}\n\n${delivery}`
+    setAsk(ask)
+    return text
   }
+
+  async function withDelivery(text: string): Promise<string> {
+    return `${text}\n\n${await checkDelivery()}`
+  }
+
+  function setSubscribed(subscribed: boolean): void {
+    commentsSubscribed = subscribed
+    if (isRunning()) void checkDelivery()
+  }
+
+  // A review that starts by itself can be up before the client has said what it is.
+  mcp.oninitialized = () => { if (isRunning()) void checkDelivery() }
 
   mcp.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: [{
@@ -194,12 +209,12 @@ export function createMcpServer(opts: McpOptions) {
   }))
 
   mcp.setRequestHandler(SubscribeRequestSchema, async ({ params }) => {
-    if (params.uri === COMMENTS_RESOURCE_URI) commentsSubscribed = true
+    if (params.uri === COMMENTS_RESOURCE_URI) setSubscribed(true)
     return {}
   })
 
   mcp.setRequestHandler(UnsubscribeRequestSchema, async ({ params }) => {
-    if (params.uri === COMMENTS_RESOURCE_URI) commentsSubscribed = false
+    if (params.uri === COMMENTS_RESOURCE_URI) setSubscribed(false)
     return {}
   })
 
@@ -479,6 +494,7 @@ export function createMcpServer(opts: McpOptions) {
 
   return {
     server: mcp,
+    checkDelivery,
     publishComment(content: string, meta: Record<string, string>): void {
       const comment = mailbox.add({ content, meta })
       if (!commentsSubscribed) {

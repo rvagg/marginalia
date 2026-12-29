@@ -13,6 +13,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
 - `src/delivery.ts` works out whether comments will wake the agent, and tells it what to do when they won't.
+- `src/pickup.ts` tells the page which comments the agent shows no sign of having, and whether the reviewer has to ask it to look.
 - `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits. It also finds the lines for a thread the agent starts.
 - `src/threads.ts` keeps the review's threads and numbers them.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
@@ -48,6 +49,8 @@ Every browser comment enters `CommentMailbox` once. Live delivery then uses one 
 - Clients without either mechanism call `poll_comments`.
 
 Resource reads and waits are non-destructive. A wait's response names the command for the next, `/api/wait/<n>`, where n is the last comment it held, and that one returns only later comments. The agent's own request is thus the only proof of what it received: a response can be lost with a command that dies, and running the same command again returns it again. `/api/wait` alone returns whatever is unanswered. `poll_comments` and `GET /api/pending-comments` drain the mailbox. Every `reply`, ephemeral or final, acknowledges the thread's comments up to its `message_id` and removes them from the mailbox. Only a final reply joins the thread's record; the page shows an ephemeral one until the agent's next message.
+
+The server can't always tell that delivery is broken, so the page shows it. After 30 seconds without a sign that the agent has a comment, its thread says so. A reply, a poll, a read of the resource or the next wait is a sign. An answer to a wait isn't, as it may be lost. Comments go out in order, so a sign of one covers those before it, and a reply also covers the rest of the answer its comment came in: an agent working through several isn't reported for the ones it hasn't got to. When marginalia is sure that the agent only sees comments if asked, the header says so from the start. It says nothing when it's unsure, or while the agent could wait with a command. The server keeps all this in `state.pickup`, so a reload shows the same.
 
 Do not send more than one live signal for a comment. Clients may support several and would receive duplicates; once a command has waited in a review, its comments go to no channel. A comment made before that went to a channel that may not work, so the wait returns it too and says it may be a repeat.
 

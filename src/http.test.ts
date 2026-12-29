@@ -29,6 +29,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     diffFrom: '',
     projectDir: '.',
     mailbox: new CommentMailbox(),
+    pickup: { ask: false, unseen: ['t_1'] },
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     token: 'secret',
@@ -103,6 +104,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal(reloaded.init.title, 'Hardening')
     assert.equal(reloaded.init.session, '1019b442-4fc0-4b12-84f7-37ac7fd57da1')
     assert.equal(reloaded.init.reviewer, 'octocat')
+    assert.deepEqual(reloaded.init.pickup, { ask: false, unseen: ['t_1'] })
 
     const general = JSON.stringify({ type: 'general', text: 'Overall?', client_id: 'c1' })
     a.ws.send(general)
@@ -182,6 +184,7 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     diffFrom: '',
     projectDir: '.',
     mailbox: new CommentMailbox(),
+    pickup: { ask: false, unseen: [] },
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     token: 'secret-token-1234',
@@ -263,6 +266,7 @@ test('a waiting request is held until a comment arrives, forgotten if it is kill
     diffFrom: '',
     projectDir: '.',
     mailbox,
+    pickup: { ask: false, unseen: [] },
     threads: new ThreadLog(),
     drawings: new DrawingBoard(),
     token: 'secret-token-1234',

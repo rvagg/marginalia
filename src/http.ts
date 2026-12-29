@@ -10,6 +10,7 @@ import type { DrawingBoard } from './drawings.js'
 import { searchBases } from './refs.js'
 import { vendorFile } from './vendor.js'
 import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
+import type { Pickup } from './pickup.js'
 import type { PollStatus } from './poller.js'
 import type { Thread, ThreadLog } from './threads.js'
 
@@ -61,6 +62,7 @@ export interface WebState {
   projectDir: string
   base?: string
   mailbox: CommentMailbox
+  pickup: Pickup
   threads: ThreadLog
   drawings: DrawingBoard
   // Grants browsers on other machines access; see access.ts.
@@ -387,7 +389,7 @@ function handleWebSocketConnection(
   state.clients.add(ws)
   state.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, reviewer: state.reviewer, threads: state.threads.list(), drawings: state.drawings.list(), poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
+  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, reviewer: state.reviewer, threads: state.threads.list(), drawings: state.drawings.list(), pickup: state.pickup, poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
   ws.on('close', () => { state.clients.delete(ws) })
 }

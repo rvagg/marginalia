@@ -79,7 +79,7 @@ Without channels, Claude waits for comments with a background `curl` command ins
 
 Don't use a permission rule for this. The `*` it needs for the port matches extra arguments too, so it would let `curl` send your files to any site.
 
-Permission prompts appear in the browser only with channels. If comments can't reach the agent either way, it tells you when the review starts, and you can ask it to check marginalia after you comment.
+Permission prompts appear in the browser only with channels. If comments can't reach the agent either way, it tells you when the review starts, and you can ask it to check marginalia after you comment. The page's header says so too. Whatever the client, a comment the agent hasn't picked up after 30 seconds is marked in its thread.
 
 For a reusable opt-in, add a named alias to your shell configuration:
 

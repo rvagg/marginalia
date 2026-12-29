@@ -54,6 +54,10 @@
 .mg-drawing-link svg { flex: none; color: var(--mg-text-muted); }
 .mg-drawing-link span { overflow: hidden; text-overflow: ellipsis; }
 
+/* A comment the agent shows no sign of having. */
+.mg-thread-unseen { display: flex; gap: 8px; padding: 0 12px 12px; font-size: 12px; color: var(--mg-text-muted); }
+.mg-thread-unseen svg { flex: none; }
+
 .mg-thread-reply { padding: 0 8px 8px; }
 .mg-reply-trigger {
   width: 100%; height: 32px; padding: 0 12px;

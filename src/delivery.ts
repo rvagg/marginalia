@@ -30,6 +30,13 @@ export interface AgentSession {
   claudeCommand: () => Promise<string | undefined>
 }
 
+export interface Delivery {
+  /** What to tell the agent. */
+  text: string
+  /** Whether it surely has to be asked before it sees a comment. */
+  ask: boolean
+}
+
 /**
  * Tell the agent whether a comment will wake it and, if not, what to do about
  * it: run a command that waits for one, where its ending wakes the agent, or
@@ -37,17 +44,17 @@ export interface AgentSession {
  * without an error when channels are off, and its handshake is the same either
  * way, so this goes by how the session was launched.
  */
-export async function describeDelivery(session: AgentSession): Promise<string> {
-  if (session.subscribed) return LIVE
+export async function describeDelivery(session: AgentSession): Promise<Delivery> {
+  if (session.subscribed) return live(LIVE)
   if (session.client === 'omp-coding-agent') {
     return off("Oh My Pi isn't set to pass them on", 'run `omp config set mcp.notifications true` and restart omp')
   }
   if (session.client !== 'claude-code') return off("this client doesn't subscribe to them")
-  if (session.waiting) return WAITING
+  if (session.waiting) return live(WAITING)
 
   const problem = await channelProblem(session)
-  if (problem === undefined) return LIVE
-  return session.localUrl === undefined ? problem : waitInBackground(session.localUrl, problem)
+  if (problem === undefined) return live(LIVE)
+  return session.localUrl === undefined ? problem : live(waitInBackground(session.localUrl, problem.text))
 }
 
 /** The command that ends when a comment arrives after the one numbered `received`. The README's approval hook matches it exactly. */
@@ -64,7 +71,7 @@ function waitInBackground(localUrl: string, otherwise: string): string {
 }
 
 /** What keeps channel messages from a Claude Code session, or undefined if they look to be on. */
-async function channelProblem(session: AgentSession): Promise<string | undefined> {
+async function channelProblem(session: AgentSession): Promise<Delivery | undefined> {
   const entrypoint = session.env.CLAUDE_CODE_ENTRYPOINT
   if (entrypoint && entrypoint !== 'cli') {
     return off(`Claude Code only takes them in a terminal session, and this one isn't (${entrypoint}), so restarting it won't help`)
@@ -81,16 +88,26 @@ async function channelProblem(session: AgentSession): Promise<string | undefined
     : unsure(`this session's channels are ${channels.join(' ')}, without server:marginalia`, restart(session.env, channels))
 }
 
-function off(reason: string, remedy?: string): string {
-  return `Comments won't reach you by themselves: ${reason}. ` +
-    'Tell the user now, before they review: after commenting, they need to ask you to check marginalia, and you then call poll_comments.' +
-    forLive(remedy)
+function live(text: string): Delivery {
+  return { text, ask: false }
 }
 
-function unsure(reason: string, remedy: string): string {
-  return `Comments may not reach you by themselves: ${reason}. ` +
-    'Tell the user now, before they review: if a comment gets no reply, they should ask you to check marginalia, and you then call poll_comments.' +
-    forLive(remedy)
+function off(reason: string, remedy?: string): Delivery {
+  return {
+    text: `Comments won't reach you by themselves: ${reason}. ` +
+      'Tell the user now, before they review: after commenting, they need to ask you to check marginalia, and you then call poll_comments.' +
+      forLive(remedy),
+    ask: true
+  }
+}
+
+function unsure(reason: string, remedy: string): Delivery {
+  return {
+    text: `Comments may not reach you by themselves: ${reason}. ` +
+      'Tell the user now, before they review: if a comment gets no reply, they should ask you to check marginalia, and you then call poll_comments.' +
+      forLive(remedy),
+    ask: false
+  }
 }
 
 function forLive(remedy: string | undefined): string {
