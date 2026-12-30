@@ -10,7 +10,10 @@ import { z } from 'zod'
 import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
 import { DrawingBoard, type Drawing } from './drawings.js'
 import { createMcpServer } from './mcp.js'
+import type { Session } from './session.js'
 import { ThreadLog } from './threads.js'
+
+const SESSION: Session = { dir: '.', base: undefined, id: null, entrypoint: undefined, claudeCommand: async () => undefined }
 
 const ChannelNotificationSchema = z.object({
   method: z.literal('notifications/claude/channel'),
@@ -25,6 +28,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
   const broadcasts: Array<Record<string, unknown>> = []
   const asks: boolean[] = []
   const { server, publishComment } = createMcpServer({
+    session: SESSION,
     broadcast: message => { broadcasts.push(message) },
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
@@ -103,6 +107,7 @@ test('poll_comments remains a draining fallback', async () => {
   let activity = 0
   const mailbox = new CommentMailbox()
   const { server, publishComment } = createMcpServer({
+    session: SESSION,
     broadcast: () => {},
     getUrl: () => '',
     getLocalUrl: () => undefined,
@@ -170,6 +175,7 @@ test('poll_comments remains a draining fallback', async () => {
 test('once a command has waited, comments go to it and not to a channel as well', async () => {
   const mailbox = new CommentMailbox()
   const { server, publishComment } = createMcpServer({
+    session: SESSION,
     broadcast: () => {},
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => 'http://127.0.0.1:3456',
@@ -220,6 +226,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
   threads.setResolved('t_1', true)
   const broadcasts: Array<Record<string, unknown>> = []
   const { server } = createMcpServer({
+    session: SESSION,
     broadcast: message => { broadcasts.push(message) },
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
@@ -272,6 +279,7 @@ test('comment starts a thread, which the reviewer answers and the agent replies 
   const broadcasts: Array<Record<string, any>> = []
   let running = false
   const { server, publishComment } = createMcpServer({
+    session: SESSION,
     broadcast: message => { broadcasts.push(message) },
     getUrl: () => 'http://127.0.0.1:3456',
     getLocalUrl: () => undefined,
@@ -337,6 +345,7 @@ test('start passes a title, and set_title renames without a running review', asy
   const starts: unknown[] = []
   const titles: string[] = []
   const { server } = createMcpServer({
+    session: SESSION,
     broadcast: () => {},
     getUrl: () => '',
     getLocalUrl: () => undefined,
@@ -388,6 +397,7 @@ test('draw shows a file, reports what the page found and links it from the threa
   let duringRefresh: (() => Promise<void>) | undefined
   const DIFF = 'diff --git a/a.js b/a.js\nnew file mode 100644\n--- /dev/null\n+++ b/a.js\n@@ -0,0 +1,3 @@\n+one\n+two\n+three\n'
   const { server } = createMcpServer({
+    session: SESSION,
     broadcast: message => {
       broadcasts.push(message)
       if (message.type === 'drawing') drawings.report((message.drawing as Drawing).version, { width: 800, problems })

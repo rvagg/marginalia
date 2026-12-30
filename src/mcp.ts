@@ -13,9 +13,10 @@ import { z } from 'zod'
 import { anchorLines, keepChanges, readCode, type DrawingCode, type LinePoint, type ThreadPlace } from './code.js'
 import type { DiffResult } from './diff.js'
 import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
-import { describeDelivery, findClaudeCommand } from './delivery.js'
+import { describeDelivery } from './delivery.js'
 import type { DrawingBoard, DrawingReport } from './drawings.js'
 import { getAgentDisplayName } from './http.js'
+import type { Session } from './session.js'
 import type { ThreadLog, ThreadMessage } from './threads.js'
 
 const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
@@ -26,6 +27,7 @@ const DRAWN_TIMEOUT_MS = 5000
 export type BroadcastFn = (msg: Record<string, unknown>) => void
 
 interface McpOptions {
+  session: Session
   broadcast: BroadcastFn
   getUrl: () => string
   /** The address for commands on this machine, if one works without a token. */
@@ -143,7 +145,7 @@ RECEIVING COMMENTS
 start and get_url say whether comments will reach you by themselves. If not, do what they say: run the command they give in the background, or tell the user to ask you to check. When asked to check, call poll_comments. When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI}.`
 
 export function createMcpServer(opts: McpOptions) {
-  const { broadcast, getUrl, getLocalUrl, getProjectDir, refreshDiff, describeDiff, mailbox, setAsk, threads, drawings, hasPage, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
+  const { session, broadcast, getUrl, getLocalUrl, getProjectDir, refreshDiff, describeDiff, mailbox, setAsk, threads, drawings, hasPage, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -166,12 +168,11 @@ export function createMcpServer(opts: McpOptions) {
 
   async function checkDelivery(): Promise<string> {
     const { text, ask } = await describeDelivery({
+      ...session,
       client: mcp.getClientVersion()?.name,
       subscribed: commentsSubscribed,
       waiting: mailbox.waiting,
-      localUrl: getLocalUrl(),
-      env: process.env,
-      claudeCommand: findClaudeCommand
+      localUrl: getLocalUrl()
     })
     setAsk(ask)
     return text

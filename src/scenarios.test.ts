@@ -58,6 +58,23 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.match(await agent.call('comment', { file: 'file.ts', line: 1, text: 'Why?' }), /^error: .*can't read it \(ENOENT\)/)
   })
 
+  test("a review is of the session's folder and base unless start names others", async t => {
+    const { git, home, start, openPage, dir } = await openSession(t, { env: { MARGINALIA_BASE: 'v1', CLAUDE_CODE_SESSION_ID: 'abc-123' } })
+    git('tag', 'v1')
+    git('init', '-q', join(home, 'other'))
+    const opened = async () => {
+      const { projectDir, base, session } = (await openPage()).init
+      return [await realpath(projectDir), base, session]
+    }
+    await start()
+    assert.deepEqual(await opened(), [dir, 'v1', 'abc-123'])
+    await writeFile(join(home, 'other/b.ts'), 'b\n')
+    git('-C', '../other', 'add', '.')
+    git('-C', '../other', 'commit', '-q', '-m', 'add b')
+    await start({ dir: '../other', base: 'HEAD' })
+    assert.deepEqual(await opened(), [join(home, 'other'), 'HEAD', 'abc-123'])
+  })
+
   test('the reviewer picks another base from those the project has', async t => {
     const session = await openSession(t)
     session.git('tag', 'v1')

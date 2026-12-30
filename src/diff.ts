@@ -49,7 +49,7 @@ export async function getCurrentDiff(projectDir: string, base?: string, timeout 
   // with another run.
   return withTempDir(async (tmpDir) => {
     const tmpIndex = join(tmpDir, 'index')
-    const tmpOpts = { ...opts, env: { ...process.env, GIT_INDEX_FILE: tmpIndex } }
+    const tmpOpts = { ...opts, env: { GIT_INDEX_FILE: tmpIndex } }
     await seedIndex(tmpIndex, opts)
     // A split index would write its shared part into the real git dir.
     await run('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)

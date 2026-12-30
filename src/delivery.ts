@@ -1,10 +1,6 @@
-import { run } from './commands.js'
+import type { Session } from './session.js'
 
 const CHANNELS_FLAG = '--dangerously-load-development-channels'
-const CLAUDE_COMMAND = /^(?:\S*\/)?claude(?:\.exe)?(?=\s|$)/
-// npx and shells can sit between Claude Code and this process.
-const MAX_ANCESTORS = 6
-const PS_TIMEOUT_MS = 1000
 
 // Said outright, because a session resumed with channels still has the warning it was given without them.
 const LIVE = 'Comments should reach you by themselves in this session. Mention it only if you told the user otherwise earlier.'
@@ -13,7 +9,8 @@ const WAITING = 'Comments reach you through the command you have waiting in the 
 // The longest an Agent SDK session lets a background command run. A terminal session has no limit.
 const MAX_BACKGROUND_MS = 2 * 60 * 60 * 1000
 
-export interface AgentSession {
+/** A session, and where its agent stands with the review's comments. */
+export interface AgentSession extends Session {
   /** The client's name from the MCP handshake. */
   client: string | undefined
   /** Whether the client subscribed to the pending comments. */
@@ -22,9 +19,6 @@ export interface AgentSession {
   waiting: boolean
   /** The review's address for commands on this machine, or undefined if there isn't one without a token. */
   localUrl: string | undefined
-  env: NodeJS.ProcessEnv
-  /** The command line of the Claude Code process above this one, or undefined if it can't be read. */
-  claudeCommand: () => Promise<string | undefined>
 }
 
 export interface Delivery {
@@ -68,21 +62,20 @@ function waitInBackground(localUrl: string, otherwise: string): string {
 }
 
 /** What keeps channel messages from a Claude Code session, or undefined if they look to be on. */
-async function channelProblem(session: AgentSession): Promise<Delivery | undefined> {
-  const entrypoint = session.env.CLAUDE_CODE_ENTRYPOINT
+async function channelProblem({ id, entrypoint, claudeCommand }: Session): Promise<Delivery | undefined> {
   if (entrypoint && entrypoint !== 'cli') {
     return off(`Claude Code only takes them in a terminal session, and this one isn't (${entrypoint}), so restarting it won't help`)
   }
 
-  const command = await session.claudeCommand()
+  const command = await claudeCommand()
   if (command === undefined) {
-    return unsure("marginalia can't tell whether this session was started with channels", restart(session.env))
+    return unsure("marginalia can't tell whether this session was started with channels", restart(id))
   }
   const channels = loadedChannels(command)
   if (channels.some(channel => channel.includes('marginalia'))) return undefined
   return channels.length === 0
-    ? off('this session was started without channels', restart(session.env))
-    : unsure(`this session's channels are ${channels.join(' ')}, without server:marginalia`, restart(session.env, channels))
+    ? off('this session was started without channels', restart(id))
+    : unsure(`this session's channels are ${channels.join(' ')}, without server:marginalia`, restart(id, channels))
 }
 
 function live(text: string): Delivery {
@@ -111,8 +104,8 @@ function forLive(remedy: string | undefined): string {
   return remedy === undefined ? '' : ` For live comments, they can ${remedy}.`
 }
 
-function restart(env: NodeJS.ProcessEnv, channels: string[] = []): string {
-  const resume = env.CLAUDE_CODE_SESSION_ID ? ` --resume ${env.CLAUDE_CODE_SESSION_ID}` : ''
+function restart(id: string | null, channels: string[] = []): string {
+  const resume = id === null ? '' : ` --resume ${id}`
   return `exit, which ends this review, and run \`claude ${CHANNELS_FLAG} ${[...channels, 'server:marginalia'].join(' ')}${resume}\``
 }
 
@@ -120,22 +113,4 @@ function loadedChannels(command: string): string[] {
   const [, args = ''] = command.split(CHANNELS_FLAG)
   const [entries = ''] = /^(?:[\s=]+(?:server|plugin):\S+)+/.exec(args) ?? []
   return entries.match(/(?:server|plugin):\S+/g) ?? []
-}
-
-/** Find the nearest Claude Code process above this one and return its command line. */
-export async function findClaudeCommand(): Promise<string | undefined> {
-  let pid = process.ppid
-  for (let i = 0; i < MAX_ANCESTORS && pid > 0; i++) {
-    let stdout: string
-    try {
-      ({ stdout } = await run('ps', ['-ww', '-o', 'ppid=,args=', '-p', String(pid)], { timeout: PS_TIMEOUT_MS }))
-    } catch {
-      return undefined
-    }
-    const [, parent, command] = /^\s*(\d+)\s+(.*\S)/s.exec(stdout) ?? []
-    if (command === undefined) return undefined
-    if (CLAUDE_COMMAND.test(command)) return command
-    pid = Number(parent)
-  }
-  return undefined
 }

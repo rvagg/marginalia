@@ -6,13 +6,14 @@ import { readFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createMcpServer } from './mcp.js'
 import { createHttpServer } from './http.js'
 import { getCurrentDiff, repositoryRoot } from './diff.js'
 import { settleBase } from './refs.js'
 import { Review } from './review.js'
 import { findReviewer } from './reviewer.js'
+import { describeSession } from './session.js'
 import { cleanUp } from './commands.js'
 import { closeWithin, watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
@@ -25,15 +26,15 @@ const UI_DIR = join(ROOT_DIR, 'ui')
 
 const DEFAULT_PORT = parseInt(process.env.MARGINALIA_PORT ?? '0', 10)
 const DEFAULT_HOST = process.env.MARGINALIA_HOST ?? '127.0.0.1'
-const DEFAULT_BASE = process.env.MARGINALIA_BASE || undefined
 const AUTO_START = process.env.MARGINALIA_AUTO_START === '1'
 const FIXED_TOKEN = process.env.MARGINALIA_TOKEN || undefined
 const IDLE_STOP = process.env.MARGINALIA_IDLE_STOP || undefined
 
+const session = describeSession()
+
 const review = new Review({
-  projectDir: process.cwd(),
-  // Claude Code names its session to the servers it starts.
-  session: process.env.CLAUDE_CODE_SESSION_ID || null,
+  projectDir: session.dir,
+  session: session.id,
   noteActivity: () => { idleWatch?.touch() }
 })
 
@@ -101,10 +102,10 @@ async function startReview(opts: StartOptions): Promise<string> {
     throw new Error('MARGINALIA_IDLE_STOP must be a whole number and a unit, such as 30m, 12h or 2d')
   }
 
-  const dir = opts.dir ?? process.cwd()
+  const dir = resolve(session.dir, opts.dir ?? '')
   const port = opts.port ?? DEFAULT_PORT
   const host = opts.host ?? DEFAULT_HOST
-  const asked = opts.base ?? DEFAULT_BASE
+  const asked = opts.base ?? session.base
   const base = asked && await settleBase(dir, asked)
 
   // A running review stays up until the new one's diff succeeds.
@@ -164,6 +165,7 @@ export async function stopServer(why?: string): Promise<void> {
 // MCP channel server
 
 const { server: mcp, publishComment, checkDelivery } = createMcpServer({
+  session,
   broadcast: msg => { review.broadcast(msg) },
   getUrl: () => serverUrl,
   getLocalUrl: () => localUrl,
