@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { WebSocket } from 'ws'
+import './clean-env.js'
 
 export const SERVER = fileURLToPath(new URL('../server.js', import.meta.url))
 // Far longer than anything takes, even on a busy CI machine.
@@ -110,8 +111,7 @@ export async function openSession(t: TestContext, { client = 'claude-code', env 
   await Promise.all([mkdir(dir), mkdir(temp)])
   await writeFile(join(home, 'gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n')
   const childEnv = {
-    // Without the settings of whoever runs the tests, or of an agent running them.
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(MARGINALIA|CLAUDE)/.test(name))),
+    ...process.env,
     GIT_CONFIG_GLOBAL: join(home, 'gitconfig'),
     GIT_CONFIG_NOSYSTEM: '1',
     GH_CONFIG_DIR: join(home, 'gh'),
