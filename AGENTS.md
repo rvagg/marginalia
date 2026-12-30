@@ -18,6 +18,8 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/threads.ts` keeps the review's threads and numbers them.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
+- `src/commands.ts` runs git and every other command within a time limit, and cleans up after them.
+- `src/lifecycle.ts` notices when the agent has gone, and closes the HTTP server within a time limit.
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
 - `src/refs.ts` searches branches, tags and recent commits for the base picker.
 - `src/reviewer.ts` finds the name that heads the reviewer's comments.
@@ -146,6 +148,8 @@ The reviewer's comments are headed with their GitHub username, as `gh` has it in
 
 `start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A restart keeps the running review until the new diff succeeds.
 
+Every wait has a limit, except a command waiting for comments. Run commands only through `run` in `src/commands.ts`. It gives a command no input, and kills it and whatever it started after 10 seconds, or 2 minutes for each git command in a diff. On Windows it kills only the command itself. The failure is then a `CommandTimeout`. Code that takes a failure as an answer, such as no commits yet, must pass that one on. The server pings each page every 30 seconds and drops it after three without an answer: a computer that sleeps never closes its connection, which would keep the diff polling. A review that stops gives its connections a second to finish, then cuts them off, and the process exits within 5 seconds of its agent. An exit or a signal first kills running commands and removes temporary folders.
+
 `src/poller.ts` polls every 500ms, or at the first step (1, 2, 5, 10, 30s) of at least three times the last diff's duration, so a large repository isn't diffed nonstop. With no browser connected it checks every 500ms. A base change polls at once. The browser status shows a slower pace, and a failing diff as an alert.
 
 ### Access
@@ -182,7 +186,7 @@ npm test
 ```
 
 - Source and tests live together under `src/`; generated `dist/` output is gitignored.
-- `npm test` builds, then runs all compiled `node:test` files.
+- `npm test` builds, then runs all compiled `node:test` files. A test fails after a minute. One that could hang cleans up in `t.after()`, which runs even then; otherwise what it left open keeps the run going. `src/test-util/` holds helpers that only tests use, such as a git that hangs.
 - Add tests for observable protocol or mailbox behavior. Cover subscribed and unsubscribed delivery separately when changing comment flow.
 - Verify UI changes in a browser against the live server. A passing TypeScript build does not verify rendering or interaction.
 - Do not edit generated `dist/` files.

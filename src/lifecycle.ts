@@ -1,4 +1,5 @@
 import type { EventEmitter } from 'node:events'
+import type { Server, Socket } from 'node:net'
 
 type ParentInput = EventEmitter & Pick<NodeJS.ReadStream, 'readableEnded' | 'destroyed'>
 type ParentOutput = EventEmitter
@@ -23,4 +24,21 @@ export function watchParentDisconnect(
   errorOutput.once('error', disconnect('stderr failed'))
 
   if (input.readableEnded || input.destroyed) disconnect('stdin already closed')()
+}
+
+/**
+ * Returns a function that closes `server`, giving its connections `graceMs` to
+ * finish before cutting them off. Call it before the server listens.
+ */
+export function closeWithin(server: Server, graceMs: number): () => Promise<void> {
+  const open = new Set<Socket>()
+  server.on('connection', (socket: Socket) => {
+    open.add(socket)
+    socket.once('close', () => { open.delete(socket) })
+  })
+  return async () => {
+    const cutOff = setTimeout(() => { for (const socket of open) socket.destroy() }, graceMs)
+    await new Promise<void>(resolve => { server.close(() => { resolve() }) })
+    clearTimeout(cutOff)
+  }
 }

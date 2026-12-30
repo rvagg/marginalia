@@ -21,7 +21,7 @@
   "scripts": {
     "start": "node dist/server.js",
     "build": "tsc",
-    "test": "npm run build && node --test dist/**/*.test.js",
+    "test": "npm run build && node --test --test-timeout=60000 \"dist/**/*.test.js\"",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {

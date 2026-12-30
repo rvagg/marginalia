@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { connect, createServer, type AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { glob, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { WebSocket } from 'ws'
-import { watchParentDisconnect } from './lifecycle.js'
+import { goneWithin, hangingGit } from './test-util/hanging-git.js'
+import { closeWithin, watchParentDisconnect } from './lifecycle.js'
 
 test('parent stdio failure triggers one disconnect', () => {
   for (const failedStream of ['input', 'output', 'errorOutput'] as const) {
@@ -39,6 +41,21 @@ test('already closed parent input disconnects synchronously', () => {
   watchParentDisconnect(input, new PassThrough(), new PassThrough(), () => { disconnects++ })
 
   assert.equal(disconnects, 1)
+})
+
+test('closing a server cuts off a connection that stays open', async t => {
+  const server = createServer({ allowHalfOpen: true }, socket => { socket.on('error', () => {}).resume() })
+  const close = closeWithin(server, 100)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const socket = connect((server.address() as AddressInfo).port, '127.0.0.1')
+  t.after(() => {
+    socket.destroy()
+    server.close()
+  })
+  await once(server, 'connection')
+  const cutOff = once(socket.resume(), 'close')
+  await close()
+  await cutOff
 })
 
 // A real server process, ready once it has answered MCP initialize.
@@ -183,4 +200,69 @@ test('an idle review stops, says why, and starts again', async () => {
     await client.close()
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
+})
+
+// A review in a process of its own, with a git that can hang and a temporary folder to check.
+async function reviewWithHangingGit(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-hang-'))
+  const [repo, temp] = [join(dir, 'repo'), join(dir, 'temp')]
+  await Promise.all([mkdir(repo), mkdir(temp)])
+  execFileSync('git', ['init', '-q'], { cwd: repo })
+  await writeFile(join(repo, 'a.txt'), 'one\n')
+  const git = hangingGit(dir)
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./server.js', import.meta.url))], {
+    cwd: repo,
+    env: { ...process.env, PATH: git.path, TMPDIR: temp, MARGINALIA_AUTO_START: '1', MARGINALIA_PORT: '0', MARGINALIA_HOST: '127.0.0.1' }
+  })
+  const exited = once(child, 'exit') as Promise<[number | null, NodeJS.Signals | null]>
+  let page: WebSocket | undefined
+  t.after(async () => {
+    page?.terminate()
+    child.kill('SIGKILL')
+    await exited
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  })
+  let log = ''
+  for await (const chunk of child.stderr.iterator({ destroyOnReturn: false })) {
+    log += chunk
+    if (log.includes('watching')) break
+  }
+  child.stderr.resume()
+  const host = /listening on (\S+)/.exec(log)![1]!
+  return {
+    child, exited, git, temp, host,
+    async openPage() {
+      page = new WebSocket(`ws://${host}`, ['marginalia'])
+      await once(page, 'message')
+      return page
+    }
+  }
+}
+
+test('marginalia exits with its agent, whatever a page or git is doing', { skip: process.platform === 'win32' }, async t => {
+  const { child, exited, git, host, openPage } = await reviewWithHangingGit(t)
+  const page = await openPage()
+  // Never takes in the goodbye, as on a computer that has gone to sleep.
+  page.pause()
+  git.hangOn('for-each-ref')
+  fetch(`http://${host}/api/bases?q=x`).catch(() => {})
+  const hung = await git.hung()
+  const closedAt = Date.now()
+  child.stdin.end()
+  assert.deepEqual(await exited, [0, null])
+  assert.ok(Date.now() - closedAt < 4000, `took ${Date.now() - closedAt}ms`)
+  assert.ok(await goneWithin(2000, hung))
+})
+
+test('a signal during a diff leaves no git or temporary folder behind', { skip: process.platform === 'win32' }, async t => {
+  const { child, exited, git, temp, openPage } = await reviewWithHangingGit(t)
+  await openPage()
+  git.hangOn('add --all')
+  const hung = await git.hung()
+  const tempDirs = () => Array.fromAsync(glob('marginalia-*', { cwd: temp }))
+  assert.equal((await tempDirs()).length, 1)
+  child.kill('SIGTERM')
+  assert.deepEqual(await exited, [null, 'SIGTERM'])
+  assert.deepEqual(await tempDirs(), [])
+  assert.ok(await goneWithin(2000, hung))
 })

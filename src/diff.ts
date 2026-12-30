@@ -1,13 +1,11 @@
-import { execFile as execFileCb } from 'node:child_process'
-import { copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
+import { copyFile, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import { promisify } from 'node:util'
-
-const execFile = promisify(execFileCb)
+import { CommandTimeout, run, withTempDir, type RunOptions } from './commands.js'
 
 // Past this a browser can't usefully render the diff anyway.
 export const MAX_DIFF_BYTES = 10 * 1024 * 1024
+// For each git command, so that a filter which never ends can't stop the diff for good.
+const DIFF_TIMEOUT_MS = 2 * 60 * 1000
 
 // The page relies on these, whatever the user's git config says. A hunk with
 // less than GitHub's context below its last change ends the file, for
@@ -16,9 +14,9 @@ const FORMAT_ARGS = ['--unified=3', '--inter-hunk-context=0', '--find-renames', 
 
 let emptyTreeHash: string | null = null
 
-async function getEmptyTreeHash(opts: { cwd: string }): Promise<string> {
+async function getEmptyTreeHash(opts: RunOptions): Promise<string> {
   if (!emptyTreeHash) {
-    const { stdout } = await execFile('git', ['hash-object', '-t', 'tree', '/dev/null'], opts)
+    const { stdout } = await run('git', ['hash-object', '-t', 'tree', '/dev/null'], opts)
     emptyTreeHash = stdout.trim()
   }
   return emptyTreeHash
@@ -38,8 +36,8 @@ export interface DiffResult {
  * Rejects when `base` doesn't name a commit or shares no history with HEAD,
  * or when the diff exceeds MAX_DIFF_BYTES.
  */
-export async function getCurrentDiff(projectDir: string, base?: string): Promise<DiffResult> {
-  const opts = { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES }
+export async function getCurrentDiff(projectDir: string, base?: string, timeout = DIFF_TIMEOUT_MS): Promise<DiffResult> {
+  const opts = { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES, timeout }
   const from = base === undefined ? await defaultBase(opts) : await mergeBase(base, opts)
 
   // Stage everything (including untracked, respecting .gitignore) into
@@ -49,17 +47,14 @@ export async function getCurrentDiff(projectDir: string, base?: string): Promise
   // rules, uninitialised submodules and skip-worktree paths. Each call gets
   // its own index so a slow or externally-triggered diff cannot contend
   // with another run.
-  const tmpDir = await mkdtemp(join(tmpdir(), 'marginalia-'))
-  const tmpIndex = join(tmpDir, 'index')
-  const envWithIndex = { ...process.env, GIT_INDEX_FILE: tmpIndex }
-  const tmpOpts = { ...opts, env: envWithIndex }
-
-  try {
+  return withTempDir(async (tmpDir) => {
+    const tmpIndex = join(tmpDir, 'index')
+    const tmpOpts = { ...opts, env: { ...process.env, GIT_INDEX_FILE: tmpIndex } }
     await seedIndex(tmpIndex, opts)
     // A split index would write its shared part into the real git dir.
-    await execFile('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
+    await run('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
     try {
-      const { stdout } = await execFile('git', ['diff', '--cached', '--full-index', ...FORMAT_ARGS, from], tmpOpts)
+      const { stdout } = await run('git', ['diff', '--cached', '--full-index', ...FORMAT_ARGS, from], tmpOpts)
       return { diff: stdout, from }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
@@ -67,9 +62,7 @@ export async function getCurrentDiff(projectDir: string, base?: string): Promise
       }
       throw err
     }
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true })
-  }
+  })
 }
 
 /**
@@ -84,44 +77,47 @@ export async function readNewVersion(projectDir: string, diff: string, blobId: s
   if (!/^[0-9a-f]{40,64}$/.test(blobId) || !new RegExp(`\\nindex [0-9a-f]+\\.\\.${blobId}[ \\n]`).test(diff)) {
     throw new Error(`the diff has no new version ${blobId}`)
   }
-  const { stdout } = await execFile('git', ['cat-file', 'blob', blobId], { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES })
+  const { stdout } = await run('git', ['cat-file', 'blob', blobId], { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES })
   return stdout
 }
 
 /** The top of the repository, where the paths in its diff start. */
 export async function repositoryRoot(dir: string): Promise<string> {
-  const { stdout } = await execFile('git', ['rev-parse', '--show-toplevel'], { cwd: dir })
+  const { stdout } = await run('git', ['rev-parse', '--show-toplevel'], { cwd: dir })
   return stdout.replace(/\n$/, '')
 }
 
-async function defaultBase(opts: { cwd: string }): Promise<string> {
+async function defaultBase(opts: RunOptions): Promise<string> {
   try {
-    const { stdout } = await execFile('git', ['rev-parse', 'HEAD'], opts)
+    const { stdout } = await run('git', ['rev-parse', 'HEAD'], opts)
     return stdout.trim()
-  } catch {
+  } catch (err) {
+    if (err instanceof CommandTimeout) throw err
     return getEmptyTreeHash(opts)
   }
 }
 
-async function mergeBase(base: string, opts: { cwd: string }): Promise<string> {
+async function mergeBase(base: string, opts: RunOptions): Promise<string> {
   let commit: string
   try {
-    const { stdout } = await execFile(
+    const { stdout } = await run(
       'git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], opts)
     commit = stdout.trim()
-  } catch {
+  } catch (err) {
+    if (err instanceof CommandTimeout) throw err
     throw new Error(`base "${base}" is not a commit`)
   }
   try {
-    const { stdout } = await execFile('git', ['merge-base', commit, 'HEAD'], opts)
+    const { stdout } = await run('git', ['merge-base', commit, 'HEAD'], opts)
     return stdout.trim()
-  } catch {
+  } catch (err) {
+    if (err instanceof CommandTimeout) throw err
     throw new Error(`base "${base}" shares no history with HEAD`)
   }
 }
 
-async function seedIndex(tmpIndex: string, opts: { cwd: string }): Promise<void> {
-  const { stdout } = await execFile(
+async function seedIndex(tmpIndex: string, opts: RunOptions): Promise<void> {
+  const { stdout } = await run(
     'git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], opts)
   try {
     const index = stdout.trim()
