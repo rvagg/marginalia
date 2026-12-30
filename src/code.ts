@@ -118,7 +118,8 @@ export async function followCode(projectDir: string, drawn: DrawingCode): Promis
     if (!source.live) continue
     const text = await readText(projectDir, source.file).catch(() => null)
     if (text === source.text) continue
-    const hunks = text === null ? null : await compare(source.text, text)
+    // Indenting code again leaves it where it is.
+    const hunks = text === null ? null : await compare(source.text, text, '--ignore-all-space')
     if (text === null) delete code.sources[name]
     else code.sources[name] = { ...source, text }
 
@@ -282,11 +283,11 @@ async function readText(projectDir: string, file: string, commit?: string): Prom
   return text
 }
 
-async function compare(before: string, after: string): Promise<Hunk[]> {
+/** Where two texts differ, with any more options for `git diff`. */
+export async function compare(before: string, after: string, ...options: string[]): Promise<Hunk[]> {
   return withTempDir(async (dir) => {
     await Promise.all([writeFile(join(dir, 'before'), before), writeFile(join(dir, 'after'), after)])
-    // Indenting code again leaves it where it is.
-    const args = ['diff', '--no-index', '--no-ext-diff', '--no-color', '--text', '--ignore-all-space', '--unified=0', '--inter-hunk-context=0', 'before', 'after']
+    const args = ['diff', '--no-index', '--no-ext-diff', '--no-color', '--text', '--unified=0', '--inter-hunk-context=0', ...options, 'before', 'after']
     const { stdout } = await run('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 })
       // Exit code 1 only means that they differ.
       .catch((err: Error & { code?: unknown, stdout: string }) => { if (err.code === 1) return err; throw err })

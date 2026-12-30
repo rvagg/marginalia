@@ -120,8 +120,8 @@ test('an excerpt keeps to its code through edits, and to its last sight of it on
     assert.deepEqual(moved.excerpts[rest]?.range, [28, 33])
     assert.equal(moved.sources['a.ts']?.text, edited.join('\n') + '\n')
 
-    const indented = await follow([...lines.slice(0, 5), ...lines.slice(5).map(line => '  ' + line)])
-    assert.deepEqual(indented.excerpts[part]?.range, [10, 14])
+    const indented = await follow([...lines.slice(0, 5), ...['a', 'b', ...lines.slice(5)].map(line => '  ' + line)])
+    assert.deepEqual(indented.excerpts[part]?.range, [12, 16])
 
     const cut = await follow([...lines.slice(0, 8), ...lines.slice(16)])
     assert.deepEqual(cut.excerpts[part], { source: 'a.ts@drawn', range: [10, 14], marks: [[12, 12]], gone: true })

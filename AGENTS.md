@@ -83,7 +83,7 @@ Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only t
 
 A thread lasts as long as its code is in the diff. A commit puts it away, under Earlier at the foot of the Comments panel, in a list by commit. It's then out of the diff, the counts and the list. `placeThreads` in `src/earlier.ts` decides this whenever the diff starts from another commit:
 
-- A thread on changed lines goes once the version the diff starts from has them. For deleted lines, that's once it no longer has them.
+- A thread on changed lines goes once the version the diff starts from has all of those changes: its added lines are there and new, and its deleted lines are gone. `git diff` between the versions settles that. The lines around a change can't, as a commit may take only some of a hunk.
 - Any other goes when its file has left the diff and some file was committed just as it was. That includes a thread whose line was edited away, which follows its file. One without a file, such as a general comment or one on a tab, goes when nothing is left in the diff.
 - One waiting for the agent stays, and so does one the agent answered after the commit, which the reviewer may not have read. Whether it was resolved matters only in that a resolved thread isn't waiting.
 

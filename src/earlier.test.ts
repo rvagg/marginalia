@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -56,6 +56,14 @@ async function newReview(t: TestContext) {
     commit(message: string, ...files: string[]) {
       git('add', ...files.length ? files : ['.'])
       git('commit', '-q', '-m', message, `--date=2026-01-${++day}T12:00:00Z`)
+    },
+    /** Commit a.ts as something other than what's in the working tree, as when only some of its changes are staged. */
+    async commitPart(message: string, text: string) {
+      const edited = await readFile(join(dir, 'a.ts'), 'utf-8')
+      await write('a.ts', text)
+      git('add', 'a.ts')
+      await write('a.ts', edited)
+      git('commit', '-q', '-m', message, `--date=2026-01-${++day}T12:00:00Z`)
     }
   }
 }
@@ -91,7 +99,7 @@ test('of several commits since the last look, a thread goes with the one that to
 })
 
 test('a commit of part of a file takes only the threads on that part', async t => {
-  const { discuss, find, look, write, git } = await newReview(t)
+  const { discuss, find, look, write, commitPart } = await newReview(t)
   await write('a.ts', file('TOP\nmore', 'BOTTOM'))
   await look()
   await discuss({
@@ -109,11 +117,7 @@ test('a commit of part of a file takes only the threads on that part', async t =
   // The same line, in a copy that a drawing kept.
   await discuss({ copy: { file: 'a.ts', line: 1 } })
   find('copy').keptAt = 1
-  // Staged as `git add -p` would, which leaves the end of the file out.
-  await write('a.ts', file('TOP\nmore'))
-  git('add', 'a.ts')
-  await write('a.ts', file('TOP\nmore', 'BOTTOM'))
-  git('commit', '-q', '-m', 'top')
+  await commitPart('top', file('TOP\nmore'))
   assert.deepEqual(await look(), {
     shown: ['all of it', 'unchanged', 'bottom', 'edited', 'old bottom', 'file', 'copy'],
     earlier: { top: ['new line', 'old line', 'both', 'with unchanged lines'] }
@@ -121,7 +125,7 @@ test('a commit of part of a file takes only the threads on that part', async t =
 })
 
 test('a range with a deletion in it stays until that is committed', async t => {
-  const { discuss, look, write, git } = await newReview(t)
+  const { discuss, look, write, commitPart } = await newReview(t)
   // Without the first line, the tenth or the last, where a range has nothing above or below to tell it by.
   const cut = (middle: string) => file().replace('top\n', '').replace('line 10\n', '').replace('line 15', middle).replace('bottom\n', '')
   await write('a.ts', cut('fifteen'))
@@ -135,17 +139,64 @@ test('a range with a deletion in it stays until that is committed', async t => {
     'has it inside': { file: 'a.ts', start_line: 7, line: 10 }
   }
   await discuss(ranges)
-  // Commits one version of the file, with another in the working tree.
-  const commitOnly = async (committed: string, left: string) => {
-    await write('a.ts', committed)
-    git('add', 'a.ts')
-    await write('a.ts', left)
-    git('commit', '-q', '-m', 'part of a')
-    return look()
-  }
-  assert.deepEqual(await commitOnly(file().replace('line 15', 'fifteen'), cut('fifteen')), { shown: Object.keys(ranges), earlier: {} })
-  assert.deepEqual(await commitOnly(cut('fifteen'), cut('FIFTEEN')), { shown: [], earlier: { 'part of a': Object.keys(ranges) } })
+  await commitPart('line 15', file().replace('line 15', 'fifteen'))
+  assert.deepEqual(await look(), { shown: Object.keys(ranges), earlier: {} })
+  // With another change to the file, so that it stays in the diff.
+  await write('a.ts', cut('FIFTEEN'))
+  await commitPart('deletions', cut('fifteen'))
+  assert.deepEqual(await look(), { shown: [], earlier: { deletions: Object.keys(ranges) } })
 })
+
+test('of lines changed side by side, a commit takes only the threads on those it has', async t => {
+  const { discuss, look, write, commitPart } = await newReview(t)
+  await write('a.ts', file('TOP\nmore').replace('line 9\nline 10\n', '').replace('line 15\n', 'line 15\nnew 1\nnew 2\n'))
+  await look()
+  const deleted = (line: number, start_line = line): Lines => ({ file: 'a.ts', line, side: 'left', start_line, start_side: 'left' })
+  await discuss({
+    'line 9': deleted(9), 'line 10': deleted(10), 'lines 9 and 10': deleted(10, 9),
+    'new 1': { file: 'a.ts', line: 15 }, 'new 2': { file: 'a.ts', line: 16 }, 'new 1 and 2': { file: 'a.ts', start_line: 15, line: 16 }
+  })
+  await commitPart('one of each', file().replace('line 9\n', '').replace('line 15\n', 'line 15\nnew 2\n'))
+  assert.deepEqual(await look(), {
+    shown: ['line 10', 'lines 9 and 10', 'new 1', 'new 1 and 2'],
+    earlier: { 'one of each': ['line 9', 'new 2'] }
+  })
+})
+
+test('lines swapped or indented stay until that is committed', async t => {
+  const { discuss, look, write, commitPart } = await newReview(t)
+  const edited = (last: string) => file('top', last).replace('line 4\nline 5\n', 'line 5\nline 4\n').replace('line 12', '  line 12')
+  await write('a.ts', edited('BOTTOM'))
+  await look()
+  const threads = {
+    'where it was': { file: 'a.ts', line: 4, side: 'left' as const },
+    'where it is': { file: 'a.ts', line: 5 },
+    'without its indent': { file: 'a.ts', line: 12, side: 'left' as const },
+    indented: { file: 'a.ts', line: 12 }
+  }
+  await discuss(threads)
+  await commitPart('bottom', file('top', 'BOTTOM'))
+  assert.deepEqual(await look(), { shown: Object.keys(threads), earlier: {} })
+  // With another change to the file, so that it stays in the diff.
+  await write('a.ts', edited('Bottom'))
+  await commitPart('the rest', edited('BOTTOM'))
+  assert.deepEqual(await look(), { shown: [], earlier: { 'the rest': Object.keys(threads) } })
+})
+
+for (const [change, make] of Object.entries({
+  rename: (dir: string) => rename(join(dir, 'a.ts'), join(dir, 'c.ts')),
+  // Windows has no such mode to change.
+  ...(process.platform !== 'win32' && { mode: (dir: string) => chmod(join(dir, 'a.ts'), 0o755) })
+})) {
+  test(`a commit of only a ${change} puts threads away`, async t => {
+    const { review, discuss, look, commit } = await newReview(t)
+    await make(review.projectDir)
+    await look()
+    await discuss({ file: change === 'rename' ? 'c.ts' : 'a.ts', general: null })
+    commit(`a ${change}`)
+    assert.deepEqual(await look(), { shown: [], earlier: { [`a ${change}`]: ['file', 'general'] } })
+  })
+}
 
 test('a thread whose line was edited away goes with its file', async t => {
   const { discuss, look, write, commit } = await newReview(t)
