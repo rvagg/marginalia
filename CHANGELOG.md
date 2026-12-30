@@ -1,3 +1,9 @@
+## [0.23.2](https://github.com/rvagg/marginalia/compare/v0.23.1...v0.23.2) (2026-12-30)
+
+### Tests
+
+* run marginalia end to end as an agent and a page do ([#130](https://github.com/rvagg/marginalia/issues/130)) ([cdbae09](https://github.com/rvagg/marginalia/commit/cdbae0955c75df7ab986464df4d26645bdebdf26))
+
 ## [0.23.1](https://github.com/rvagg/marginalia/compare/v0.23.0...v0.23.1) (2026-12-30)
 
 ### Bug Fixes
