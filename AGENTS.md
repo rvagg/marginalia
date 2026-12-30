@@ -8,7 +8,8 @@ Marginalia is a local, session-scoped code review sidecar for coding agents. It 
 Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 ```
 
-- `src/server.ts` wires lifecycle, shared state, the HTTP server, diff polling, and MCP stdio transport.
+- `src/server.ts` wires lifecycle, the HTTP server and MCP stdio transport to the session's review.
+- `src/review.ts` holds a review: its threads, drawings and waiting comments, the pages showing it, and the diff it keeps up to date. A process can hold several, so nothing about a review goes in a module's own variables.
 - `src/mcp.ts` defines MCP tools, the pending-comments resource, subscriptions, Claude channel compatibility, and permission relay.
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
@@ -52,7 +53,7 @@ Every browser comment enters `CommentMailbox` once. Live delivery then uses one 
 
 Resource reads and waits are non-destructive. A wait's response names the command for the next, `/api/wait/<n>`, where n is the last comment it held, and that one returns only later comments. The agent's own request is thus the only proof of what it received: a response can be lost with a command that dies, and running the same command again returns it again. `/api/wait` alone returns whatever is unanswered. `poll_comments` and `GET /api/pending-comments` drain the mailbox. Every `reply`, ephemeral or final, acknowledges the thread's comments up to its `message_id` and removes them from the mailbox. Only a final reply joins the thread's record; the page shows an ephemeral one until the agent's next message.
 
-The server can't always tell that delivery is broken, so the page shows it. After 30 seconds without a sign that the agent has a comment, its thread says so. A reply, a poll, a read of the resource or the next wait is a sign. An answer to a wait isn't, as it may be lost. Comments go out in order, so a sign of one covers those before it, and a reply also covers the rest of the answer its comment came in: an agent working through several isn't reported for the ones it hasn't got to. When marginalia is sure that the agent only sees comments if asked, the header says so from the start. It says nothing when it's unsure, or while the agent could wait with a command. The server keeps all this in `state.pickup`, so a reload shows the same.
+The server can't always tell that delivery is broken, so the page shows it. After 30 seconds without a sign that the agent has a comment, its thread says so. A reply, a poll, a read of the resource or the next wait is a sign. An answer to a wait isn't, as it may be lost. Comments go out in order, so a sign of one covers those before it, and a reply also covers the rest of the answer its comment came in: an agent working through several isn't reported for the ones it hasn't got to. When marginalia is sure that the agent only sees comments if asked, the header says so from the start. It says nothing when it's unsure, or while the agent could wait with a command. The review keeps all this in `pickup`, so a reload shows the same.
 
 Do not send more than one live signal for a comment. Clients may support several and would receive duplicates; once a command has waited in a review, its comments go to no channel. A comment made before that went to a channel that may not work, so the wait returns it too and says it may be a repeat.
 

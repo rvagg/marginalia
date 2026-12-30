@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream'
 import { test, type TestContext } from 'node:test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { request } from 'node:http'
 import { connect, createServer, type AddressInfo } from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { glob, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -78,6 +79,15 @@ test('closing stdin is logged and exits cleanly', async () => {
   child.stdin.end()
   assert.deepEqual(await exited, [0, null])
   assert.match(stderr(), /marginalia: exiting: parent closed stdin\n/)
+})
+
+test('a browser on another machine needs the token', async t => {
+  const { start } = await openSession(t, { env: { MARGINALIA_TOKEN: 'secret-token-1234' } })
+  const { port } = new URL(/http:\S+/.exec(await start())![0])
+  const status = (headers = {}) => new Promise((resolve, reject) => {
+    request({ port, path: '/api/access', headers: { host: `192.168.1.5:${port}`, ...headers } }, res => { res.resume(); resolve(res.statusCode) }).on('error', reject).end()
+  })
+  assert.deepEqual([await status(), await status({ authorization: 'Bearer secret-token-1234' })], [403, 204])
 })
 
 test('an idle review stops, says why, and starts again', async t => {

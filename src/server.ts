@@ -7,18 +7,12 @@ import { networkInterfaces } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { WebSocket } from 'ws'
 import { createMcpServer } from './mcp.js'
-import { broadcast as sendToTabs, createHttpServer } from './http.js'
+import { createHttpServer } from './http.js'
 import { getCurrentDiff, repositoryRoot } from './diff.js'
-import { createDiffPoller, type DiffPoller, type ReviewDiff } from './poller.js'
 import { settleBase } from './refs.js'
+import { Review } from './review.js'
 import { findReviewer } from './reviewer.js'
-import type { WebState } from './http.js'
-import { watchPickup } from './pickup.js'
-import { CommentMailbox } from './comments.js'
-import { DrawingBoard } from './drawings.js'
-import { ThreadLog } from './threads.js'
 import { cleanUp } from './commands.js'
 import { closeWithin, watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
@@ -36,27 +30,12 @@ const AUTO_START = process.env.MARGINALIA_AUTO_START === '1'
 const FIXED_TOKEN = process.env.MARGINALIA_TOKEN || undefined
 const IDLE_STOP = process.env.MARGINALIA_IDLE_STOP || undefined
 
-// Shared state
-
-const state: WebState = {
-  clients: new Set<WebSocket>(),
-  lastDiff: '',
-  diffFrom: '',
+const review = new Review({
   projectDir: process.cwd(),
-  mailbox: new CommentMailbox(),
-  pickup: { ask: false, unseen: [] },
-  threads: new ThreadLog(),
-  drawings: new DrawingBoard(),
-  token: '',
-  poll: { everyMs: 0, error: null },
-  instance: '',
-  title: '',
   // Claude Code names its session to the servers it starts.
   session: process.env.CLAUDE_CODE_SESSION_ID || null,
-  reviewer: null,
-  noteActivity: () => { idleWatch?.touch() },
-  received: new Set()
-}
+  noteActivity: () => { idleWatch?.touch() }
+})
 
 // Tells the agent why there's no review, so it can explain rather than guess.
 const idle: IdleHistory = { processStartedAt: Date.now() }
@@ -64,17 +43,7 @@ const idle: IdleHistory = { processStartedAt: Date.now() }
 let serverUrl = ''
 let localUrl: string | undefined
 let closeHttp: (() => Promise<void>) | null = null
-let poller: DiffPoller | null = null
 let idleWatch: IdleWatch | null = null
-
-function broadcast(msg: Record<string, unknown>): void {
-  sendToTabs(state, msg)
-}
-
-const pickupWatch = watchPickup(state.mailbox, pickup => {
-  state.pickup = pickup
-  broadcast({ type: 'pickup', ...pickup })
-})
 
 // Lifecycle
 
@@ -82,12 +51,10 @@ const MAX_PORT_ATTEMPTS = 10
 // How long a page has to say goodbye, or a request to finish, when the review stops.
 const CLOSE_GRACE_MS = 1000
 const EXIT_LIMIT_MS = 5000
-// How long an agent's tab waits for the diff to catch up. Most take well under a second.
-const DIFF_REFRESH_MS = 2000
 
 function tryListen(port: number, host: string, attempt: number): Promise<{ close: () => Promise<void>; host: string; port: number }> {
   return new Promise((resolve, reject) => {
-    const server = createHttpServer(UI_DIR, state, mcp, publishComment, setBase)
+    const server = createHttpServer(UI_DIR, review, mcp, publishComment, base => review.setBase(base))
     const close = closeWithin(server, CLOSE_GRACE_MS)
 
     function onError(err: NodeJS.ErrnoException) {
@@ -146,47 +113,22 @@ async function startReview(opts: StartOptions): Promise<string> {
   const { diff, from } = await getCurrentDiff(dir, base)
   const diffSeconds = (Date.now() - diffStartedAt) / 1000
   const projectDir = await repositoryRoot(dir)
-  state.reviewer = await reviewer
+  const opening = {
+    projectDir, base, diff, from, title: opts.title,
+    reviewer: await reviewer,
+    token: FIXED_TOKEN ?? randomBytes(18).toString('base64url')
+  }
   if (closeHttp) {
     await stopServer()
   }
-  state.mailbox.clear()
-  state.threads.clear()
-  state.drawings.clear()
-  state.received.clear()
-  state.instance = randomBytes(9).toString('base64url')
-  if (opts.title !== undefined) state.title = opts.title
-  state.projectDir = projectDir
-  state.base = base
-  state.lastDiff = diff
-  state.diffFrom = from
-  state.token = FIXED_TOKEN ?? randomBytes(18).toString('base64url')
+  review.open(opening)
 
   const result = await tryListen(port, host, 1)
   closeHttp = result.close
-  serverUrl = browserUrls(result.host, result.port, state.token, networkInterfaces())
+  serverUrl = browserUrls(result.host, result.port, review.token, networkInterfaces())
   localUrl = loopbackUrl(result.host, result.port)
 
-  poller = createDiffPoller({
-    intervalMs: 500,
-    getProjectDir: () => state.projectDir,
-    getBase: () => state.base,
-    getCurrentDiff: takeDiff,
-    getLastDiff: () => ({ diff: state.lastDiff, from: state.diffFrom }),
-    setLastDiff: (result) => {
-      keepDiff(result)
-      state.noteActivity()
-    },
-    hasClients: () => state.clients.size > 0,
-    broadcast,
-    log: (msg) => { process.stderr.write(msg) },
-    onStatus: (status) => {
-      state.poll = status
-      broadcast({ type: 'poll', ...status })
-    }
-  })
-  state.poll = { everyMs: 500, error: null }
-  poller.start()
+  review.follow()
   if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => { void stopIdle(idleStopMs) })
 
   // The token stays out of the client's logs.
@@ -197,97 +139,47 @@ async function startReview(opts: StartOptions): Promise<string> {
   return diffSeconds >= 2 ? `${serverUrl}\n(the diff took ${diffSeconds.toFixed(1)}s; live updates will be paced to match)` : serverUrl
 }
 
-// Drawings show code from the diff's files, so the page needs both from the same moment.
-async function takeDiff(dir: string, base?: string): Promise<ReviewDiff> {
-  const result = await getCurrentDiff(dir, base)
-  if (result.diff === state.lastDiff) return result
-  return { ...result, code: await state.drawings.follow(dir) }
-}
-
-function keepDiff({ diff, from, code = {} }: ReviewDiff): void {
-  state.lastDiff = diff
-  state.diffFrom = from
-  state.drawings.update(code)
-}
-
-let baseRequest = 0
-
-// The latest request wins; an earlier one that finishes later is dropped.
-async function setBase(base: string | undefined): Promise<void> {
-  const request = ++baseRequest
-  const result = await takeDiff(state.projectDir, base)
-  if (request !== baseRequest) return
-  state.base = base
-  keepDiff(result)
-  broadcast({ type: 'diff', ...result, base: base ?? null })
-  // Refresh the poll status, which may report the old base's failure.
-  poller?.kick()
-}
-
-// The title belongs to the session, so it outlasts a stop and a restart.
-function setTitle(title: string): void {
-  state.title = title
-  broadcast({ type: 'title', title })
-}
-
 // The page hears why before its connection closes; the agent hears it from its next tool call.
 async function stopIdle(afterMs: number): Promise<void> {
   const why = `after ${formatDuration(afterMs)} without activity`
-  process.stderr.write(`marginalia: stopping the review of ${state.projectDir} ${why}\n`)
-  broadcast({ type: 'stopped', why })
+  process.stderr.write(`marginalia: stopping the review of ${review.projectDir} ${why}\n`)
   await stopServer(why)
 }
 
 export async function stopServer(why?: string): Promise<void> {
   idleWatch?.cancel()
   idleWatch = null
-  if (poller) {
-    poller.stop()
-    poller = null
-  }
   if (closeHttp) {
     // Tools see the review as stopped from here, not once the last connection has closed.
     const close = closeHttp
     closeHttp = null
-    idle.stopped = { dir: state.projectDir, at: Date.now(), ...(why && { why }) }
-    for (const ws of state.clients) {
-      // A submission still arriving would reach the agent unacknowledged; the page keeps it as unsent.
-      ws.removeAllListeners('message')
-      ws.close()
-    }
-    state.clients.clear()
-    state.mailbox.endWaits(`The review of ${state.projectDir} has stopped${why ? ' ' + why : ''}. Don't run this command again.`)
+    idle.stopped = { dir: review.projectDir, at: Date.now(), ...(why && { why }) }
+    review.close(why)
     await close()
   }
   serverUrl = ''
   localUrl = undefined
-  state.lastDiff = ''
-  state.diffFrom = ''
 }
 
 // MCP channel server
 
-
 const { server: mcp, publishComment, checkDelivery } = createMcpServer({
-  broadcast,
+  broadcast: msg => { review.broadcast(msg) },
   getUrl: () => serverUrl,
   getLocalUrl: () => localUrl,
-  getProjectDir: () => state.projectDir,
-  refreshDiff: async () => {
-    await poller?.refresh(DIFF_REFRESH_MS)
-    return { diff: state.lastDiff, from: state.diffFrom }
-  },
-  describeDiff: () => `The diff compares the files in ${state.projectDir}, new ones included, with commit ${state.diffFrom.slice(0, 12)}, ${state.base ? `the merge-base of HEAD and ${state.base}` : 'the last commit'}.`,
-  mailbox: state.mailbox,
-  setAsk: pickupWatch.setAsk,
-  threads: state.threads,
-  drawings: state.drawings,
-  hasPage: () => state.clients.size > 0,
+  getProjectDir: () => review.projectDir,
+  refreshDiff: () => review.refreshDiff(),
+  describeDiff: () => review.describeDiff(),
+  mailbox: review.mailbox,
+  setAsk: review.setAsk,
+  threads: review.threads,
+  drawings: review.drawings,
+  hasPage: () => review.clients.size > 0,
   version,
   startServer,
   stopServer,
-  setTitle,
-  noteActivity: state.noteActivity,
+  setTitle: title => { review.setTitle(title) },
+  noteActivity: review.noteActivity,
   notRunning: () => describeIdle(idle, Date.now()),
   isRunning: () => closeHttp !== null
 })
