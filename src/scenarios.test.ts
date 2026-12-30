@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+import { openSession, until, type Message, type Session } from './test-util/session.js'
+
+// What an agent and a page can count on, from a real marginalia process. Only
+// openSession knows how that process is reached.
+
+const CHANNEL = 'notifications/claude/channel'
+const UPDATED = 'notifications/resources/updated'
+const PENDING = { uri: 'marginalia://comments/pending' }
+
+/** A comment on line 2 of a.ts, as the page sends it. */
+const onLine2 = (text: string): Message =>
+  ({ type: 'comment', file: 'a.ts', line: 2, side: 'right', text, anchor: { line: 2, text: '2', before: ['one'], after: ['three'] } })
+
+/** A session with a change to line 2 of a.ts, its review open in a page. */
+async function reviewing(session: Session) {
+  await session.write('a.ts', 'one\n2\nthree\n')
+  const report = await session.start()
+  return { report, page: await session.openPage() }
+}
+
+async function pending({ client }: Session['agent']): Promise<string> {
+  const { contents: [first] } = await client.readResource(PENDING)
+  return first && 'text' in first ? first.text : ''
+}
+
+describe('a session with its own marginalia', { concurrency: 4 }, () => {
+  test('the page opens on the changes in the project, and follows edits and the title', async t => {
+    const { agent, dir, start, write, openPage } = await openSession(t)
+    await write('a.ts', 'one\n2\nthree\n')
+    await start({ title: 'Count' })
+    const page = await openPage()
+    const { diff, projectDir, title, reviewer, agentName, base, threads, drawings } = page.init
+    assert.match(diff, /^-two\n\+2$/m)
+    assert.equal(await realpath(projectDir), dir)
+    assert.deepEqual({ title, reviewer, agentName, base, threads, drawings },
+      { title: 'Count', reviewer: 'Ada', agentName: 'claude', base: null, threads: [], drawings: [] })
+
+    await write('new.ts', 'hello\n')
+    assert.match((await page.next('diff')).diff, /^\+\+\+ b\/new\.ts$/m)
+    await agent.call('set_title', { title: 'Count and greet' })
+    assert.equal((await page.next('title')).title, 'Count and greet')
+    assert.equal((await openPage()).init.title, 'Count and greet')
+  })
+
+  test('a review started in a subfolder takes paths from the root of the repository, as its diff does', async t => {
+    const { agent, dir, start, write, openPage } = await openSession(t)
+    await mkdir(join(dir, 'packages/b'), { recursive: true })
+    await write('packages/b/file.ts', 'one\n')
+    await start({ dir: join(dir, 'packages/b') })
+    const { init: { projectDir, diff } } = await openPage()
+    assert.equal(await realpath(projectDir), dir)
+    assert.match(diff, /^\+\+\+ b\/packages\/b\/file\.ts$/m)
+    assert.match(await agent.call('comment', { file: 'packages/b/file.ts', line: 1, text: 'Why?' }), /^Started thread t_1 on packages\/b\/file\.ts:\nright 1: one$/)
+    assert.match(await agent.call('comment', { file: 'file.ts', line: 1, text: 'Why?' }), /^error: .*can't read it \(ENOENT\)/)
+  })
+
+  test('the reviewer picks another base from those the project has', async t => {
+    const session = await openSession(t)
+    session.git('tag', 'v1')
+    await session.write('b.ts', 'b\n')
+    session.git('add', '.')
+    session.git('commit', '-q', '-m', 'add b')
+    const { page } = await reviewing(session)
+    assert.doesNotMatch(page.init.diff, /b\.ts/)
+
+    const { exact, tags } = await (await session.get('/api/bases?q=v1')).json() as { exact: { ref: string }, tags: { matches: unknown[] } }
+    assert.deepEqual([exact.ref, tags.matches], ['v1', [{ ref: 'v1' }]])
+    page.send({ type: 'set_base', base: 'v1' })
+    const { diff, base, from } = await page.next('diff')
+    assert.match(diff, /^\+\+\+ b\/b\.ts$/m)
+    assert.deepEqual([base, from], ['v1', session.git('rev-parse', 'v1')])
+    assert.match(await session.agent.call('get_url'), /the merge-base of HEAD and v1\./)
+
+    page.send({ type: 'set_base', base: 'v2' })
+    assert.match((await page.next('base_error')).error, /base "v2" is not a commit/)
+    assert.equal((await session.openPage()).init.base, 'v1')
+  })
+
+  test('a review started against a commit message search keeps the commit it finds', async t => {
+    const { git, start, openPage } = await openSession(t)
+    await start({ base: ':/add' })
+    const { instance, base } = (await openPage()).init
+    assert.equal(base, git('rev-parse', '--short', 'HEAD'))
+
+    // A start that fails leaves the review that's running alone.
+    assert.match(await start({ base: ':/nothing' }), /^failed to start: .*base ":\/nothing" is not a commit/)
+    assert.equal((await openPage()).init.instance, instance)
+  })
+
+  test('the page can fetch the whole of a changed file, and no other', async t => {
+    const session = await openSession(t)
+    const { page } = await reviewing(session)
+    const [, before, after] = /^index (\w+)\.\.(\w+)/m.exec(page.init.diff)!
+    assert.deepEqual(await (await session.get(`/api/blob/${after}`)).json(), { text: 'one\n2\nthree\n' })
+    assert.equal((await session.get(`/api/blob/${before}`)).status, 404)
+  })
+
+  test('a comment reaches Claude Code as one channel message', async t => {
+    const session = await openSession(t)
+    const { agent } = session
+    const { page } = await reviewing(session)
+    assert.deepEqual(Object.keys(await page.submit(onLine2('Why?'))), ['type', 'client_id'])
+    assert.deepEqual(await agent.next(CHANNEL), {
+      type: CHANNEL,
+      content: 'Why?',
+      meta: { type: 'inline', file: 'a.ts', line: '2', side: 'right', code: '2', thread_id: 't_1', message_id: '1' }
+    })
+    assert.match(await pending(agent), /Why\?/)
+    await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'Because.' })
+    assert.equal(await pending(agent), '(no pending comments)')
+    assert.deepEqual([agent.count(CHANNEL), agent.count(UPDATED)], [0, 0])
+  })
+
+  test('a comment reaches a client that subscribes as an update, and waits to be answered', async t => {
+    const session = await openSession(t, { client: 'subscriber' })
+    const { agent } = session
+    await agent.client.subscribeResource(PENDING)
+    const { report, page } = await reviewing(session)
+    assert.match(report, /Comments should reach you by themselves/)
+    await page.submit(onLine2('Why?'))
+    assert.equal((await agent.next(UPDATED)).uri, PENDING.uri)
+    // Reading takes nothing away, so a client that loses an answer can read again.
+    for (let i = 0; i < 2; i++) assert.match(await pending(agent), /^<channel source="marginalia" type="inline" file="a\.ts" .*>\nWhy\?\n<\/channel>$/)
+    await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'Because.' })
+    assert.equal(await pending(agent), '(no pending comments)')
+    assert.deepEqual([agent.count(CHANNEL), agent.count(UPDATED)], [0, 0])
+  })
+
+  test('without channels, a command that waits ends with each comment and names the next', async t => {
+    const session = await openSession(t, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' } })
+    const { agent } = session
+    const { report, page } = await reviewing(session)
+    const run = async (from: string) => (await fetch(/^curl -sS (\S+)$/m.exec(from)![1]!)).text()
+
+    const first = run(report)
+    await until('the command is waiting', async () => /you have waiting/.test(await agent.call('get_url')))
+    await page.submit(onLine2('Why?'))
+    const answer = await first
+    assert.match(answer, /message_id="1".*>\nWhy\?\n/)
+
+    // The first is still unanswered, but the command says that it arrived.
+    const second = run(answer)
+    await page.submit(onLine2('And this?'))
+    assert.match(await second, /^<channel [^>]*message_id="2".*>\nAnd this\?\n/)
+    await agent.call('get_url')
+    assert.equal(agent.count(CHANNEL), 0)
+  })
+
+  test('a client that has to be asked polls for comments, and the page says so', async t => {
+    const session = await openSession(t, { client: 'poller' })
+    const { report, page } = await reviewing(session)
+    assert.match(report, /Comments won't reach you by themselves: .* call poll_comments/)
+    assert.equal(page.init.pickup.ask, true)
+    await page.submit(onLine2('Why?'))
+    assert.match(await session.agent.call('poll_comments'), /^<channel [^>]*>\nWhy\?\n<\/channel>$/)
+    assert.equal(await session.agent.call('poll_comments'), '(no pending comments)')
+  })
+
+  test('a thread goes back and forth in every tab, and a reload shows it as it was', async t => {
+    const session = await openSession(t)
+    const { agent } = session
+    const { page } = await reviewing(session)
+    const other = await session.openPage()
+    const said = ({ thread }: Message) => thread.messages.map(({ from, text }: Message) => `${from}: ${text}`)
+
+    await page.submit(onLine2('Why?'))
+    for (const tab of [page, other]) assert.deepEqual(said(await tab.next('thread')), ['user: Why?'])
+    await agent.next(CHANNEL)
+
+    await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'Looking.', ephemeral: true })
+    for (const tab of [page, other]) assert.equal((await tab.next('reply')).text, 'Looking.')
+    await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'Because.' })
+    for (const tab of [page, other]) assert.deepEqual(said(await tab.next('thread')), ['user: Why?', 'assistant: Because.'])
+
+    await other.submit({ type: 'thread_reply', thread_id: 't_1', text: 'I see.' })
+    const { content, meta } = await agent.next(CHANNEL)
+    assert.deepEqual([content, meta], ['I see.', { type: 'thread_reply', thread_id: 't_1', message_id: '2' }])
+    await page.next('thread')
+    other.send({ type: 'resolve', thread_id: 't_1', resolved: true })
+    assert.equal((await page.next('thread')).thread.resolved, true)
+
+    const { threads: [thread] } = (await session.openPage()).init
+    assert.deepEqual([thread.resolved, thread.anchor.line, said({ type: 'thread', thread })],
+      [true, 2, ['user: Why?', 'assistant: Because.', 'user: I see.']])
+  })
+
+  test('a comment sent again after a lost connection is taken once, and one that has no place is refused', async t => {
+    const session = await openSession(t)
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await page.submit({ type: 'general', text: 'Nice.' }, 'c1')
+    assert.equal((await (await session.openPage()).submit({ type: 'general', text: 'Nice.' }, 'c1')).error, undefined)
+    assert.deepEqual((await agent.next(CHANNEL)).meta, { type: 'general', thread_id: 't_1', message_id: '1' })
+
+    assert.match((await page.submit({ type: 'thread_reply', thread_id: 't_9', text: 'Hm.' })).error, /isn't in the current review/)
+    assert.equal((await session.openPage()).init.threads.length, 1)
+    assert.equal(agent.count(CHANNEL), 0)
+  })
+
+  test('the agent starts a thread on a line, and the answer comes back to it', async t => {
+    const session = await openSession(t)
+    const { agent } = session
+    const { page } = await reviewing(session)
+    assert.equal(await agent.call('comment', { file: 'a.ts', line: 2, side: 'left', text: 'Still needed?' }), 'Started thread t_1 on a.ts:\nleft 2: two')
+    const { thread } = await page.next('thread')
+    assert.deepEqual([thread.file, thread.side, thread.anchor.line, thread.messages[0].from], ['a.ts', 'left', 2, 'assistant'])
+    assert.equal(await pending(agent), '(no pending comments)')
+
+    await page.submit({ type: 'thread_reply', thread_id: 't_1', text: 'No.' })
+    const { content, meta } = await agent.next(CHANNEL)
+    assert.deepEqual([content, meta.thread_id], ['No.', 't_1'])
+  })
+
+  test('a drawing opens in the page, reports back, and follows the code it shows', async t => {
+    const session = await openSession(t)
+    const { agent, home, write } = session
+    const { page } = await reviewing(session)
+    const file = join(home, 'drawing.html')
+    await writeFile(file, '<h1>Counting</h1><div data-code="a.ts:3"></div>')
+
+    const drawn = agent.call('draw', { file, title: 'Counting' })
+    const { drawing, open } = await page.next('drawing')
+    assert.deepEqual([drawing.title, open], ['Counting', true])
+    page.send({ type: 'drawing_report', version: drawing.version, width: 900, problems: ['A label is cut off'] })
+    assert.match(await drawn, /drawn 900px wide\. Fix these, then draw it again:\n- A label is cut off$/)
+
+    // The page matches the code to the diff, so one message has to bring both.
+    await write('a.ts', 'zero\none\n2\nthree\n')
+    const { diff, code } = await page.next('diff')
+    assert.match(diff, /^\+zero$/m)
+    assert.equal(code[drawing.id].version, drawing.version)
+    assert.deepEqual(Object.values<any>(code[drawing.id].code.excerpts).map(({ range }) => range), [[4, 4]])
+
+    await page.submit({ type: 'general', drawing: drawing.id, text: 'Why three?' })
+    assert.equal((await agent.next(CHANNEL)).meta.drawing, file)
+    page.send({ type: 'close_drawing', id: drawing.id, closed: true })
+    assert.deepEqual(await page.next('drawing_closed'), { type: 'drawing_closed', id: drawing.id, closed: true })
+    const { drawings, threads } = (await session.openPage()).init
+    assert.deepEqual([drawings[0].closed, threads[0].drawing], [true, { id: drawing.id, title: 'Counting' }])
+  })
+
+  test('code shown to answer a comment is linked from its thread', async t => {
+    const session = await openSession(t)
+    const { page } = await reviewing(session)
+    await page.submit(onLine2('What was it?'))
+    await page.next('thread')
+    const shown = session.agent.call('show_context', { file: 'a.ts', ref: 'HEAD', thread_id: 't_1' })
+    const { drawing, open } = await page.next('drawing')
+    // It would cover the thread the reviewer is reading.
+    assert.equal(open, false)
+    assert.deepEqual(Object.values<any>(drawing.code.sources).map(({ text }) => text), ['one\ntwo\nthree\n'])
+    page.send({ type: 'drawing_report', version: drawing.version, width: 900, problems: [] })
+    assert.match(await shown, /found no problems/)
+    assert.deepEqual((await page.next('thread')).thread.messages.at(-1).drawing, { id: drawing.id, title: 'a.ts@HEAD' })
+  })
+
+  test("the reviewer answers the agent's permission prompt from the page", async t => {
+    const session = await openSession(t)
+    const { page } = await reviewing(session)
+    const prompt = { request_id: 'r1', tool_name: 'Bash', description: 'Run the tests', input_preview: 'npm test' }
+    await session.agent.client.notification({ method: `${CHANNEL}/permission_request`, params: prompt })
+    assert.deepEqual(await page.next('permission'), { type: 'permission', ...prompt })
+    page.send({ type: 'permission_verdict', request_id: 'r1', behavior: 'allow' })
+    assert.deepEqual(await session.agent.next(`${CHANNEL}/permission`), { type: `${CHANNEL}/permission`, request_id: 'r1', behavior: 'allow' })
+  })
+})

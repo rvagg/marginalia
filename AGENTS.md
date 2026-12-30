@@ -187,6 +187,7 @@ npm test
 
 - Source and tests live together under `src/`; generated `dist/` output is gitignored.
 - `npm test` builds, then runs all compiled `node:test` files. A test fails after a minute. One that could hang cleans up in `t.after()`, which runs even then; otherwise what it left open keeps the run going. `src/test-util/` holds helpers that only tests use, such as a git that hangs.
+- `src/scenarios.test.ts` runs marginalia as an agent does, as a process of its own, with WebSockets for the pages. Anything new that an agent or a page would notice gets a scenario there. `openSession` in `src/test-util/session.ts` does the setup without your own settings or git config, and fails a test that leaves marginalia running or a temporary file behind.
 - Add tests for observable protocol or mailbox behavior. Cover subscribed and unsubscribed delivery separately when changing comment flow.
 - Verify UI changes in a browser against the live server. A passing TypeScript build does not verify rendering or interaction.
 - Do not edit generated `dist/` files.
