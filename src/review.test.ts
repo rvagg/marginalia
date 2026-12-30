@@ -28,10 +28,14 @@ async function newReview(t: TestContext) {
   })
   const first = await getCurrentDiff(dir)
   const open = () => { review.open({ ...first, projectDir: dir, base: undefined, reviewer: null, token: '', title: undefined }) }
-  /** Open the review in a page, and return the messages it's sent. */
+  /** Open the review in a page, and return the messages it's sent, but for the pace of polling, which depends on the machine. */
   const openPage = () => {
     const sent: Message[] = []
-    review.clients.add({ OPEN: 1, readyState: 1, send: (data: string) => { sent.push(JSON.parse(data)) }, removeAllListeners() {}, close() {} } as unknown as WebSocket)
+    const send = (data: string) => {
+      const message = JSON.parse(data) as Message
+      if (message.type !== 'poll') sent.push(message)
+    }
+    review.clients.add({ OPEN: 1, readyState: 1, send, removeAllListeners() {}, close() {} } as unknown as WebSocket)
     return sent
   }
   open()

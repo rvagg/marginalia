@@ -142,11 +142,18 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     const head = join(session.dir, '.git/HEAD')
     const works = await readFile(head)
     await writeFile(head, 'nowhere')
-    const { error } = await page.next('poll')
+    // A slow machine also hears that polling has slowed down.
+    const nextError = async (failing: boolean) => {
+      for (;;) {
+        const { error } = await page.next('poll')
+        if ((error !== null) === failing) return error
+      }
+    }
+    const error = await nextError(true)
     assert.match(error, /^Command failed: git /)
     assert.equal((await session.openPage()).init.poll.error, error)
     await writeFile(head, works)
-    assert.equal((await page.next('poll')).error, null)
+    await nextError(false)
   })
 
   test('the page can fetch the whole of a changed file, and no other', async t => {
