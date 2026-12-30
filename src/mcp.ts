@@ -414,6 +414,8 @@ export function createMcpServer(opts: McpOptions) {
         const thread = ephemeral
           ? undefined
           : threads.add(thread_id, agentMessage(text))
+        const returned = ephemeral ? threads.bringBack(thread_id) : undefined
+        if (returned) broadcast({ type: 'thread', thread: returned })
         broadcast(thread ? { type: 'thread', thread } : { type: 'reply', thread_id, text, ephemeral })
         mailbox.acknowledgeThrough(thread_id, message_id)
         return { content: [{ type: 'text', text: `replied to ${thread_id} through message ${message_id}${ephemeral ? ' (ephemeral)' : ''}` }] }

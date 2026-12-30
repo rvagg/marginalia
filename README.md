@@ -240,6 +240,7 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - A Comments panel listing every conversation, including outdated ones and those whose file has left the diff
 - Drag the edge of the file tree, the Comments panel or a tab's comments to resize it, or focus the edge and use the arrow keys; double-click resets it
 - Minimize comments to bubbles at the end of their lines
+- Commit, and the threads on what went in fold away under Earlier in the Comments panel, listed by commit. Reply to one, undo the commit or compare with an older base, and they're back
 - GitHub-flavoured Markdown in comments and replies, with Preview and highlighted code blocks
 - Ephemeral status messages ("Looking into this...") that get replaced by real replies
 - "Viewed" toggle to collapse reviewed files (auto-expands if the file changes)

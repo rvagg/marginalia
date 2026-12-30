@@ -18,6 +18,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/pickup.ts` tells the page which comments the agent shows no sign of having, and whether the reviewer has to ask it to look.
 - `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits. It also finds the lines for a thread the agent starts.
 - `src/threads.ts` keeps the review's threads and numbers them.
+- `src/earlier.ts` decides which threads a commit puts away, and which come back.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/commands.ts` runs git and every other command within a time limit, and cleans up after them.
@@ -77,6 +78,20 @@ When operating through Marginalia:
 `comment` opens a thread on a line or range of any file in the project. It takes the names that a reviewer's comment arrives with, `line`, `side`, `start_line` and `start_side`, where `left` is only for a line the diff deletes. `anchorLines` in `src/code.ts` anchors it as the page would, so the page places, keeps and marks it outdated like any other thread. The diff is refreshed first, so the page has the lines before the thread. The tool returns the text of the lines, because an agent may miscount them.
 
 Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only the reviewer resolves it. On the page it opens hidden lines as any comment does, but it never scrolls, opens the panel or changes what's on show, as the agent may start several while the reviewer reads. If a drawing covers the diff, the Diff tab gets the dot that marks something unseen.
+
+### Threads and commits
+
+A thread lasts as long as its code is in the diff. A commit puts it away, under Earlier at the foot of the Comments panel, in a list by commit. It's then out of the diff, the counts and the list. `placeThreads` in `src/earlier.ts` decides this whenever the diff starts from another commit:
+
+- A thread on changed lines goes once the version the diff starts from has them. For deleted lines, that's once it no longer has them.
+- Any other goes when its file has left the diff and some file was committed just as it was. That includes a thread whose line was edited away, which follows its file. One without a file, such as a general comment or one on a tab, goes when nothing is left in the diff.
+- One waiting for the agent stays, and so does one the agent answered after the commit, which the reviewer may not have read. Whether it was resolved matters only in that a resolved thread isn't waiting.
+
+Compare content, and don't take a new start for a commit. A pull, a rebase or another branch moves it too, perhaps while the changes are stashed. When in doubt a thread stays, as the next commit will take it.
+
+A thread is back on show while the diff includes its commit, as after `git reset HEAD~` or with an older base, and a new message brings it back for good. `earlier` on a thread names its commit, by hash or, after a rebase, by the time it was written and its subject. An amend may change the subject, so there the time alone has to do.
+
+The page gets put-away threads only as IDs by commit, in `init` and in the `threads` message that comes before a `diff`. It fetches a commit's threads from `GET /api/earlier/<hash>` when the reviewer opens it, so a long history costs nothing to load. A thread being replied to stays in the list until the reply is sent or cancelled.
 
 ### Diff safety
 

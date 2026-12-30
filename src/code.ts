@@ -4,7 +4,7 @@ import { CommandTimeout, run, withTempDir } from './commands.js'
 import type { DiffResult } from './diff.js'
 import { findCommit } from './refs.js'
 import { createAnchor, type Anchor } from '../ui/anchor.js'
-import { fileLines, fileRows, textOf, type FileRow } from '../ui/expand.js'
+import { fileLines, fileRows, textOf, type FileRow, type FileRows } from '../ui/expand.js'
 import { filePaths } from '../ui/file-paths.js'
 
 /** As much of a file as the page opens in the diff. */
@@ -162,11 +162,15 @@ export interface LinePoint {
   anchor: Anchor
 }
 
-/** Where a thread goes: its line or, for a range, its last line, its first and the text of them all. */
-export interface ThreadPlace extends LinePoint {
-  file: string
+/** A comment's line or, for a range, its last line, its first and the text of them all. */
+export interface LineTarget extends LinePoint {
   start?: LinePoint
   code?: string
+}
+
+/** Where a thread goes. */
+export interface ThreadPlace extends LineTarget {
+  file: string
 }
 
 /**
@@ -178,9 +182,7 @@ export async function anchorLines(projectDir: string, diff: string, lines: Lines
   const { line, side = 'right', start_line = line, start_side = side } = lines
   const path = projectPath(projectDir, lines.file)
   if (path === null) throw new Error(NOT_IN_PROJECT)
-  const changes = fileDiffs(diff)
-  const changed = changes.find(({ to }) => to === path) ?? changes.find(({ from }) => from === path)
-  const { from, to, part } = changed ?? { from: path, to: path, part: null }
+  const { from, to, part } = changeTo(fileDiffs(diff), path) ?? { from: path, to: path, part: null }
   const text = await readText(projectDir, to).catch((err: Error) => {
     // A file that was deleted, or emptied, still has its deleted lines.
     if (part && side === 'left') return ''
@@ -196,22 +198,36 @@ export async function anchorLines(projectDir: string, diff: string, lines: Lines
   }
   const [first, last] = [find(start_side, start_line), find(side, line)]
   if (first > last) throw new Error('the range has to start above its last line')
-  const point = (row: FileRow): LinePoint => {
-    const side = row.right === null ? 'left' : 'right'
-    return { side, anchor: createAnchor(file[side], row[side]!)! }
-  }
-  const rows = file.rows.slice(first, last + 1)
   return {
     file: side === 'left' ? from : to,
-    ...point(rows.at(-1)!),
-    ...(rows.length > 1 && { start: point(rows[0]!), code: textOf(rows) }),
+    ...targetOf(file, file.rows.slice(first, last + 1)),
     inDiff: part !== null
   }
 }
 
-/** Each file's part of a diff, with its paths before and after. */
-function fileDiffs(diff: string): Array<{ from: string, to: string, part: string }> {
+/** Anchor a comment to some rows of a file. */
+export function targetOf(file: FileRows, rows: FileRow[]): LineTarget {
+  const point = (row: FileRow): LinePoint => {
+    const side = row.right === null ? 'left' : 'right'
+    return { side, anchor: createAnchor(file[side], row[side]!)! }
+  }
+  return { ...point(rows.at(-1)!), ...(rows.length > 1 && { start: point(rows[0]!), code: textOf(rows) }) }
+}
+
+/** A file's part of a diff, with its paths before and after. */
+export interface FileDiff {
+  from: string
+  to: string
+  part: string
+}
+
+export function fileDiffs(diff: string): FileDiff[] {
   return diff ? diff.split(/^(?=diff --git )/m).map(part => ({ ...filePaths(part), part })) : []
+}
+
+/** What a diff changes in a file, given either of its paths. */
+export function changeTo(changes: FileDiff[], path: string): FileDiff | undefined {
+  return changes.find(({ to }) => to === path) ?? changes.find(({ from }) => from === path)
 }
 
 /** Lines that differ between two texts: where each side's start, and how many there are. */

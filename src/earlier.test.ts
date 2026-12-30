@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { anchorLines, type Lines } from './code.js'
+import { getCurrentDiff } from './diff.js'
+import { Review } from './review.js'
+
+const HOUR = 60 * 60 * 1000
+/** Twenty lines, enough to put its ends in hunks of their own. Each file has a word of its own, so that git doesn't take one for another. */
+const file = (first = 'top', last = 'bottom', word = 'line') => [first, ...Array.from({ length: 18 }, (_, i) => `${word} ${i + 2}`), last, ''].join('\n')
+
+/** A review of a project with a.ts and b.ts in its only commit. Threads are named by what they say. */
+async function newReview(t: TestContext) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'marginalia-earlier-')))
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf-8', stdio: 'pipe' }).trim()
+  const write = (name: string, text: string) => writeFile(join(dir, name), text)
+  git('init', '-q', '-b', 'main')
+  // Git for Windows may otherwise rewrite the files it checks out.
+  git('config', 'core.autocrlf', 'false')
+  await Promise.all([write('a.ts', file()), write('b.ts', file('top', 'bottom', 'row'))])
+  git('add', '.')
+  git('commit', '-q', '-m', 'start')
+
+  const review = new Review({ projectDir: dir, session: null, noteActivity() {} })
+  t.after(async () => {
+    review.close()
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  })
+  review.open({ ...await getCurrentDiff(dir), projectDir: dir, base: undefined, reviewer: null, token: '', title: undefined })
+
+  let day = 10
+  const said = (ids: string[]) => ids.map(id => review.threads.get(id)!.messages[0]!.text)
+  return {
+    review, git, write,
+    /** Start threads, each answered an hour ago: on lines, on a file, or on nothing in particular. */
+    async discuss(threads: Record<string, Lines | string | null>) {
+      for (const [text, place] of Object.entries(threads)) {
+        const about = place === null || typeof place === 'string' ? { file: place } : await anchorLines(dir, review.lastDiff, place)
+        const { id } = review.threads.open(about, { from: 'user', text, at: Date.now() - HOUR })
+        review.threads.add(id, { from: 'assistant', text: 'Done', at: Date.now() - HOUR })
+      }
+    },
+    find: (text: string) => review.threads.all().find(({ messages }) => messages[0]!.text === text)!,
+    /** Look at the project again, as polling does, and list the threads on show and those put away with each commit. */
+    async look(base = review.base) {
+      await review.setBase(base)
+      return {
+        shown: said(review.threads.list().map(({ id }) => id)),
+        earlier: Object.fromEntries(review.threads.earlier().map(({ subject, threads }) => [subject, said(threads)]))
+      }
+    },
+    /** Commit some files, or everything, as written a day after the last commit was. */
+    commit(message: string, ...files: string[]) {
+      git('add', ...files.length ? files : ['.'])
+      git('commit', '-q', '-m', message, `--date=2026-01-${++day}T12:00:00Z`)
+    }
+  }
+}
+
+test('a commit puts away the threads on what it took, and the last one the rest', async t => {
+  const { discuss, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await look()
+  await discuss({ 'line of a': { file: 'a.ts', line: 1 }, 'file a': 'a.ts', 'line of b': { file: 'b.ts', line: 1 }, general: null, elsewhere: 'c.ts' })
+
+  commit('change a', 'a.ts')
+  assert.deepEqual(await look(), {
+    shown: ['line of b', 'general'],
+    earlier: { 'change a': ['line of a', 'file a', 'elsewhere'] }
+  })
+  commit('change b')
+  assert.deepEqual(await look(), {
+    shown: [],
+    earlier: { 'change b': ['line of b', 'general'], 'change a': ['line of a', 'file a', 'elsewhere'] }
+  })
+})
+
+test('of several commits since the last look, a thread goes with the one that took its file', async t => {
+  const { discuss, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await look()
+  await discuss({ a: { file: 'a.ts', line: 1 }, b: 'b.ts', general: null })
+  commit('change a', 'a.ts')
+  commit('change b')
+  assert.deepEqual((await look()).earlier, { 'change a': ['a'], 'change b': ['b', 'general'] })
+})
+
+test('a commit of part of a file takes only the threads on that part', async t => {
+  const { discuss, find, look, write, git } = await newReview(t)
+  await write('a.ts', file('TOP\nmore', 'BOTTOM'))
+  await look()
+  await discuss({
+    'new line': { file: 'a.ts', line: 1 },
+    'old line': { file: 'a.ts', line: 1, side: 'left' },
+    'both': { file: 'a.ts', start_line: 1, start_side: 'left', line: 2 },
+    'with unchanged lines': { file: 'a.ts', start_line: 2, line: 5 },
+    'all of it': { file: 'a.ts', start_line: 1, line: 21 },
+    'unchanged': { file: 'a.ts', line: 4 },
+    'bottom': { file: 'a.ts', line: 21 },
+    'edited': { file: 'a.ts', line: 21 },
+    'old bottom': { file: 'a.ts', line: 20, side: 'left' },
+    'file': 'a.ts'
+  })
+  // The same line, in a copy that a drawing kept.
+  await discuss({ copy: { file: 'a.ts', line: 1 } })
+  find('copy').keptAt = 1
+  // Staged as `git add -p` would, which leaves the end of the file out.
+  await write('a.ts', file('TOP\nmore'))
+  git('add', 'a.ts')
+  await write('a.ts', file('TOP\nmore', 'BOTTOM'))
+  git('commit', '-q', '-m', 'top')
+  assert.deepEqual(await look(), {
+    shown: ['all of it', 'unchanged', 'bottom', 'edited', 'old bottom', 'file', 'copy'],
+    earlier: { top: ['new line', 'old line', 'both', 'with unchanged lines'] }
+  })
+})
+
+test('a thread whose line was edited away goes with its file', async t => {
+  const { discuss, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await look()
+  await discuss({ 'line of a': { file: 'a.ts', line: 1 } })
+  await write('a.ts', file('TOP, but better'))
+  assert.deepEqual((await look()).shown, ['line of a'])
+  commit('change b', 'b.ts')
+  assert.deepEqual((await look()).shown, ['line of a'])
+  commit('change a')
+  assert.deepEqual(await look(), { shown: [], earlier: { 'change a': ['line of a'] } })
+})
+
+test('new, deleted and renamed files take their threads with them', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  await write('new.ts', 'x\n')
+  git('rm', '-q', 'a.ts')
+  git('mv', 'b.ts', 'c.ts')
+  await write('c.ts', file('TOP', 'bottom', 'row'))
+  await write('left.ts', 'y\n')
+  await look()
+  await discuss({
+    new: { file: 'new.ts', line: 1 }, deleted: { file: 'a.ts', line: 3, side: 'left' },
+    renamed: { file: 'c.ts', line: 1 }, 'old name': { file: 'c.ts', line: 1, side: 'left' }, left: { file: 'left.ts', line: 1 }
+  })
+  commit('move things', 'c.ts', 'new.ts')
+  assert.deepEqual(await look(), { shown: ['left'], earlier: { 'move things': ['new', 'deleted', 'renamed', 'old name'] } })
+})
+
+test('the first commit of a project puts its threads away', async t => {
+  const { discuss, look, git, commit } = await newReview(t)
+  git('update-ref', '-d', 'HEAD')
+  await look()
+  await discuss({ line: { file: 'a.ts', line: 1 }, general: null })
+  commit('begin')
+  assert.deepEqual(await look(), { shown: [], earlier: { begin: ['line', 'general'] } })
+})
+
+test('a thread the agent has yet to answer stays, and so does an answer given since the commit', async t => {
+  const { review, discuss, find, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ answered: 'a.ts', waiting: 'a.ts', settled: 'a.ts', late: 'a.ts' })
+  review.threads.add(find('waiting').id, { from: 'user', text: 'And this?', at: Date.now() - HOUR })
+  review.threads.add(find('settled').id, { from: 'user', text: 'Thanks', at: Date.now() - HOUR })
+  review.threads.setResolved(find('settled').id, true)
+  review.threads.add(find('late').id, { from: 'assistant', text: 'Committed', at: Date.now() + HOUR })
+  commit('change a')
+  assert.deepEqual(await look(), { shown: ['waiting', 'late'], earlier: { 'change a': ['answered', 'settled'] } })
+
+  // Each goes with the next commit, once it has been answered and read.
+  review.threads.add(find('waiting').id, { from: 'assistant', text: 'Done', at: Date.now() - HOUR })
+  find('late').messages.at(-1)!.at = Date.now() - HOUR
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await look()
+  commit('change b')
+  assert.deepEqual((await look()).earlier, { 'change b': ['waiting', 'late'], 'change a': ['answered', 'settled'] })
+})
+
+test('a message brings a thread back', async t => {
+  const { review, discuss, find, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ one: 'a.ts', two: 'a.ts', three: 'a.ts' })
+  commit('change a')
+  assert.deepEqual((await look()).shown, [])
+  review.threads.add(find('one').id, { from: 'user', text: 'Wait', at: Date.now() })
+  assert.equal(review.threads.bringBack(find('two').id), find('two'))
+  assert.equal(review.threads.bringBack(find('two').id), undefined)
+  assert.deepEqual(await look(), { shown: ['one', 'two'], earlier: { 'change a': ['three'] } })
+})
+
+test('a comment made while its thread is being put away keeps it', async t => {
+  const { review, discuss, find, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ one: 'a.ts', two: 'a.ts' })
+  commit('change a')
+  const update = review.drawings.update.bind(review.drawings)
+  // Runs once the threads' places are decided, before they're moved.
+  review.drawings.update = code => {
+    update(code)
+    review.threads.add(find('one').id, { from: 'user', text: 'Wait', at: Date.now() })
+  }
+  assert.deepEqual(await look(), { shown: ['one'], earlier: { 'change a': ['two'] } })
+})
+
+test('undoing a commit brings back its threads, and those alone', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  for (const name of ['a', 'b']) {
+    await write(`${name}.ts`, file('TOP', 'bottom', name === 'a' ? 'line' : 'row'))
+    await look()
+    await discuss({ [`line of ${name}`]: { file: `${name}.ts`, line: 1 }, [`general, on ${name}`]: null })
+    // Both in the same second, as a script's would be.
+    git('commit', '-q', '-a', '-m', `change ${name}`, '--date=2026-01-01T12:00:00Z')
+    await look()
+  }
+  git('reset', '-q', 'HEAD~')
+  assert.deepEqual(await look(), { shown: ['line of b', 'general, on b'], earlier: { 'change a': ['line of a', 'general, on a'] } })
+  commit('change b, again')
+  assert.deepEqual((await look()).earlier, { 'change b, again': ['line of b', 'general, on b'], 'change a': ['line of a', 'general, on a'] })
+  // This also undoes the edits, so the diff has nothing for them to be about.
+  git('reset', '-q', '--hard', 'HEAD~')
+  assert.deepEqual((await look()).shown, [])
+})
+
+test('an older base has the threads of every commit since, for as long as it is the base', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  git('switch', '-q', '-c', 'topic')
+  await write('a.ts', file('TOP'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await look()
+  await discuss({ line: { file: 'a.ts', line: 1 }, general: null })
+  commit('change a', 'a.ts')
+  await look()
+  commit('change b')
+  const putAway = { shown: [], earlier: { 'change b': ['general'], 'change a': ['line'] } }
+  assert.deepEqual(await look(), putAway)
+
+  await write('b.ts', file('Top', 'bottom', 'row'))
+  assert.deepEqual(await look('main'), { shown: ['line', 'general'], earlier: {} })
+  // However much is committed, all of it is still in this diff.
+  commit('change b more', '.')
+  assert.deepEqual(await look(), { shown: ['line', 'general'], earlier: {} })
+  await write('b.ts', file('TOp', 'bottom', 'row'))
+  assert.deepEqual(await look('HEAD'), putAway)
+})
+
+test('a rebase or an amend leaves threads where they are, under the commit as it is then', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  git('switch', '-q', '-c', 'topic')
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ committed: { file: 'a.ts', line: 1 } })
+  commit('change a')
+  await look()
+  git('commit', '-q', '--amend', '-m', 'change a, properly')
+  assert.deepEqual(await look(), { shown: [], earlier: { 'change a, properly': ['committed'] } })
+
+  await write('b.ts', file('top', 'BOTTOM', 'row'))
+  await look()
+  await discuss({ uncommitted: { file: 'b.ts', line: 20 }, general: null })
+  git('stash', '-q')
+  git('switch', '-q', 'main')
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  commit('change b')
+  git('switch', '-q', 'topic')
+  git('rebase', '-q', 'main')
+  const { shown, earlier } = await look()
+  assert.deepEqual([shown, earlier], [['uncommitted', 'general'], { 'change a, properly': ['committed'] }])
+  git('stash', 'pop', '-q')
+  assert.deepEqual((await look()).shown, ['uncommitted', 'general'])
+  assert.deepEqual((await look('main')).shown, ['committed', 'uncommitted', 'general'])
+})
+
+test('a rebase seen halfway still finds the commit it makes anew', async t => {
+  const { review, discuss, look, write, git, commit } = await newReview(t)
+  git('switch', '-q', '-c', 'topic')
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ line: { file: 'a.ts', line: 1 }, general: null })
+  commit('change a')
+  await look()
+  git('switch', '-q', 'main')
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  commit('change b')
+  assert.deepEqual((await look()).shown, [])
+  git('cherry-pick', 'topic')
+  assert.deepEqual((await look()).shown, [])
+  assert.deepEqual(review.threads.earlier().map(({ hash }) => hash), [git('rev-parse', 'HEAD')])
+})
+
+test("another branch doesn't bring back what this one committed", async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  git('switch', '-q', '-c', 'other')
+  await write('b.ts', file('OTHER', 'bottom', 'row'))
+  commit('change b elsewhere')
+  git('switch', '-q', 'main')
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ general: null })
+  commit('change a')
+  await look()
+  await write('new.ts', 'x\n')
+  git('switch', '-q', 'other')
+  assert.deepEqual(await look(), { shown: [], earlier: { 'change a': ['general'] } })
+})
+
+test('what is stashed is not committed, whatever arrives or is switched to meanwhile', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  git('switch', '-q', '-c', 'other')
+  await write('a.ts', file('top', 'OTHER'))
+  commit('change a elsewhere')
+  git('switch', '-q', 'main')
+  await look()
+  await write('a.ts', file('TOP\nmore'))
+  await look()
+  const threads = { line: { file: 'a.ts', line: 1 }, deleted: { file: 'a.ts', line: 1, side: 'left' as const }, file: 'a.ts', general: null }
+  await discuss(threads)
+  const all = Object.keys(threads)
+
+  git('stash', '-q')
+  git('merge', '-q', '--ff-only', 'other')
+  assert.deepEqual((await look()).shown, all)
+  git('stash', 'pop', '-q')
+  assert.deepEqual((await look()).shown, all)
+})
+
+test('the diff is kept up when git cannot say what was committed', async t => {
+  const { review, discuss, look, write } = await newReview(t)
+  await discuss({ general: null })
+  await write('a.ts', file('TOP'))
+  review.diffFrom = '0123456789'.repeat(4)
+  assert.deepEqual((await look()).shown, ['general'])
+  assert.match(review.lastDiff, /^\+TOP$/m)
+})

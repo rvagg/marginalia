@@ -3,6 +3,7 @@ import type { WebSocket } from 'ws'
 import { CommentMailbox } from './comments.js'
 import { getCurrentDiff, type DiffResult } from './diff.js'
 import { DrawingBoard } from './drawings.js'
+import { placeThreads, type Place } from './earlier.js'
 import { broadcast, type WebState } from './http.js'
 import { watchPickup, type Pickup } from './pickup.js'
 import { createDiffPoller, type DiffPoller, type PollStatus, type ReviewDiff } from './poller.js'
@@ -54,6 +55,8 @@ export class Review implements WebState {
   title = ''
   reviewer: string | null = null
   #poller: DiffPoller | undefined
+  /** Where each diff puts the threads, kept apart from it because it goes to the page as it is. */
+  readonly #places = new WeakMap<ReviewDiff, Place[]>()
   #baseRequest = 0
 
   constructor({ projectDir, session, noteActivity }: ReviewOptions) {
@@ -155,16 +158,32 @@ export class Review implements WebState {
     return `The diff compares the files in ${this.projectDir}, new ones included, with commit ${this.diffFrom.slice(0, 12)}, ${this.base ? `the merge-base of HEAD and ${this.base}` : 'the last commit'}.`
   }
 
-  // Drawings show code from the diff's files, so the page needs both from the same moment.
   async #takeDiff(dir: string, base?: string): Promise<ReviewDiff> {
-    const result = await getCurrentDiff(dir, base)
-    if (result.diff === this.lastDiff) return result
-    return { ...result, code: await this.drawings.follow(dir) }
+    const last = { diff: this.lastDiff, from: this.diffFrom }
+    const taken = await getCurrentDiff(dir, base)
+    const [code, places] = await Promise.all([
+      // Drawings show code from the diff's files, so the page needs both from the same moment.
+      taken.diff === last.diff ? undefined : this.drawings.follow(dir),
+      taken.from === last.from ? [] : placeThreads(dir, this.threads.all(), last, taken).catch((err: Error) => {
+        // The diff matters more, and the threads can wait for the next commit.
+        process.stderr.write(`marginalia: can't tell which threads were committed: ${err.message}\n`)
+        return []
+      })
+    ])
+    const result = { ...taken, ...(code && { code }) }
+    this.#places.set(result, places)
+    return result
   }
 
-  #keepDiff({ diff, from, code = {} }: ReviewDiff): void {
+  #keepDiff(result: ReviewDiff): void {
+    const { diff, from, code = {} } = result
     this.lastDiff = diff
     this.diffFrom = from
     this.drawings.update(code)
+
+    // One with a message since then is on show, whatever was committed.
+    const places = (this.#places.get(result) ?? []).filter(({ thread, messages }) => thread.messages.length === messages)
+    for (const { thread, earlier } of places) thread.earlier = earlier
+    if (places.length) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
   }
 }

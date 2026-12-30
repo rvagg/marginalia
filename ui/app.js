@@ -92,6 +92,8 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   const permissionDeny = document.getElementById('permission-deny')
   const commentsPanel = document.getElementById('comments-panel')
   const commentsList = document.getElementById('comments-list')
+  const earlierFold = document.getElementById('earlier')
+  const earlierCommits = document.getElementById('earlier-commits')
   const commentsToggle = document.getElementById('comments-toggle')
   const commentsCount = document.getElementById('comments-count')
   const minimizeToggle = document.getElementById('minimize-toggle')
@@ -649,7 +651,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
         reviewerName = msg.reviewer || 'you'
         showPickup(msg.pickup)
         // First, so that the diff opens the lines they're on.
-        loadThreads(msg.threads ?? [])
+        loadThreads(msg.threads ?? [], msg.earlier ?? [])
         void showDiff(msg.diff)
         drawings.load(msg.drawings ?? [])
         showPoll(msg.poll)
@@ -678,6 +680,12 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
           placeCodeDrafts()
         }
         break
+      case 'threads': {
+        const view = captureView()
+        loadThreads(msg.threads, msg.earlier)
+        restoreView(view)
+        break
+      }
       case 'stopped':
         stoppedWhy = typeof msg.why === 'string' ? msg.why : null
         break
@@ -1796,12 +1804,13 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
 
   // --- Comment threads ---
 
-  // The server keeps each thread's record: its messages and whether it is
-  // resolved. Placement, collapse state and reply drafts stay in this page.
-  function applyThread(record, { quiet = false } = {}) {
-    const local = threads[record.id]
-    const thread = local ?? {
+  function newThread(record) {
+    return {
       id: record.id,
+      file: record.file,
+      drawing: record.drawing,
+      messages: record.messages,
+      resolved: record.resolved,
       target: record.anchor ? { side: record.side, anchor: record.anchor, commit: record.commit, keptAt: record.keptAt, ...(record.start && { start: record.start, code: record.code }) } : null,
       // Its card in the diff or under a drawing, and the one a drawing's frame copies.
       el: null,
@@ -1815,13 +1824,22 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
       shown: false,
       count: 0
     }
+  }
+
+  // The server keeps each thread's record: its messages and whether it is
+  // resolved. Placement, collapse state and reply drafts stay in this page.
+  function applyThread(record, { quiet = false } = {}) {
+    const local = threads[record.id]
+    const thread = local ?? newThread(record)
+    // One that was put away comes back with what it already said.
+    const returned = !local && !quiet && record.messages.length > 1
     const grew = record.messages.length > thread.count
     if (local && local.resolved !== record.resolved) {
       thread.collapsed = thread.panelCollapsed = record.resolved
     } else if (local && grew && !record.resolved) {
       thread.collapsed = thread.panelCollapsed = false
     }
-    const agentReplied = local && grew && record.messages.at(-1).from === 'assistant'
+    const agentReplied = (local || returned) && grew && record.messages.at(-1).from === 'assistant'
     thread.file = record.file
     thread.drawing = record.drawing
     // An ephemeral status keeps its place until the agent's next message.
@@ -1832,7 +1850,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     thread.count = record.messages.length
     threads[record.id] = thread
     // One the agent starts on code waits to be found, and leaves what the reviewer is reading in place.
-    const waits = !local && !quiet && Boolean(thread.file) && record.messages[0].from === 'assistant'
+    const waits = !local && !returned && !quiet && Boolean(thread.file) && record.messages[0].from === 'assistant'
     const view = waits ? captureView() : null
     if (local) renderThread(thread)
     else if (!quiet && isHidden(thread)) renderDiff(latestDiff)
@@ -1840,16 +1858,23 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     if (view) restoreView(view)
     if (waits && diffIndex.has(shownPath(thread.file)) && !isInTab(thread)) drawings.markDiff()
     if (quiet) return
+    for (const commit of earlier) commit.threads = commit.threads.filter((id) => id !== thread.id)
     renderPanel()
+    renderEarlier()
     if (agentReplied || (!local && !waits && (!thread.file || drawings.shown())) || (grew && thread.drawing)) reveal(thread)
   }
 
-  // A page load or reconnect brings the server's full set.
-  function loadThreads(records) {
+  // A page load, a reconnect or a commit brings the server's full set. A thread
+  // being replied to stays until the reply is sent or cancelled.
+  function loadThreads(records, commits) {
+    earlier = commits
     const ids = new Set(records.map(r => r.id))
-    for (const thread of Object.values(threads)) if (!ids.has(thread.id)) dropThread(thread)
+    for (const thread of Object.values(threads)) {
+      if (!ids.has(thread.id) && !(thread.reply && isPutAway(thread))) dropThread(thread)
+    }
     for (const record of records) applyThread(record, { quiet: true })
     renderPanel()
+    renderEarlier()
   }
 
   // An ephemeral reply shows until the agent's final reply replaces it.
@@ -2069,6 +2094,9 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     let title
     if (view === 'inline') {
       title = thread.target ? `Comment on ${lineLabel(thread.target)}` : thread.drawing ? `Comment on "${escapeHtml(thread.drawing.title)}"` : 'Comment on file'
+    } else if (view === 'earlier') {
+      const name = thread.file ?? thread.drawing?.title
+      title = name ? `<span class="mg-thread-file" title="${escapeHtml(name)}">${escapeHtml(name)}</span><span>${thread.file ? lineName(thread.target) : 'Tab'}</span>` : 'General comment'
     } else if (thread.file) {
       title = `<button type="button" class="mg-thread-file" data-action="jump" title="${thread.where === 'gone' ? 'Show the code' : 'Show in diff'}">${escapeHtml(thread.file)}</button>` +
         `<span>${lineName(thread.target)}</span>`
@@ -2077,7 +2105,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
         ? `<button type="button" class="mg-thread-file" data-action="jump" title="Show the tab">${escapeHtml(thread.drawing.title)}</button><span>Tab</span>`
         : 'General comment'
     }
-    const code = view === 'panel' && thread.target ? codeQuote(thread.target) : ''
+    const code = view !== 'inline' && thread.target ? codeQuote(thread.target) : ''
     card.innerHTML =
       '<div class="mg-thread-header">' +
         `<button type="button" class="mg-icon-btn mg-chevron" data-action="collapse" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
@@ -2092,17 +2120,18 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
           ? `<div class="mg-thread-unseen">${ICON_CLOCK}<span>The agent hasn't picked this up yet. If it isn't busy, ask it to check marginalia.</span></div>` : '') +
         '<div class="mg-thread-reply"></div>' +
       '</div>' +
-      `<div class="mg-thread-footer"><button type="button" class="mg-btn" data-action="resolve">${thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}</button></div>`
+      (view === 'earlier' ? ''
+        : `<div class="mg-thread-footer"><button type="button" class="mg-btn" data-action="resolve">${thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}</button></div>`)
 
     const rerender = () => {
       renderThread(thread)
-      renderPanel()
+      if (view !== 'earlier') renderPanel()
     }
     card.querySelector('.mg-chevron').addEventListener('click', () => {
       thread[collapsedKey] = !collapsed
       rerender()
     })
-    card.querySelector('[data-action="resolve"]').addEventListener('click', () => {
+    card.querySelector('[data-action="resolve"]')?.addEventListener('click', () => {
       send({ type: 'resolve', thread_id: thread.id, resolved: !thread.resolved })
     })
     card.querySelector('[data-action="jump"]')?.addEventListener('click', () => showThread(thread))
@@ -2116,6 +2145,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
       trigger.dataset.action = 'write'
       trigger.textContent = 'Write a reply'
       trigger.addEventListener('click', () => {
+        if (view === 'earlier') return replyToEarlier(thread)
         thread.reply = { text: '', view }
         rerender()
       })
@@ -2163,6 +2193,10 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     const close = () => {
       discard(thread.reply?.pending)
       thread.reply = null
+      if (isPutAway(thread)) {
+        dropThread(thread)
+        renderEarlier()
+      }
       rerender()
     }
     const sendReply = () => {
@@ -2198,6 +2232,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
   }
 
   function renderThread(thread) {
+    if (thread.where === 'earlier') return mountCard(thread, 'earlier', thread.el)
     if (thread.bubble) {
       const fresh = bubble(thread)
       thread.bubble.replaceWith(fresh)
@@ -2327,10 +2362,90 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     if (!shown.length && !box) {
       const empty = document.createElement('p')
       empty.className = 'mg-panel-empty'
-      empty.textContent = all.length ? 'No unresolved conversations' : 'No conversations yet'
+      empty.textContent = all.length ? 'No unresolved conversations' : earlier.length ? 'No conversations on these changes' : 'No conversations yet'
       commentsList.append(empty)
     }
   }
+
+  // --- Earlier threads ---
+
+  // The commits that threads were put away with, latest first, each with their
+  // IDs. The threads themselves are fetched when their commit is opened.
+  let earlier = []
+
+  function isPutAway({ id }) {
+    return earlier.some((commit) => commit.threads.includes(id))
+  }
+
+  function renderEarlier() {
+    const commits = earlier
+      .map((commit) => ({ ...commit, threads: commit.threads.filter((id) => !threads[id]) }))
+      .filter((commit) => commit.threads.length)
+    const count = commits.reduce((sum, commit) => sum + commit.threads.length, 0)
+    earlierFold.classList.toggle('hidden', !count)
+    earlierFold.querySelector('.mg-counter').textContent = count
+
+    const folds = new Map([...earlierCommits.children].map((fold) => [fold.dataset.commit, fold]))
+    earlierCommits.replaceChildren(...commits.map((commit) => {
+      const fold = folds.get(commit.hash) ?? commitFold(commit)
+      const ids = commit.threads.join()
+      if (fold.dataset.threads !== ids) {
+        fold.dataset.threads = ids
+        fold.querySelector('.mg-counter').textContent = commit.threads.length
+        if (fold.open) void showEarlier(fold)
+      }
+      return fold
+    }))
+  }
+
+  function commitFold({ hash, subject }) {
+    const fold = document.createElement('details')
+    fold.className = 'mg-fold'
+    fold.dataset.commit = hash
+    fold.innerHTML = `<summary title="${escapeHtml(subject)}">${ICON_CHEVRON}<span class="mg-commit-subject">${escapeHtml(subject)}</span>` +
+      `<span class="mg-commit-hash">${hash.slice(0, 7)}</span><span class="mg-counter"></span></summary><div class="mg-earlier-threads"></div>`
+    fold.addEventListener('toggle', () => { if (fold.open) void showEarlier(fold) })
+    return fold
+  }
+
+  async function showEarlier(fold) {
+    const list = fold.querySelector('.mg-earlier-threads')
+    const ids = fold.dataset.threads
+    let records
+    try {
+      const res = await fetchApi(`/api/earlier/${fold.dataset.commit}`)
+      if (!res.ok) throw new Error(res.statusText)
+      records = (await res.json()).threads
+    } catch {
+      list.textContent = "Couldn't load these. Close this and open it again to retry."
+      return
+    }
+    // More were put away, or one came back, since this was asked for.
+    if (fold.dataset.threads !== ids) return
+    list.replaceChildren(...records.filter(({ id }) => !threads[id]).map((record) => {
+      const thread = Object.assign(newThread(record), { where: 'earlier', el: document.createElement('div') })
+      renderThread(thread)
+      return thread.el
+    }))
+  }
+
+  // Back to the list to be answered. The server brings it back for good once the reply is sent.
+  function replyToEarlier(thread) {
+    Object.assign(thread, { el: null, count: thread.messages.length, reply: { text: '', view: 'panel' }, panelCollapsed: false })
+    threads[thread.id] = thread
+    placeThread(thread)
+    renderPanel()
+    renderEarlier()
+    revealInPanel(thread)
+  }
+
+  earlierFold.firstElementChild.insertAdjacentHTML('afterbegin', ICON_CHEVRON)
+  earlierFold.addEventListener('toggle', () => {
+    if (!earlierFold.open) return
+    // The latest is the likeliest to be wanted.
+    if (!earlierCommits.querySelector('[open]')) earlierCommits.firstElementChild.open = true
+    earlierFold.scrollIntoView({ block: 'start' })
+  })
 
   function openPanel() {
     if (!commentsPanel.classList.contains('hidden')) return

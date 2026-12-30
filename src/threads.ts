@@ -8,6 +8,14 @@ export interface ThreadMessage {
   drawing?: { id: string, title: string }
 }
 
+/** A commit that a thread's code went into. */
+export interface Commit {
+  hash: string
+  subject: string
+  /** When it was written, in seconds. An amend or a rebase keeps this. */
+  at: number
+}
+
 export interface Thread {
   id: string
   /** Null for a general comment. */
@@ -26,15 +34,32 @@ export interface Thread {
   /** The drawing a comment was made on, as a whole. Its file is null. */
   drawing?: { id: string, title: string }
   resolved: boolean
+  /** The commit it was put away with, and whether it's back because the diff includes that commit. */
+  earlier?: Commit & { back?: true }
   messages: ThreadMessage[]
 }
 
 export type NewThread = Pick<Thread, 'file' | 'side' | 'anchor' | 'commit' | 'keptAt' | 'start' | 'code' | 'drawing'>
 
+/** The threads put away with one commit, by ID. */
+export interface EarlierThreads extends Commit {
+  threads: string[]
+}
+
+export function isPutAway({ earlier }: Thread): boolean {
+  return earlier !== undefined && !earlier.back
+}
+
+/** Whether the reviewer had the last word and may expect an answer. */
+export function isWaiting({ messages, resolved }: Thread): boolean {
+  return messages.at(-1)?.from === 'user' && !resolved
+}
+
 /**
  * Every review thread for the session, so a reload or another tab shows the
  * same conversation. Either side starts one. Only the reviewer resolves a
- * thread; any new message reopens it.
+ * thread; any new message reopens it. Once its code is committed a thread is
+ * put away, until there's a new message or the diff includes the commit.
  */
 export class ThreadLog {
   #threads = new Map<string, Thread>()
@@ -52,6 +77,15 @@ export class ThreadLog {
     if (!thread) return undefined
     thread.messages.push(message)
     thread.resolved = false
+    delete thread.earlier
+    return thread
+  }
+
+  /** Put a thread back on show, if it was put away. */
+  bringBack(id: string): Thread | undefined {
+    const thread = this.#threads.get(id)
+    if (!thread || !isPutAway(thread)) return undefined
+    delete thread.earlier
     return thread
   }
 
@@ -74,8 +108,29 @@ export class ThreadLog {
     return thread
   }
 
+  /** The threads on show. */
   list(): Thread[] {
+    return this.all().filter(thread => !isPutAway(thread))
+  }
+
+  all(): Thread[] {
     return [...this.#threads.values()]
+  }
+
+  /** The commits that threads were put away with, latest first. */
+  earlier(): EarlierThreads[] {
+    const commits = new Map<string, EarlierThreads>()
+    for (const { id, earlier } of this.all().filter(isPutAway)) {
+      const { hash, subject, at } = earlier!
+      const commit = commits.get(hash) ?? { hash, subject, at, threads: [] }
+      commit.threads.push(id)
+      commits.set(hash, commit)
+    }
+    return [...commits.values()].sort((a, b) => b.at - a.at)
+  }
+
+  putAwayWith(hash: string): Thread[] {
+    return this.all().filter(thread => isPutAway(thread) && thread.earlier?.hash === hash)
   }
 
   clear(): void {
