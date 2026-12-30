@@ -11,7 +11,7 @@ test('Claude Code is found through a shell between it and marginalia', { skip: p
   t.after(() => rm(dir, { recursive: true, force: true }))
   const find = join(dir, 'find.mjs')
   await writeFile(find, `import { describeSession } from ${JSON.stringify(new URL('./session.js', import.meta.url).href)}
-console.log(await describeSession().claudeCommand())
+console.log(await describeSession().claude.command())
 `)
   // Stands in for Claude Code. The trailing exit keeps the shell from replacing itself with node.
   const claude = join(dir, 'claude.mjs')

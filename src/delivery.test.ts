@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { describeDelivery, type AgentSession, type Delivery } from './delivery.js'
+import type { ClaudeSession } from './session.js'
 
 const CHANNELS = '--dangerously-load-development-channels'
 
-function judge(session: Partial<AgentSession>): Promise<Delivery> {
+function judge(session: Partial<AgentSession>, claude: Partial<ClaudeSession> = {}): Promise<Delivery> {
   return describeDelivery({
     client: 'claude-code',
     subscribed: false,
@@ -12,16 +13,14 @@ function judge(session: Partial<AgentSession>): Promise<Delivery> {
     localUrl: undefined,
     dir: '.',
     base: undefined,
-    id: 'abc-123',
-    entrypoint: 'cli',
-    claudeCommand: async () => 'claude',
+    claude: { sessionId: 'abc-123', entrypoint: 'cli', command: async () => 'claude', ...claude },
     ...session
   })
 }
 
-const describe = async (session: Partial<AgentSession>) => (await judge(session)).text
+const describe = async (session: Partial<AgentSession>, claude?: Partial<ClaudeSession>) => (await judge(session, claude)).text
 
-const launchedAs = (command: string | undefined) => describe({ claudeCommand: async () => command })
+const launchedAs = (command: string | undefined) => describe({}, { command: async () => command })
 
 test('delivery is live for a client that subscribes, or loads marginalia as a channel', async () => {
   const live = /^Comments should reach you by themselves/
@@ -49,9 +48,9 @@ test('a terminal session without channels is given the command that turns them o
 })
 
 test('outside a terminal the channels flag makes no difference', async () => {
-  const sdk = await describe({
+  const sdk = await describe({}, {
     entrypoint: 'sdk-ts',
-    claudeCommand: async () => `claude ${CHANNELS} server:marginalia`
+    command: async () => `claude ${CHANNELS} server:marginalia`
   })
   assert.match(sdk, /won't reach you/)
   assert.match(sdk, /sdk-ts/)
@@ -61,13 +60,13 @@ test('outside a terminal the channels flag makes no difference', async () => {
 test('Claude Code without channels is given a command to wait with, and the advice only as a fallback', async () => {
   const localUrl = 'http://127.0.0.1:3456'
   for (const entrypoint of ['cli', 'sdk-ts']) {
-    const report = await describe({ localUrl, entrypoint })
+    const report = await describe({ localUrl }, { entrypoint })
     const [command, fallback] = [report.indexOf(`\ncurl -sS ${localUrl}/api/wait\n`), report.indexOf("won't reach you by themselves")]
     assert.ok(command > 0 && fallback > command, report)
-    assert.match(await describe({ localUrl, entrypoint, waiting: true }), /leave it running/)
+    assert.match(await describe({ localUrl, waiting: true }, { entrypoint }), /leave it running/)
   }
   // With channels on, a wait as well would deliver each comment twice.
-  const live = await describe({ localUrl, claudeCommand: async () => `claude ${CHANNELS} server:marginalia` })
+  const live = await describe({ localUrl }, { command: async () => `claude ${CHANNELS} server:marginalia` })
   assert.doesNotMatch(live, /curl/)
   // Codex isn't woken when a background command ends.
   assert.doesNotMatch(await describe({ localUrl, client: 'codex-mcp-client' }), /curl/)
@@ -83,10 +82,10 @@ test('other clients are told to poll, and omp which setting to change', async ()
 })
 
 test('the reviewer is told to ask only when marginalia is sure of it', async () => {
-  const ask = async (session: Partial<AgentSession>) => (await judge(session)).ask
+  const ask = async (session: Partial<AgentSession>, claude?: Partial<ClaudeSession>) => (await judge(session, claude)).ask
   assert.equal(await ask({ client: 'codex-mcp-client' }), true)
   assert.equal(await ask({}), true)
   assert.equal(await ask({ client: 'omp-coding-agent', subscribed: true }), false)
   assert.equal(await ask({ localUrl: 'http://127.0.0.1:3456' }), false)
-  assert.equal(await ask({ claudeCommand: async () => undefined }), false)
+  assert.equal(await ask({}, { command: async () => undefined }), false)
 })

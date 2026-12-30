@@ -10,7 +10,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 
 - `src/server.ts` wires lifecycle, the HTTP server and MCP stdio transport to the session's review.
 - `src/review.ts` holds a review: its threads, drawings and waiting comments, the pages showing it, and the diff it keeps up to date. A process can hold several, so nothing about a review goes in a module's own variables.
-- `src/session.ts` describes the agent's session: its folder, its base, its ID and how Claude Code was launched. Other code takes these from there, as `src/source.test.ts` checks. If it looked at `process` for itself, it would be wrong in a process that serves several sessions.
+- `src/session.ts` describes the agent's session: its folder and base and, from Claude Code, its ID and how it was launched. Other code takes these from there, as `src/source.test.ts` checks. If it looked at `process` for itself, it would be wrong in a process that serves several sessions.
 - `src/mcp.ts` defines MCP tools, the pending-comments resource, subscriptions, Claude channel compatibility, and permission relay.
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.

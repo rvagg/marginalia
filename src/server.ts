@@ -6,7 +6,7 @@ import { readFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { createMcpServer } from './mcp.js'
 import { createHttpServer } from './http.js'
 import { getCurrentDiff, repositoryRoot } from './diff.js'
@@ -34,7 +34,7 @@ const session = describeSession()
 
 const review = new Review({
   projectDir: session.dir,
-  session: session.id,
+  session: session.claude.sessionId,
   noteActivity: () => { idleWatch?.touch() }
 })
 
@@ -93,6 +93,11 @@ export async function startServer(opts: StartOptions = {}): Promise<string> {
   }
 }
 
+/** A folder as seen from the session's. path.join would drop `link/..` without following the link. */
+function fromSession(dir = '.'): string {
+  return isAbsolute(dir) ? dir : `${session.dir}/${dir}`
+}
+
 async function startReview(opts: StartOptions): Promise<string> {
   if (FIXED_TOKEN !== undefined && !isValidToken(FIXED_TOKEN)) {
     throw new Error('MARGINALIA_TOKEN must be at least 16 characters of A-Z, a-z, 0-9, _ or -')
@@ -102,7 +107,7 @@ async function startReview(opts: StartOptions): Promise<string> {
     throw new Error('MARGINALIA_IDLE_STOP must be a whole number and a unit, such as 30m, 12h or 2d')
   }
 
-  const dir = resolve(session.dir, opts.dir ?? '')
+  const dir = fromSession(opts.dir)
   const port = opts.port ?? DEFAULT_PORT
   const host = opts.host ?? DEFAULT_HOST
   const asked = opts.base ?? session.base

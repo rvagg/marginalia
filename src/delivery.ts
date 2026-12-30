@@ -1,4 +1,4 @@
-import type { Session } from './session.js'
+import type { ClaudeSession, Session } from './session.js'
 
 const CHANNELS_FLAG = '--dangerously-load-development-channels'
 
@@ -43,7 +43,7 @@ export async function describeDelivery(session: AgentSession): Promise<Delivery>
   if (session.client !== 'claude-code') return off("this client doesn't subscribe to them")
   if (session.waiting) return live(WAITING)
 
-  const problem = await channelProblem(session)
+  const problem = await channelProblem(session.claude)
   if (problem === undefined) return live(LIVE)
   return session.localUrl === undefined ? problem : live(waitInBackground(session.localUrl, problem.text))
 }
@@ -62,20 +62,20 @@ function waitInBackground(localUrl: string, otherwise: string): string {
 }
 
 /** What keeps channel messages from a Claude Code session, or undefined if they look to be on. */
-async function channelProblem({ id, entrypoint, claudeCommand }: Session): Promise<Delivery | undefined> {
+async function channelProblem({ sessionId, entrypoint, command: readCommand }: ClaudeSession): Promise<Delivery | undefined> {
   if (entrypoint && entrypoint !== 'cli') {
     return off(`Claude Code only takes them in a terminal session, and this one isn't (${entrypoint}), so restarting it won't help`)
   }
 
-  const command = await claudeCommand()
+  const command = await readCommand()
   if (command === undefined) {
-    return unsure("marginalia can't tell whether this session was started with channels", restart(id))
+    return unsure("marginalia can't tell whether this session was started with channels", restart(sessionId))
   }
   const channels = loadedChannels(command)
   if (channels.some(channel => channel.includes('marginalia'))) return undefined
   return channels.length === 0
-    ? off('this session was started without channels', restart(id))
-    : unsure(`this session's channels are ${channels.join(' ')}, without server:marginalia`, restart(id, channels))
+    ? off('this session was started without channels', restart(sessionId))
+    : unsure(`this session's channels are ${channels.join(' ')}, without server:marginalia`, restart(sessionId, channels))
 }
 
 function live(text: string): Delivery {
@@ -104,8 +104,8 @@ function forLive(remedy: string | undefined): string {
   return remedy === undefined ? '' : ` For live comments, they can ${remedy}.`
 }
 
-function restart(id: string | null, channels: string[] = []): string {
-  const resume = id === null ? '' : ` --resume ${id}`
+function restart(sessionId: string | null, channels: string[] = []): string {
+  const resume = sessionId === null ? '' : ` --resume ${sessionId}`
   return `exit, which ends this review, and run \`claude ${CHANNELS_FLAG} ${[...channels, 'server:marginalia'].join(' ')}${resume}\``
 }
 

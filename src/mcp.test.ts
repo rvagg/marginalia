@@ -13,7 +13,7 @@ import { createMcpServer } from './mcp.js'
 import type { Session } from './session.js'
 import { ThreadLog } from './threads.js'
 
-const SESSION: Session = { dir: '.', base: undefined, id: null, entrypoint: undefined, claudeCommand: async () => undefined }
+const SESSION: Session = { dir: '.', base: undefined, claude: { sessionId: null, entrypoint: undefined, command: async () => undefined } }
 
 const ChannelNotificationSchema = z.object({
   method: z.literal('notifications/claude/channel'),

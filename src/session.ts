@@ -15,12 +15,21 @@ export interface Session {
   dir: string
   /** What its reviews are against, unless they're started with another base. */
   base: string | undefined
-  /** Claude Code's ID for the session. */
-  id: string | null
-  /** How Claude Code was launched: `cli` in a terminal. */
+  claude: ClaudeSession
+}
+
+/**
+ * What Claude Code tells the processes it starts. Another agent started from
+ * inside it passes on the first two, so they describe the session only when the
+ * client is Claude Code.
+ */
+export interface ClaudeSession {
+  /** What `claude --resume` takes. */
+  sessionId: string | null
+  /** How it was launched: `cli` in a terminal. */
   entrypoint: string | undefined
-  /** The command line of the Claude Code process, or undefined if it can't be read. */
-  claudeCommand: () => Promise<string | undefined>
+  /** Its command line, or undefined if that can't be read. */
+  command: () => Promise<string | undefined>
 }
 
 /** Describe the session that started this process. */
@@ -29,9 +38,11 @@ export function describeSession(): Session {
   return {
     dir: process.cwd(),
     base: MARGINALIA_BASE || undefined,
-    id: CLAUDE_CODE_SESSION_ID || null,
-    entrypoint: CLAUDE_CODE_ENTRYPOINT,
-    claudeCommand: findClaudeCommand
+    claude: {
+      sessionId: CLAUDE_CODE_SESSION_ID || null,
+      entrypoint: CLAUDE_CODE_ENTRYPOINT,
+      command: findClaudeCommand
+    }
   }
 }
 
