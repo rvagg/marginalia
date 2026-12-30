@@ -1,3 +1,9 @@
+## [0.23.1](https://github.com/rvagg/marginalia/compare/v0.23.0...v0.23.1) (2026-12-30)
+
+### Bug Fixes
+
+* stop hung git and silent pages from stalling marginalia ([#129](https://github.com/rvagg/marginalia/issues/129)) ([935444d](https://github.com/rvagg/marginalia/commit/935444d18bf435ef041e82d13a50931cb1731c0b))
+
 ## [0.23.0](https://github.com/rvagg/marginalia/compare/v0.22.0...v0.23.0) (2026-12-29)
 
 ### Features
