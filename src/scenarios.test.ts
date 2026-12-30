@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { openSession, until, type Message, type Session } from './test-util/session.js'
@@ -89,6 +89,71 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     // A start that fails leaves the review that's running alone.
     assert.match(await start({ base: ':/nothing' }), /^failed to start: .*base ":\/nothing" is not a commit/)
     assert.equal((await openPage()).init.instance, instance)
+  })
+
+  test('starting again opens a fresh review, which keeps only the title', async t => {
+    const session = await openSession(t)
+    const { agent, home, start, openPage } = session
+    await start({ title: 'Count', base: 'HEAD' })
+    await agent.call('show_context', { file: 'a.ts' })
+    const first = await openPage()
+    await first.submit({ type: 'general', text: 'Nice.' }, 'c1')
+    assert.deepEqual([first.init.drawings.length, (await first.next('thread')).thread.id], [1, 't_1'])
+
+    const other = join(home, 'other')
+    session.git('init', '-q', other)
+    await writeFile(join(other, 'b.ts'), 'b\n')
+    await start({ dir: other })
+    await first.closed
+    const second = await openPage()
+    const { projectDir, diff, title, base, threads, drawings, instance } = second.init
+    assert.equal(await realpath(projectDir), other)
+    assert.match(diff, /^\+\+\+ b\/b\.ts$/m)
+    assert.deepEqual({ title, base, threads, drawings }, { title: 'Count', base: null, threads: [], drawings: [] })
+    assert.notEqual(instance, first.init.instance)
+    assert.equal(await pending(agent), '(no pending comments)')
+
+    // The page may send its text again, and an id from before names nothing.
+    await second.submit({ type: 'general', text: 'Nice.' }, 'c1')
+    assert.equal((await second.next('thread')).thread.id, 't_2')
+  })
+
+  test('a page opened later starts from the diff and the code as they are by then', async t => {
+    const session = await openSession(t)
+    const { git, write, start, openPage } = session
+    await start()
+    await session.agent.call('show_context', { file: 'a.ts', startLine: 3, endLine: 3 })
+    const page = await openPage()
+    await write('a.ts', 'zero\none\ntwo\nthree\n')
+    await page.next('diff')
+    const { diff, drawings: [drawing] } = (await openPage()).init
+    assert.match(diff, /^\+zero$/m)
+    assert.deepEqual(Object.values<any>(drawing.code.excerpts).map(({ range }) => range), [[4, 4]])
+
+    git('commit', '-q', '-a', '-m', 'count from zero')
+    assert.equal((await page.next('diff')).diff, '')
+    assert.equal((await openPage()).init.from, git('rev-parse', 'HEAD'))
+  })
+
+  test('the page says when the diff fails, after a reload too, until it works again', async t => {
+    const session = await openSession(t)
+    const { page } = await reviewing(session)
+    assert.deepEqual(page.init.poll, { everyMs: 500, error: null })
+    const head = join(session.dir, '.git/HEAD')
+    const works = await readFile(head)
+    await writeFile(head, 'nowhere')
+    // A slow machine also hears that polling has slowed down.
+    const nextError = async (failing: boolean) => {
+      for (;;) {
+        const { error } = await page.next('poll')
+        if ((error !== null) === failing) return error
+      }
+    }
+    const error = await nextError(true)
+    assert.match(error, /^Command failed: git /)
+    assert.equal((await session.openPage()).init.poll.error, error)
+    await writeFile(head, works)
+    await nextError(false)
   })
 
   test('the page can fetch the whole of a changed file, and no other', async t => {
@@ -213,6 +278,15 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     await page.submit({ type: 'thread_reply', thread_id: 't_1', text: 'No.' })
     const { content, meta } = await agent.next(CHANNEL)
     assert.deepEqual([content, meta.thread_id], ['No.', 't_1'])
+  })
+
+  test('a thread on a line just written comes after the diff that has it', async t => {
+    const session = await openSession(t)
+    const { page } = await reviewing(session)
+    await session.write('a.ts', 'zero\none\n2\nthree\n')
+    await session.agent.call('comment', { file: 'a.ts', line: 1, text: 'Needed?' })
+    await page.next('thread')
+    assert.equal(page.count('diff'), 1)
   })
 
   test('a drawing opens in the page, reports back, and follows the code it shows', async t => {
