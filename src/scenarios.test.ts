@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { openSession, until, type Message, type Session } from './test-util/session.js'
@@ -56,6 +56,36 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.match(diff, /^\+\+\+ b\/packages\/b\/file\.ts$/m)
     assert.match(await agent.call('comment', { file: 'packages/b/file.ts', line: 1, text: 'Why?' }), /^Started thread t_1 on packages\/b\/file\.ts:\nright 1: one$/)
     assert.match(await agent.call('comment', { file: 'file.ts', line: 1, text: 'Why?' }), /^error: .*can't read it \(ENOENT\)/)
+  })
+
+  test("a review is of the session's folder and base unless start names others", async t => {
+    const { git, home, start, openPage, dir } = await openSession(t, { env: { MARGINALIA_BASE: 'v1', CLAUDE_CODE_SESSION_ID: 'abc-123' } })
+    git('tag', 'v1')
+    git('init', '-q', join(home, 'other'))
+    const opened = async () => {
+      const { projectDir, base, session } = (await openPage()).init
+      return [await realpath(projectDir), base, session]
+    }
+    await start()
+    assert.deepEqual(await opened(), [dir, 'v1', 'abc-123'])
+    await writeFile(join(home, 'other/b.ts'), 'b\n')
+    git('-C', '../other', 'add', '.')
+    git('-C', '../other', 'commit', '-q', '-m', 'add b')
+    await start({ dir: '../other', base: 'HEAD' })
+    assert.deepEqual(await opened(), [join(home, 'other'), 'HEAD', 'abc-123'])
+  })
+
+  // Windows takes `link/..` for the folder the link is in.
+  test('a folder given to start is found by following its links', { skip: process.platform === 'win32' }, async t => {
+    const { git, home, dir, start, openPage } = await openSession(t)
+    const other = join(home, 'other')
+    git('init', '-q', other)
+    await mkdir(join(other, 'sub'))
+    await symlink(join(other, 'sub'), join(dir, 'link'))
+    for (const path of ['link/..', join(dir, 'link') + '/..']) {
+      await start({ dir: path })
+      assert.equal(await realpath((await openPage()).init.projectDir), other, path)
+    }
   })
 
   test('the reviewer picks another base from those the project has', async t => {

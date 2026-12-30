@@ -10,6 +10,7 @@ const MAX_ERROR_BYTES = 64 * 1024
 
 export interface RunOptions {
   cwd?: string
+  /** Variables to set besides marginalia's own. */
   env?: NodeJS.ProcessEnv
   /** The most the command may print, 1 MB by default. */
   maxBuffer?: number
@@ -29,12 +30,12 @@ const tempDirs = new Set<string>()
  * the exit code, or ERR_CHILD_PROCESS_STDIO_MAXBUFFER if it printed too much.
  */
 export function run(command: string, args: string[], opts: RunOptions = {}): Promise<{ stdout: string }> {
-  const { cwd, env = process.env, maxBuffer = MAX_OUTPUT_BYTES, timeout = TIMEOUT_MS } = opts
+  const { cwd, env, maxBuffer = MAX_OUTPUT_BYTES, timeout = TIMEOUT_MS } = opts
   const line = [command, ...args].join(' ')
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
-      env: { ...env, GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       // A process group of its own, so that `kill` ends whatever the command started, such as a git
