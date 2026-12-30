@@ -6,6 +6,7 @@ import { fileLines, fileRows, findRows, newBlobId, type CommentTarget, type File
 
 // Enough to name the commit a thread went with, without reading all that a pull brings.
 const MAX_COMMITS = 200
+const MAX_STASHES = 20
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 
 /** Where a thread belongs once the diff starts from another commit. */
@@ -16,20 +17,21 @@ export interface Place {
   messages: number
 }
 
-/** A file in the diff as it was, and how the version since committed differs. */
+/** How a commit's version of a file differs from the two that a diff was between. */
 interface CommittedFile {
-  rows: FileRows
   /** From the version that diff started from. */
   sinceOld: Hunk[]
   /** From the version with the changes. */
   sinceEdited: Hunk[]
 }
 
-interface LoggedCommit extends Commit {
+interface Listed {
   /** The end of the second it was made in, which is all that git records, in ms. */
   until: number
   files: string[]
 }
+
+type LoggedCommit = Commit & Listed
 
 /**
  * Decide which threads to put away, and which to bring back, when the diff
@@ -37,12 +39,12 @@ interface LoggedCommit extends Commit {
  * been committed, and so left the diff:
  * - one on changed lines, when the version the diff starts from has them all;
  * - any other, when its file has left the diff, or nothing is left in it, and
- *   some file was committed just as it was.
+ *   some file was committed just as it was. Not if its file was stashed.
  *
  * It compares content, as a pull, a rebase or another branch also moves the
- * start, and may find the changes stashed. A thread waiting for the agent
- * stays, as does one the agent answered after the commit, which the reviewer
- * may not have read. A thread is back while the diff includes its commit.
+ * start. A thread waiting for the agent stays, as does one the agent answered
+ * after the commit, which the reviewer may not have read. A thread is back
+ * while the diff includes its commit.
  */
 export async function placeThreads(projectDir: string, threads: Thread[], before: DiffResult, after: DiffResult): Promise<Place[]> {
   if (!threads.length) return []
@@ -58,14 +60,34 @@ export async function placeThreads(projectDir: string, threads: Thread[], before
 
   const read = async (commit: string, path: string) => textOrNone(
     run('git', ['cat-file', 'blob', `${commit}:${path}`], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES }).then(({ stdout }) => stdout))
-  const readFile = once(async ({ from, to, part }: FileDiff): Promise<CommittedFile> => {
+  const readFile = once(async ({ from, to, part }: FileDiff) => {
     const id = newBlobId(part)
-    const [was, edited, now] = await Promise.all([
-      read(before.from, from), id ? textOrNone(readNewVersion(projectDir, before.diff, id)) : '', read(after.from, to)
-    ])
-    const [sinceOld, sinceEdited] = await Promise.all([compare(was, now), compare(edited, now)])
-    return { rows: fileRows(part, fileLines(edited)), sinceOld, sinceEdited }
+    const [was, edited] = await Promise.all([read(before.from, from), id ? textOrNone(readNewVersion(projectDir, before.diff, id)) : ''])
+    return {
+      rows: fileRows(part, fileLines(edited)),
+      in: once(async (commit: string): Promise<CommittedFile> => {
+        const now = await read(commit, to)
+        const [sinceOld, sinceEdited] = await Promise.all([compare(was, now), compare(edited, now)])
+        return { sinceOld, sinceEdited }
+      })
+    }
   })
+  /** Which of a file's commits, newest first, completed the changes that a thread is on, if they are all there. */
+  const findCommit = async (thread: Thread, change: FileDiff, commits: LoggedCommit[]): Promise<LoggedCommit | undefined> => {
+    if (!thread.anchor || !commits.length) return undefined
+    const file = await readFile(change)
+    if (!tookLines(thread, file.rows, await file.in(after.from))) return undefined
+    let found = commits[0]
+    for (const commit of commits) {
+      if (!tookLines(thread, file.rows, await file.in(commit.hash))) break
+      found = commit
+    }
+    return found
+  }
+
+  let stashes: Promise<Listed[]> | undefined
+  const isStashed = async ({ file, messages }: Thread) => file !== null &&
+    (await (stashes ??= readStashes(projectDir))).some(({ until, files }) => until > messages[0]!.at && files.includes(file))
 
   const place = async (thread: Thread): Promise<Thread['earlier']> => {
     const { earlier } = thread
@@ -78,11 +100,12 @@ export async function placeThreads(projectDir: string, threads: Thread[], before
     }
     if (!left.length || isWaiting(thread)) return earlier
     const change = thread.file === null ? undefined : changeTo(changes, thread.file)
-    const commit = left.find(({ files }) => change && files.includes(change.to)) ?? left[0]!
-    if (thread.messages.at(-1)!.at >= commit.until) return earlier
-    const gone = (tookFile && !inDiff(thread)) ||
-      (change && committed.has(change.to) && tookLines(thread, await readFile(change)))
-    return gone ? nameOf(commit) : earlier
+    const commits = change ? left.filter(({ files }) => files.includes(change.to)) : []
+    const tookAll = tookFile && !inDiff(thread) && !await isStashed(thread)
+    // A file committed whole, and once, needn't be read.
+    const took = change && !(tookAll && commits.length === 1) ? await findCommit(thread, change, commits) : undefined
+    const commit = took ?? commits[0] ?? left[0]!
+    return (took || tookAll) && thread.messages.at(-1)!.at < commit.until ? nameOf(commit) : earlier
   }
   const places = await Promise.all(threads.map(async thread =>
     ({ thread, messages: thread.messages.length, was: thread.earlier, earlier: await place(thread) })))
@@ -90,7 +113,7 @@ export async function placeThreads(projectDir: string, threads: Thread[], before
 }
 
 /** Whether the lines that a thread is on were changes, and all of them have been committed. */
-function tookLines({ side, anchor, start, code, commit, keptAt }: Thread, { rows, sinceOld, sinceEdited }: CommittedFile): boolean {
+function tookLines({ side, anchor, start, code, commit, keptAt }: Thread, rows: FileRows, { sinceOld, sinceEdited }: CommittedFile): boolean {
   // A line of another version of the file has no place in the diff.
   if (!anchor || commit || keptAt) return false
   const lines = findRows({ side, anchor, start, code } as CommentTarget, rows) ?? []
@@ -110,13 +133,31 @@ function isWithin(line: number, start: number, count: number): boolean {
 
 /** The commits in the history of one commit and not of another, newest first. An empty tree has no history. */
 async function readLog(projectDir: string, of: string, notOf: string): Promise<LoggedCommit[]> {
+  const commits = await readList(projectDir, ['log', `--max-count=${MAX_COMMITS}`], '%H%x09%at%x09%s', of, `^${notOf}`)
+  return commits.map(({ fields: [hash = '', at, ...subject], ...commit }) => ({ ...commit, hash, subject: subject.join('\t'), at: Number(at) }))
+}
+
+/** What was stashed, and when. */
+async function readStashes(projectDir: string): Promise<Listed[]> {
+  const stashes = await readList(projectDir, ['stash', 'list', `--max-count=${MAX_STASHES}`], '%P')
+  return Promise.all(stashes.map(async stash => {
+    // A stash keeps untracked files in a commit of their own, its third parent.
+    const untracked = stash.fields[0]!.split(' ')[2]
+    if (!untracked) return stash
+    const { stdout } = await run('git', ['ls-tree', '-r', '-z', '--name-only', '--full-tree', untracked], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
+    return { ...stash, files: [...stash.files, ...stdout.split('\0')] }
+  }))
+}
+
+/** Read commits from a git command that lists them, with the files each one changed. */
+async function readList(projectDir: string, command: string[], format: string, ...revisions: string[]): Promise<(Listed & { fields: string[] })[]> {
   const { stdout } = await run('git', [
-    'log', '-z', `--max-count=${MAX_COMMITS}`, '--name-only', '--no-show-signature', '--format=%x01%H%x09%at%x09%ct%x09%s', of, `^${notOf}`
+    ...command, '-z', '--name-only', '--no-renames', '--no-show-signature', `--format=%x01%ct%x09${format}`, ...revisions
   ], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
   return stdout.split('\x01').slice(1).map(entry => {
     const [head = '', ...files] = entry.split('\0')
-    const [hash = '', at, made, ...subject] = head.split('\t')
-    return { hash, subject: subject.join('\t'), at: Number(at), until: (Number(made) + 1) * 1000, files: files.map(file => file.replace(/^\n/, '')) }
+    const [made, ...fields] = head.split('\t')
+    return { fields, until: (Number(made) + 1) * 1000, files: files.map(file => file.replace(/^\n/, '')) }
   })
 }
 

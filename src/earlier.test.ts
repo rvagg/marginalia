@@ -183,6 +183,66 @@ test('lines swapped or indented stay until that is committed', async t => {
   assert.deepEqual(await look(), { shown: [], earlier: { 'the rest': Object.keys(threads) } })
 })
 
+test('threads on stashed changes stay, whatever else is committed', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  await write('a.ts', file('TOP', 'BOTTOM'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await write('new.ts', file('top', 'bottom', 'new'))
+  await look()
+  const stashed = { 'line of a': { file: 'a.ts', line: 1 }, 'edited since': { file: 'a.ts', line: 20 }, 'file a': 'a.ts', 'new file': { file: 'new.ts', line: 3 } }
+  await discuss({ ...stashed, 'line of b': { file: 'b.ts', line: 1 } })
+  await write('a.ts', file('TOP', 'Bottom'))
+  await look()
+  const shown = Object.keys(stashed)
+  git('stash', 'push', '-q', '--include-untracked', 'a.ts', 'new.ts')
+  commit('change b')
+  assert.deepEqual(await look(), { shown, earlier: { 'change b': ['line of b'] } })
+  // Again, with a look between the stash and the commit.
+  await write('b.ts', file('Top', 'bottom', 'row'))
+  await look()
+  commit('change b again')
+  assert.deepEqual(await look(), { shown, earlier: { 'change b': ['line of b'] } })
+  git('stash', 'pop', '-q')
+  assert.deepEqual((await look()).shown, shown)
+  commit('the rest')
+  assert.deepEqual(await look(), { shown: [], earlier: { 'the rest': shown, 'change b': ['line of b'] } })
+})
+
+test('threads on changes that were undone go with the next commit, whatever else is stashed', async t => {
+  const { review, discuss, look, write, git, commit } = await newReview(t)
+  // The same file, but before the thread was started.
+  await write('a.ts', file('Top'))
+  execFileSync('git', ['stash', 'push', '-q'], { cwd: review.projectDir, env: { ...process.env, GIT_COMMITTER_DATE: '2026-01-01T12:00:00Z' } })
+  await write('a.ts', file('TOP'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await write('c.ts', file('top', 'bottom', 'other'))
+  await look()
+  await discuss({ 'line of a': { file: 'a.ts', line: 1 }, 'file a': 'a.ts' })
+  git('stash', 'push', '-q', '--include-untracked', 'c.ts')
+  await write('a.ts', file())
+  assert.deepEqual((await look()).shown, ['line of a', 'file a'])
+  commit('change b')
+  assert.deepEqual(await look(), { shown: [], earlier: { 'change b': ['line of a', 'file a'] } })
+})
+
+test('of several commits to a file, each takes the threads on the changes it completed', async t => {
+  const { discuss, look, write, git, commitPart } = await newReview(t)
+  const version = (first: string, tenth: string, last: string, five: string) => file(first, last).replace('line 10\n', tenth).replace('line 5', five)
+  await write('a.ts', version('TOP', '', 'BOTTOM', 'five'))
+  await look()
+  await discuss({
+    top: { file: 'a.ts', line: 1 }, middle: { file: 'a.ts', line: 10, side: 'left' }, bottom: { file: 'a.ts', line: 19 },
+    'undone and made again': { file: 'a.ts', line: 5 }, 'all of it': { file: 'a.ts', start_line: 1, line: 19 }, file: 'a.ts'
+  })
+  await commitPart('first', version('TOP', 'line 10\n', 'bottom', 'five'))
+  await commitPart('second', version('TOP', '', 'bottom', 'line 5'))
+  await commitPart('third', version('TOP', '', 'BOTTOM', 'five'))
+  const third = ['bottom', 'undone and made again', 'all of it', 'file']
+  assert.deepEqual(await look(), { shown: [], earlier: { third, second: ['middle'], first: ['top'] } })
+  git('reset', '-q', 'HEAD~')
+  assert.deepEqual(await look(), { shown: third, earlier: { second: ['middle'], first: ['top'] } })
+})
+
 for (const [change, make] of Object.entries({
   rename: (dir: string) => rename(join(dir, 'a.ts'), join(dir, 'c.ts')),
   // Windows has no such mode to change.
