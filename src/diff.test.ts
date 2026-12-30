@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
+import { cleanUp, CommandTimeout } from './commands.js'
 import { getCurrentDiff, readNewVersion } from './diff.js'
+import { useHangingGit } from './test-util/hanging-git.js'
 
 const execFile = promisify(execFileCb)
 
@@ -224,5 +226,27 @@ test('getCurrentDiff shows three lines of context whatever git is configured to'
 
     const { diff } = await getCurrentDiff(dir)
     assert.deepEqual(diff.match(/^@@ \S+ \S+ @@/gm), ['@@ -8,7 +8,7 @@', '@@ -18,7 +18,7 @@'])
+  })
+})
+
+test('a filter that never ends fails the diff, and the next one works', { skip: process.platform === 'win32' }, async t => {
+  t.after(cleanUp)
+  await withRepo(async (dir) => {
+    await writeFile(join(dir, '.gitattributes'), '*.txt filter=slow\n')
+    await writeFile(join(dir, 'a.txt'), 'one\n')
+    await execFile('git', ['config', 'filter.slow.clean', 'sleep 300'], { cwd: dir })
+    await assert.rejects(getCurrentDiff(dir, undefined, 1000), CommandTimeout)
+    await execFile('git', ['config', 'filter.slow.clean', 'cat'], { cwd: dir })
+    assert.match((await getCurrentDiff(dir)).diff, /^\+one$/m)
+  })
+})
+
+test('a git too slow to name the base is not taken for a repository without one', { skip: process.platform === 'win32' }, async t => {
+  await withRepo(async (dir) => {
+    const git = useHangingGit(t, await mkdtemp(join(dir, 'git-')))
+    git.hangOn('rev-parse HEAD')
+    await assert.rejects(getCurrentDiff(dir, undefined, 300), CommandTimeout)
+    git.hangOn('rev-parse --verify')
+    await assert.rejects(getCurrentDiff(dir, 'main', 300), CommandTimeout)
   })
 })

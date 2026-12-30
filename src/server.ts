@@ -4,9 +4,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { Server as HttpServer } from 'node:http'
 import type { WebSocket } from 'ws'
 import { createMcpServer } from './mcp.js'
 import { broadcast as sendToTabs, createHttpServer } from './http.js'
@@ -19,7 +19,8 @@ import { watchPickup } from './pickup.js'
 import { CommentMailbox } from './comments.js'
 import { DrawingBoard } from './drawings.js'
 import { ThreadLog } from './threads.js'
-import { watchParentDisconnect } from './lifecycle.js'
+import { cleanUp } from './commands.js'
+import { closeWithin, watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
 import { describeIdle, type IdleHistory } from './idle.js'
 import { formatDuration, parseDuration, watchIdle, type IdleWatch } from './idle-stop.js'
@@ -62,7 +63,7 @@ const idle: IdleHistory = { processStartedAt: Date.now() }
 
 let serverUrl = ''
 let localUrl: string | undefined
-let httpServer: HttpServer | null = null
+let closeHttp: (() => Promise<void>) | null = null
 let poller: DiffPoller | null = null
 let idleWatch: IdleWatch | null = null
 
@@ -78,12 +79,16 @@ const pickupWatch = watchPickup(state.mailbox, pickup => {
 // Lifecycle
 
 const MAX_PORT_ATTEMPTS = 10
+// How long a page has to say goodbye, or a request to finish, when the review stops.
+const CLOSE_GRACE_MS = 1000
+const EXIT_LIMIT_MS = 5000
 // How long an agent's tab waits for the diff to catch up. Most take well under a second.
 const DIFF_REFRESH_MS = 2000
 
-function tryListen(port: number, host: string, attempt: number): Promise<{ server: HttpServer; host: string; port: number }> {
+function tryListen(port: number, host: string, attempt: number): Promise<{ close: () => Promise<void>; host: string; port: number }> {
   return new Promise((resolve, reject) => {
     const server = createHttpServer(UI_DIR, state, mcp, publishComment, setBase)
+    const close = closeWithin(server, CLOSE_GRACE_MS)
 
     function onError(err: NodeJS.ErrnoException) {
       server.close()
@@ -102,7 +107,7 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ serve
       const addr = server.address()
       const boundPort = typeof addr === 'object' && addr ? addr.port : port
       const boundHost = typeof addr === 'object' && addr ? addr.address : host
-      resolve({ server, host: boundHost, port: boundPort })
+      resolve({ close, host: boundHost, port: boundPort })
     })
   })
 }
@@ -142,7 +147,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   const diffSeconds = (Date.now() - diffStartedAt) / 1000
   const projectDir = await repositoryRoot(dir)
   state.reviewer = await reviewer
-  if (httpServer) {
+  if (closeHttp) {
     await stopServer()
   }
   state.mailbox.clear()
@@ -158,7 +163,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   state.token = FIXED_TOKEN ?? randomBytes(18).toString('base64url')
 
   const result = await tryListen(port, host, 1)
-  httpServer = result.server
+  closeHttp = result.close
   serverUrl = browserUrls(result.host, result.port, state.token, networkInterfaces())
   localUrl = loopbackUrl(result.host, result.port)
 
@@ -240,10 +245,10 @@ export async function stopServer(why?: string): Promise<void> {
     poller.stop()
     poller = null
   }
-  if (httpServer) {
+  if (closeHttp) {
     // Tools see the review as stopped from here, not once the last connection has closed.
-    const server = httpServer
-    httpServer = null
+    const close = closeHttp
+    closeHttp = null
     idle.stopped = { dir: state.projectDir, at: Date.now(), ...(why && { why }) }
     for (const ws of state.clients) {
       // A submission still arriving would reach the agent unacknowledged; the page keeps it as unsent.
@@ -252,7 +257,7 @@ export async function stopServer(why?: string): Promise<void> {
     }
     state.clients.clear()
     state.mailbox.endWaits(`The review of ${state.projectDir} has stopped${why ? ' ' + why : ''}. Don't run this command again.`)
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await close()
   }
   serverUrl = ''
   localUrl = undefined
@@ -284,7 +289,7 @@ const { server: mcp, publishComment, checkDelivery } = createMcpServer({
   setTitle,
   noteActivity: state.noteActivity,
   notRunning: () => describeIdle(idle, Date.now()),
-  isRunning: () => httpServer !== null
+  isRunning: () => closeHttp !== null
 })
 
 // Start
@@ -302,16 +307,20 @@ function logExit(reason: string): void {
 function exitOnParentDisconnect(): void {
   watchParentDisconnect(process.stdin, process.stdout, process.stderr, (reason) => {
     logExit(reason)
-    void stopServer().finally(() => process.exit(0))
+    void Promise.race([stopServer(), delay(EXIT_LIMIT_MS)]).finally(() => process.exit(0))
   })
   // Logged, then re-raised: the handler is gone, so the default disposition kills the process as before.
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
     process.once(signal, () => {
       logExit(signal)
+      cleanUp()
       process.kill(process.pid, signal)
     })
   }
-  process.on('exit', (code) => { logExit(`code ${code}`) })
+  process.on('exit', (code) => {
+    logExit(`code ${code}`)
+    cleanUp()
+  })
 }
 
 async function main(): Promise<void> {

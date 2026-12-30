@@ -33,6 +33,9 @@ const MAX_COMMENT_BYTES = 64 * 1024
 // largest diff served; a frame beyond this closes the connection.
 const MAX_FRAME_BYTES = MAX_DIFF_BYTES + 1024 * 1024
 const MAX_RECEIVED = 1000
+const PING_MS = 30_000
+// Enough for a large diff on a slow link, which holds up the answers behind it.
+const MAX_MISSED_PINGS = 3
 // A drawing's report quotes it, and goes to the agent.
 const MAX_PROBLEMS = 12
 const MAX_PROBLEM_LENGTH = 300
@@ -384,14 +387,32 @@ function handleWebSocketConnection(
   state: WebState,
   mcp: McpServer,
   publishComment: PublishCommentFn,
-  setBase: SetBaseFn
+  setBase: SetBaseFn,
+  pingMs: number
 ) {
   state.clients.add(ws)
   state.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
   ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, reviewer: state.reviewer, threads: state.threads.list(), drawings: state.drawings.list(), pickup: state.pickup, poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
-  ws.on('close', () => { state.clients.delete(ws) })
+  const stopPinging = dropWhenSilent(ws, pingMs)
+  ws.on('close', () => {
+    stopPinging()
+    state.clients.delete(ws)
+  })
+}
+
+// A page on a computer that sleeps never closes its connection, and would keep
+// the diff polling. It reconnects by itself when it wakes.
+function dropWhenSilent(ws: WebSocket, everyMs: number): () => void {
+  let missed = 0
+  ws.on('pong', () => { missed = 0 })
+  const timer = setInterval(() => {
+    if (missed === MAX_MISSED_PINGS) return ws.terminate()
+    missed++
+    ws.ping()
+  }, everyMs)
+  return () => { clearInterval(timer) }
 }
 
 export function createHttpServer(
@@ -399,7 +420,8 @@ export function createHttpServer(
   state: WebState,
   mcp: McpServer,
   publishComment: PublishCommentFn,
-  setBase: SetBaseFn
+  setBase: SetBaseFn,
+  pingMs = PING_MS
 ) {
   const httpServer = createServer(handleHttpRequest(uiDir, state))
   // The browser offers its token as a second subprotocol; only the plain one is echoed back.
@@ -410,7 +432,7 @@ export function createHttpServer(
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
-    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, state, mcp, publishComment, setBase))
+    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, state, mcp, publishComment, setBase, pingMs))
   })
   return httpServer
 }

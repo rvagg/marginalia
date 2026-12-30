@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { request } from 'node:http'
+import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { WebSocket } from 'ws'
@@ -324,4 +326,27 @@ test('a drawing is served sealed off from the review page', async () => {
   } finally {
     await new Promise<void>(resolve => http.close(() => resolve()))
   }
+})
+
+test('a page that goes silent is dropped, but not one that answers late', async t => {
+  const state: WebState = { clients: new Set(), lastDiff: '', diffFrom: '', projectDir: '.', mailbox: new CommentMailbox(), pickup: { ask: false, unseen: [] }, threads: new ThreadLog(), drawings: new DrawingBoard(), token: '', poll: { everyMs: 500, error: null }, instance: 'i1', title: '', session: null, reviewer: null, noteActivity: () => {}, received: new Set() }
+  const pingMs = 100
+  const http = createHttpServer('.', state, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {}, async () => {}, pingMs)
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
+  const { port } = http.address() as AddressInfo
+  const late = new WebSocket(`ws://127.0.0.1:${port}`)
+  const silent = new WebSocket(`ws://127.0.0.1:${port}`, { autoPong: false })
+  t.after(async () => {
+    late.terminate()
+    silent.terminate()
+    await new Promise<void>(resolve => http.close(() => resolve()))
+  })
+
+  await once(late, 'open')
+  late.pause()
+  setTimeout(() => { late.resume() }, pingMs * 2)
+  await once(silent, 'close')
+  await delay(pingMs * 5)
+  assert.equal(late.readyState, WebSocket.OPEN)
+  assert.equal(state.clients.size, 1)
 })

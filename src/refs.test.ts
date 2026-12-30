@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
-import { searchBases, settleBase, type BaseMatches } from './refs.js'
+import { CommandTimeout } from './commands.js'
+import { findCommit, searchBases, settleBase, type BaseMatches } from './refs.js'
+import { useHangingGit } from './test-util/hanging-git.js'
 
 const execFile = promisify(execFileCb)
 
@@ -165,5 +167,21 @@ test('searchBases finds nothing before the first commit', async () => {
   await withRepo(async (dir) => {
     const none = { matches: [], more: false }
     assert.deepEqual(await searchBases(dir, ''), { exact: null, branches: none, tags: none, commits: none })
+  })
+})
+
+test('a git too slow to look up a commit is not taken for one that finds none', { skip: process.platform === 'win32' }, async t => {
+  await withRepo(async (dir) => {
+    await commit(dir, 'add a')
+    const git = useHangingGit(t, await mkdtemp(join(dir, 'git-')))
+
+    git.hangOn('rev-parse')
+    await assert.rejects(findCommit(dir, 'main', 300), CommandTimeout)
+    await assert.rejects(settleBase(dir, ':/add', 300), CommandTimeout)
+    const { exact, branches, commits } = await searchBases(dir, 'main')
+    assert.deepEqual([exact, refs(branches), commits.matches], [null, ['main'], []])
+
+    git.hangOn('log')
+    await assert.rejects(searchBases(dir, 'main', 300), CommandTimeout)
   })
 })

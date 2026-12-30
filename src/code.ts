@@ -1,15 +1,11 @@
-import { execFile as execFileCb } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { promisify } from 'node:util'
+import { CommandTimeout, run, withTempDir } from './commands.js'
 import type { DiffResult } from './diff.js'
 import { findCommit } from './refs.js'
 import { createAnchor, type Anchor } from '../ui/anchor.js'
 import { fileLines, fileRows, textOf, type FileRow } from '../ui/expand.js'
 import { filePaths } from '../ui/file-paths.js'
-
-const execFile = promisify(execFileCb)
 
 /** As much of a file as the page opens in the diff. */
 const MAX_LINES = 5000
@@ -88,7 +84,7 @@ export async function readCode(projectDir: string, html: string, kept: DrawingCo
     const [, path = '', first, last] = /^(.*?)(?::(\d+)(?:-(\d*))?)?$/.exec(value) ?? []
     const file = projectPath(projectDir, path)
     if (file === null) throw fail(NOT_IN_PROJECT)
-    const commit = ref && ref !== NOW ? await findCommit(projectDir, ref) : undefined
+    const commit = ref && ref !== NOW ? await findCommit(projectDir, ref).catch((err: Error) => { throw fail(err.message) }) : undefined
     if (commit === null) throw fail(`git finds no commit "${ref}"`)
 
     const source = ref ? `${file}@${commit ?? NOW}` : file
@@ -267,8 +263,9 @@ async function readText(projectDir: string, file: string, commit?: string): Prom
   const text = commit === undefined
     ? await readFile(resolve(projectDir, file), 'utf-8')
       .catch((err: NodeJS.ErrnoException) => { throw new Error(`can't read it (${err.code})`) })
-    : await execFile('git', ['cat-file', 'blob', `${commit}:${file}`], { cwd: projectDir, maxBuffer: MAX_BYTES })
+    : await run('git', ['cat-file', 'blob', `${commit}:${file}`], { cwd: projectDir, maxBuffer: MAX_BYTES })
       .then(({ stdout }) => stdout, (err: NodeJS.ErrnoException) => {
+        if (err instanceof CommandTimeout) throw err
         throw new Error(err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? `it's over ${MAX_BYTES / 1024 / 1024} MB` : `there's no such file in commit ${commit.slice(0, 7)}`)
       })
   if (text.includes('\0')) throw new Error("it isn't a text file")
@@ -277,12 +274,11 @@ async function readText(projectDir: string, file: string, commit?: string): Prom
 }
 
 async function compare(before: string, after: string): Promise<Hunk[]> {
-  const dir = await mkdtemp(join(tmpdir(), 'marginalia-'))
-  try {
+  return withTempDir(async (dir) => {
     await Promise.all([writeFile(join(dir, 'before'), before), writeFile(join(dir, 'after'), after)])
     // Indenting code again leaves it where it is.
     const args = ['diff', '--no-index', '--no-ext-diff', '--no-color', '--text', '--ignore-all-space', '--unified=0', '--inter-hunk-context=0', 'before', 'after']
-    const { stdout } = await execFile('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 })
+    const { stdout } = await run('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 })
       // Exit code 1 only means that they differ.
       .catch((err: Error & { code?: unknown, stdout: string }) => { if (err.code === 1) return err; throw err })
     return stdout.split('\n').flatMap(line => {
@@ -292,9 +288,7 @@ async function compare(before: string, after: string): Promise<Hunk[]> {
       // On a side with no lines, git names the line before.
       return [{ oldStart: oldCount ? oldLine : oldLine + 1, oldCount, newStart: newCount ? newLine : newLine + 1, newCount }]
     })
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+  })
 }
 
 function countLines(text: string): number {

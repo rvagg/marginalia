@@ -1,7 +1,4 @@
-import { execFile as execFileCb } from 'node:child_process'
-import { promisify } from 'node:util'
-
-const execFile = promisify(execFileCb)
+import { run } from './commands.js'
 
 const CHANNELS_FLAG = '--dangerously-load-development-channels'
 const CLAUDE_COMMAND = /^(?:\S*\/)?claude(?:\.exe)?(?=\s|$)/
@@ -131,7 +128,7 @@ export async function findClaudeCommand(): Promise<string | undefined> {
   for (let i = 0; i < MAX_ANCESTORS && pid > 0; i++) {
     let stdout: string
     try {
-      ({ stdout } = await execFile('ps', ['-ww', '-o', 'ppid=,args=', '-p', String(pid)], { timeout: PS_TIMEOUT_MS }))
+      ({ stdout } = await run('ps', ['-ww', '-o', 'ppid=,args=', '-p', String(pid)], { timeout: PS_TIMEOUT_MS }))
     } catch {
       return undefined
     }
