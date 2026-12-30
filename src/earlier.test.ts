@@ -120,6 +120,33 @@ test('a commit of part of a file takes only the threads on that part', async t =
   })
 })
 
+test('a range with a deletion in it stays until that is committed', async t => {
+  const { discuss, look, write, git } = await newReview(t)
+  // Without the first line, the tenth or the last, where a range has nothing above or below to tell it by.
+  const cut = (middle: string) => file().replace('top\n', '').replace('line 10\n', '').replace('line 15', middle).replace('bottom\n', '')
+  await write('a.ts', cut('fifteen'))
+  await look()
+  const [left, right] = ['left' as const, 'right' as const]
+  const ranges = {
+    'first line, and more': { file: 'a.ts', start_line: 1, start_side: left, line: 2 },
+    'last line, and more': { file: 'a.ts', start_line: 16, start_side: right, line: 20, side: left },
+    'starts with it': { file: 'a.ts', start_line: 10, start_side: left, line: 10 },
+    'ends with it': { file: 'a.ts', start_line: 7, start_side: right, line: 10, side: left },
+    'has it inside': { file: 'a.ts', start_line: 7, line: 10 }
+  }
+  await discuss(ranges)
+  // Commits one version of the file, with another in the working tree.
+  const commitOnly = async (committed: string, left: string) => {
+    await write('a.ts', committed)
+    git('add', 'a.ts')
+    await write('a.ts', left)
+    git('commit', '-q', '-m', 'part of a')
+    return look()
+  }
+  assert.deepEqual(await commitOnly(file().replace('line 15', 'fifteen'), cut('fifteen')), { shown: Object.keys(ranges), earlier: {} })
+  assert.deepEqual(await commitOnly(cut('fifteen'), cut('FIFTEEN')), { shown: [], earlier: { 'part of a': Object.keys(ranges) } })
+})
+
 test('a thread whose line was edited away goes with its file', async t => {
   const { discuss, look, write, commit } = await newReview(t)
   await write('a.ts', file('TOP'))

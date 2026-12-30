@@ -2339,7 +2339,8 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
       seg.classList.toggle('selected', seg.dataset.filter === panelFilter)
       seg.querySelector('.mg-counter').textContent = seg.dataset.filter === 'all' ? all.length : unresolved.length
     }
-    const shown = panelFilter === 'all' ? all : unresolved
+    // A box being written in stays, even in a resolved thread.
+    const shown = panelFilter === 'all' ? all : all.filter(t => !t.resolved || t.reply?.view === 'panel')
     commentsPanel.querySelector('.mg-panel-summary').textContent =
       all.length ? `Showing ${shown.length} of ${all.length} conversation${all.length === 1 ? '' : 's'}` : ''
 

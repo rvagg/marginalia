@@ -1,8 +1,9 @@
-import { changeTo, fileDiffs, targetOf, type FileDiff } from './code.js'
+import { changeTo, fileDiffs, type FileDiff } from './code.js'
 import { CommandTimeout, run } from './commands.js'
 import { readNewVersion, type DiffResult } from './diff.js'
 import { isWaiting, type Commit, type Thread } from './threads.js'
-import { fileLines, fileRows, findRows, newBlobId, type CommentTarget, type FileRows } from '../ui/expand.js'
+import { createAnchor } from '../ui/anchor.js'
+import { fileLines, fileRows, findRows, newBlobId, textOf, type CommentTarget, type FileRow, type FileRows } from '../ui/expand.js'
 
 // Enough to name the commit a thread went with, without reading all that a pull brings.
 const MAX_COMMITS = 200
@@ -69,7 +70,7 @@ export async function placeThreads(projectDir: string, threads: Thread[], before
     const commit = left.find(({ files }) => change && files.includes(change.to)) ?? left[0]!
     if (thread.messages.at(-1)!.at >= commit.until) return earlier
     const gone = (tookFile && !inDiff(thread)) ||
-      (change && committed.has(change.to) && await hasLines(thread, await oldRows(change), () => startRows(change)))
+      (change && committed.has(change.to) && await hasChanges(thread, await oldRows(change), () => startRows(change)))
     return gone ? nameOf(commit) : earlier
   }
   const places = await Promise.all(threads.map(async thread =>
@@ -77,16 +78,23 @@ export async function placeThreads(projectDir: string, threads: Thread[], before
   return places.filter(({ was, earlier }) => earlier !== was)
 }
 
-/** Whether a file has the changes that a thread is on. Its lines are compared as they were in the diff. */
-async function hasLines({ side, anchor, start, code, commit, keptAt }: Thread, old: FileRows, read: () => Promise<FileRows>): Promise<boolean> {
+/** Whether a file has the changes that a thread is on, found among the rows of the diff they were in. */
+async function hasChanges({ side, anchor, start, code, commit, keptAt }: Thread, rows: FileRows, read: () => Promise<FileRows>): Promise<boolean> {
   // A line of another version of the file has no place in the diff.
   if (!anchor || commit || keptAt) return false
-  const target = { side, anchor, start, code } as CommentTarget
-  const rows = findRows(target, old)
-  if (!rows?.some(({ left, right }) => left === null || right === null)) return false
-  const kept = rows.filter(({ right }) => right !== null)
+  const lines = findRows({ side, anchor, start, code } as CommentTarget, rows) ?? []
+  const [old, now] = [lines.filter(({ left }) => left !== null), lines.filter(({ right }) => right !== null)]
+  const [deletes, adds] = [now.length < lines.length, old.length < lines.length]
+  if (!deletes && !adds) return false
   const file = await read()
-  return kept.length ? findRows(targetOf(old, kept), file) !== null : findRows(target, file) === null
+  // Both, as unchanged lines around a deletion are there whether or not it's made.
+  return (!now.length || hasBlock(file, rows, now, 'right')) && !(deletes && hasBlock(file, rows, old, 'left'))
+}
+
+/** Whether a file has the lines that some rows show on one side, together and in the same place. */
+function hasBlock(file: FileRows, rows: FileRows, block: FileRow[], side: 'left' | 'right'): boolean {
+  const point = (row: FileRow) => ({ side, anchor: createAnchor(rows[side], row[side]!)! })
+  return findRows({ ...point(block.at(-1)!), start: point(block[0]!), code: textOf(block) }, file) !== null
 }
 
 /** The commits in the history of one commit and not of another, newest first. An empty tree has no history. */
