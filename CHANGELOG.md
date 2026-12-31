@@ -1,3 +1,14 @@
+## [0.24.0](https://github.com/rvagg/marginalia/compare/v0.23.2...v0.24.0) (2026-12-31)
+
+### Features
+
+* put threads away once their code is committed ([#133](https://github.com/rvagg/marginalia/issues/133)) ([f830dd9](https://github.com/rvagg/marginalia/commit/f830dd909dab05c2be6c75f338dba21939ec0034))
+
+### Code Refactoring
+
+* move a review's state into an object of its own ([#131](https://github.com/rvagg/marginalia/issues/131)) ([0a4e6ec](https://github.com/rvagg/marginalia/commit/0a4e6eca6b9cc1d6e30c6d35771271a2e042fe6b))
+* read what describes a session in one place ([#132](https://github.com/rvagg/marginalia/issues/132)) ([b56c0a9](https://github.com/rvagg/marginalia/commit/b56c0a97fc41ee35f16bfc9e60845de8ae4c13a0))
+
 ## [0.23.2](https://github.com/rvagg/marginalia/compare/v0.23.1...v0.23.2) (2026-12-30)
 
 ### Tests
