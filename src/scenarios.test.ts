@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { openSession, until, type Message, type Session } from './test-util/session.js'
 
 // What an agent and a page can count on, from a real marginalia process. Only
@@ -21,6 +22,9 @@ async function reviewing(session: Session) {
   const report = await session.start()
   return { report, page: await session.openPage() }
 }
+
+/** Wait until a commit is sure to be later than the answers so far, as git records only its second. */
+const nextSecond = () => sleep(1010 - Date.now() % 1000)
 
 async function pending({ client }: Session['agent']): Promise<string> {
   const { contents: [first] } = await client.readResource(PENDING)
@@ -297,6 +301,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
       await page.next('thread')
     }
 
+    await nextSecond()
     git('commit', '-q', '-m', 'change a', 'a.ts')
     const { threads: [left], earlier } = await page.next('threads')
     const [commit] = earlier
@@ -327,6 +332,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     await page.next('thread')
     await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'Yes' })
     await page.next('thread')
+    await nextSecond()
     git('commit', '-q', '-a', '-m', 'change a')
     assert.deepEqual((await page.next('threads')).threads, [])
 

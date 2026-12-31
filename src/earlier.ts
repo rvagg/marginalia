@@ -1,6 +1,6 @@
 import { changeTo, compare, fileDiffs, moveRange, type FileDiff, type Hunk } from './code.js'
 import { CommandTimeout, run } from './commands.js'
-import { readNewVersion, type DiffResult } from './diff.js'
+import { diffCommit, readNewVersion, type DiffResult } from './diff.js'
 import { isWaiting, type Commit, type Thread } from './threads.js'
 import { fileLines, fileRows, findRows, newBlobId, type CommentTarget, type FileRow, type FileRows } from '../ui/expand.js'
 
@@ -19,21 +19,38 @@ export interface Place {
   messages: number
 }
 
-/** How a commit's version of a file differs from the two that a diff was between. */
-interface CommittedFile {
-  /** From the version that diff started from. */
-  sinceOld: Hunk[]
-  /** From the version with the changes. */
-  sinceEdited: Hunk[]
+/** What a commit did to a file. */
+interface FileChange {
+  was?: string
+  /** The ID of its blob, all zeros once it's deleted. */
+  now?: string
+  mode?: string
+  /** The other name of one that was renamed. */
+  from?: string
+  to?: string
 }
 
+type FileChanges = Map<string, FileChange>
+
 interface Listed {
-  /** The end of the second it was made in, which is all that git records, in ms. */
-  until: number
-  files: string[]
+  /** When it was made, in ms. Git records only the second, so this is the start of it. */
+  made: number
+  files: FileChanges
 }
 
 type LoggedCommit = Commit & Listed
+
+/** A commit that changed a file, and the name that the file has there. */
+interface Step extends FileChange {
+  commit: LoggedCommit
+  file: string
+}
+
+/** Some lines of a file's changes, or all of its changes when there are no lines. */
+interface Part {
+  change: FileDiff
+  lines?: FileRow[]
+}
 
 /**
  * Decide which threads to put away, and which to bring back, when the diff
@@ -50,112 +67,187 @@ type LoggedCommit = Commit & Listed
  */
 export async function placeThreads(projectDir: string, threads: Thread[], before: DiffResult, after: DiffResult): Promise<Place[]> {
   if (!threads.length) return []
-  const [left, joined, { files: committed, renames }] = await Promise.all([
+  // The commits that the new start's history has and the old one's hasn't, and the reverse.
+  const [added, undone] = await Promise.all([
     readLog(projectDir, after.from, before.from),
-    readLog(projectDir, before.from, after.from),
-    readChanges(projectDir, before.from, after.from)
+    readLog(projectDir, before.from, after.from)
   ])
-  const [changes, remaining] = [fileDiffs(before.diff), fileDiffs(after.diff)]
-  // A diff gives no blobs for a file whose content is the same, under another name or mode.
-  const tookFile = changes.some(({ from, to, part }) => committed.has(to) && committed.get(to)?.now === (newBlobId(part) ?? committed.get(from)?.was))
-  const isIn = (diff: FileDiff[], file: string | null) => file === null ? diff.length > 0 : changeTo(diff, file) !== undefined
-  const follow = (file: string | null) => file === null || isIn(remaining, file) ? file : renames.get(changeTo(changes, file)?.from ?? file) ?? file
-
-  const read = async (commit: string, path: string) => textOrNone(
-    run('git', ['cat-file', 'blob', `${commit}:${path}`], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES }).then(({ stdout }) => stdout))
-  const readNew = async ({ diff }: DiffResult, { part }: FileDiff) => {
-    const id = newBlobId(part)
-    return id ? textOrNone(readNewVersion(projectDir, diff, id)) : ''
-  }
-  const readFile = once(async (change: FileDiff) => {
-    const [was, edited] = await Promise.all([read(before.from, change.from), readNew(before, change)])
-    return {
-      rows: fileRows(change.part, fileLines(edited)),
-      in: once(async (commit: string): Promise<CommittedFile> => {
-        const now = await read(commit, change.to)
-        const [sinceOld, sinceEdited] = await Promise.all([compare(was, now), compare(edited, now)])
-        return { sinceOld, sinceEdited }
-      })
-    }
-  })
-  const readRemaining = once(async (change: FileDiff) => fileRows(change.part, fileLines(await readNew(after, change))))
-
-  /** Which of a file's commits, newest first, completed the changes that a thread is on, if they are all there. */
-  const findCommit = async (thread: Thread, change: FileDiff, commits: LoggedCommit[]): Promise<LoggedCommit | undefined> => {
-    if (!thread.anchor || !commits.length) return undefined
-    const file = await readFile(change)
-    if (!tookLines(thread, file.rows, await file.in(after.from))) return undefined
-    let found = commits[0]
-    for (const commit of commits) {
-      if (!tookLines(thread, file.rows, await file.in(commit.hash))) break
-      found = commit
-    }
-    return found
-  }
+  const changes = await Changes.read(projectDir, before, after.from, added)
+  const remaining = fileDiffs(after.diff)
+  const isLeft = (file: string | null) => file === null ? remaining.length > 0 : changeTo(remaining, file) !== undefined
 
   let stashes: Promise<Listed[]> | undefined
   const isStashed = async ({ file, messages }: Thread) => file !== null &&
     (await (stashes ??= readStashes(projectDir, Math.min(...threads.map(({ messages }) => messages[0]!.at)), after.from)))
-      .some(({ until, files }) => until > messages[0]!.at && files.includes(file))
+      .some(({ made, files }) => made + 1000 > messages[0]!.at && files.has(file))
 
-  /** Whether what a put-away thread is about is in the diff again, when its commit has left the history. */
-  const isBack = async (thread: Thread, file: string | null) => {
-    if (!isIn(remaining, file)) return false
-    if (!left.length) return true
-    // Other commits took its place, perhaps without some of its changes.
-    const change = file === null ? undefined : changeTo(remaining, file)
-    if (!(change ? [change] : remaining).some(({ from }) => committed.has(from))) return false
-    const rows = change && await readRemaining(change)
-    const lines = rows && findLines(thread, rows)
-    // With other lines around them, they can only be told by their text.
-    const texts = lines === null ? (thread.code ?? (thread.anchor as CommentTarget['anchor'] | undefined)?.text)?.split('\n') ?? [] : []
-    if (lines?.some(isChanged) || rows?.rows.some(row => isChanged(row) && texts.includes(row.text))) return true
-    const leftOut = change && !left.some(({ files }) => files.includes(change.from))
-    return leftOut || (!lines && !isIn(changes, file))
-  }
+  const readUndone = once(async (hash: string) => Changes.read(projectDir, await diffCommit(projectDir, hash, after.from), after.from, added))
 
-  /** The commit that a rebase, an amend or the user made in place of one. */
-  const findAgain = (commit: Commit, file: string | null, undone: boolean): LoggedCommit | undefined => {
-    const onFile = left.filter(({ files }) => file !== null && files.includes(file))
-    for (const commits of [onFile, left]) {
-      // An amend may change the subject, but keeps the time.
-      const again = findSame(commits, commit) ?? (undone ? commits.find(({ at }) => at === commit.at) : undefined)
-      if (again) return again
+  /** The commit that a put-away thread is under when its own has left the history, or its own if what it's about is in the diff again. */
+  const findAgain = async (thread: Thread, earlier: Commit, file: string | null): Promise<Thread['earlier']> => {
+    const back = { ...earlier, back: true as const }
+    const was = findSame(undone, earlier)
+    if (was && !added.length) return isLeft(file) ? back : earlier
+    // An amend may change the subject, but keeps the time.
+    const again = findSame(added, earlier) ?? (was && added.find(({ at }) => at === earlier.at))
+    if (!was && !again) return earlier
+
+    const { hash } = was ?? earlier
+    const lost = await readUndone(hash)
+    const parts = await lost.partsOf(thread, thread.file && nameIn(undone, changes.nameBefore(thread.file), hash))
+    let found: (LoggedCommit | undefined)[] = []
+    // First as of the likeliest, as a commit after it may have changed the same lines again.
+    for (const last of again ? [again, added[0]] : [added[0]]) {
+      found = await Promise.all(parts.map(part => lost.findCommit(part, last)))
+      if (found.every(Boolean)) break
     }
-    // The newest on its file, so that the thread is back once any of them is undone.
-    // Without a file to go by, only if nothing else changed, or it may be another branch.
-    return undone ? onFile[0] ?? (committed.size ? undefined : left[0]) : undefined
+    if (parts.some(({ change }, i) => !found[i] && isLeft(lost.nameOf(change)))) return back
+    const last = added.find(commit => found.includes(commit)) ?? again
+    return last ? nameOf(last) : earlier
   }
 
   const decide = async (thread: Thread, file: string | null): Promise<Thread['earlier']> => {
     const { earlier } = thread
     if (earlier) {
-      const same = left.find(({ hash }) => hash === earlier.hash)
+      const same = added.find(({ hash }) => hash === earlier.hash)
       if (same) return nameOf(same)
-      if (!earlier.back) {
-        const undone = findSame(joined, earlier)
-        if (undone && await isBack(thread, file)) return { ...earlier, back: true }
-        const again = findAgain(earlier, file, undone !== undefined)
-        return again ? nameOf(again) : earlier
-      }
+      if (!earlier.back) return findAgain(thread, earlier, file)
     }
-    if (!left.length || isWaiting(thread)) return earlier
-    const change = thread.file === null ? undefined : changeTo(changes, thread.file)
-    const commits = change ? left.filter(({ files }) => files.includes(change.to)) : []
-    const tookAll = tookFile && !isIn(remaining, file) && !await isStashed(thread)
+    if (!added.length || isWaiting(thread)) return earlier
+    const change = thread.file === null ? undefined : changeTo(changes.files, thread.file)
+    const commits = change ? changes.stepsOf(change).map(({ commit }) => commit) : []
+    const tookAll = changes.tookFile && !isLeft(file) && !await isStashed(thread)
     // A file committed whole, and once, needn't be read.
-    const took = change && !(tookAll && commits.length === 1) ? await findCommit(thread, change, commits) : undefined
-    const commit = took ?? commits[0] ?? left[0]!
-    return (took || tookAll) && thread.messages.at(-1)!.at < commit.until ? nameOf(commit) : earlier
+    const part = change && !(tookAll && commits.length === 1) ? await changes.partOf(thread, change) : undefined
+    const took = part?.lines && await changes.findCommit(part)
+    const commit = took ?? commits[0] ?? added[0]!
+    return (took || tookAll) && thread.messages.at(-1)!.at < commit.made ? nameOf(commit) : earlier
   }
   const places = await Promise.all(threads.map(async thread => {
     const { file: sent, earlier: was, messages: { length }, commit, keptAt } = thread
-    const file = follow(sent)
+    const file = sent !== null && !isLeft(sent) ? changes.follow(sent) : sent
     // A line of another version of the file is read by the name it had there.
     const place = { thread, messages: length, file: commit || keptAt ? sent : file, earlier: await decide(thread, file) }
     return place.earlier !== was || place.file !== sent ? [place] : []
   }))
   return places.flat()
+}
+
+/** The changes in a diff, and what later commits have of them. */
+class Changes {
+  readonly files: FileDiff[]
+  /** Whether some file was committed just as it was. */
+  readonly tookFile: boolean
+  #projectDir: string
+  #diff: DiffResult
+  /** What's different between the diff's start and the last of the commits. */
+  #committed: FileChanges
+  /** Newest first. */
+  #commits: LoggedCommit[]
+
+  private constructor(projectDir: string, diff: DiffResult, committed: FileChanges, commits: LoggedCommit[]) {
+    this.files = fileDiffs(diff.diff)
+    this.#projectDir = projectDir
+    this.#diff = diff
+    this.#committed = committed
+    this.#commits = commits
+    this.tookFile = this.files.some(change => {
+      const { now } = committed.get(this.nameOf(change)) ?? {}
+      // A diff gives no blobs for a file whose content is the same, under another name or mode.
+      return now !== undefined && now === (newBlobId(change.part) ?? committed.get(change.from)?.was)
+    })
+  }
+
+  static async read(projectDir: string, diff: DiffResult, to: string, commits: LoggedCommit[]): Promise<Changes> {
+    return new Changes(projectDir, diff, await readChanges(projectDir, diff.from, to), commits)
+  }
+
+  /** The name that a changed file has in the last commit. */
+  nameOf({ from, to }: FileDiff): string {
+    return this.#committed.get(from)?.to ?? (this.#committed.has(to) ? to : from)
+  }
+
+  /** The name that a file has where the diff starts. */
+  nameBefore(file: string): string {
+    return changeTo(this.files, file)?.from ?? file
+  }
+
+  /** The name that a file has in the last commit, or as it was if that didn't rename it. */
+  follow(file: string): string {
+    return this.#committed.get(this.nameBefore(file))?.to ?? file
+  }
+
+  /** The commits that changed a file, newest first. */
+  stepsOf = once((change: FileDiff): Step[] => {
+    let file = this.nameOf(change)
+    return this.#commits.flatMap(commit => {
+      const done = commit.files.get(file)
+      if (!done) return []
+      const step = { ...done, commit, file }
+      file = done.from ?? file
+      return [step]
+    })
+  })
+
+  /** The changes that a thread is on: its lines, or all in its file or in the diff. */
+  async partsOf(thread: Thread, file: string | null): Promise<Part[]> {
+    if (file === null) return this.files.map(change => ({ change }))
+    const change = changeTo(this.files, file)
+    return change ? [await this.partOf(thread, change)] : []
+  }
+
+  async partOf(thread: Thread, change: FileDiff): Promise<Part> {
+    const lines = thread.anchor ? findLines(thread, (await this.#read(change)).rows) : null
+    return lines?.some(isChanged) ? { change, lines } : { change }
+  }
+
+  /** The commit that completed some changes, if they are all there as of a later one or itself. */
+  async findCommit(part: Part, last = this.#commits[0]): Promise<LoggedCommit | undefined> {
+    let found: LoggedCommit | undefined
+    for (const step of this.stepsOf(part.change)) {
+      if (this.#commits.indexOf(step.commit) < this.#commits.indexOf(last!)) continue
+      if (!await this.#took(part, step)) break
+      found = step.commit
+    }
+    return found
+  }
+
+  async #took({ change, lines }: Part, step: Step): Promise<boolean> {
+    const { from, to, part } = change
+    const mode = /^new mode (\d+)$/m.exec(part)?.[1]
+    if (!lines && ((from !== to && step.file === from) || (mode && mode !== step.mode))) return false
+    // A renamed file whose old name wasn't removed still has its deleted lines there.
+    if (step.file !== from && !this.#committed.has(from) && !lines?.every(({ right }) => right !== null)) return false
+    const id = newBlobId(part)
+    if (id === null || id === step.now) return true
+    if (/^0+$/.test(step.now!)) return false
+    return tookLines(lines ?? (await this.#read(change)).rows.rows.filter(isChanged), await this.#compare(change)(step))
+  }
+
+  #read = once(async (change: FileDiff) => {
+    const id = newBlobId(change.part)
+    const [was, edited] = await Promise.all([
+      this.#readFile(this.#diff.from, change.from),
+      id ? textOrNone(readNewVersion(this.#projectDir, this.#diff.diff, id)) : ''
+    ])
+    return { was, edited, rows: fileRows(change.part, fileLines(edited)) }
+  })
+
+  /** How a commit's version of a file differs from the two that the diff is between. */
+  #compare = once((change: FileDiff) => once(async ({ commit, file }: Step): Promise<Committed> => {
+    const [{ was, edited }, now] = await Promise.all([this.#read(change), this.#readFile(commit.hash, file)])
+    const [sinceOld, sinceEdited] = await Promise.all([compare(was, now), compare(edited, now)])
+    return { sinceOld, sinceEdited }
+  }))
+
+  #readFile(commit: string, path: string): Promise<string> {
+    return textOrNone(run('git', ['cat-file', 'blob', `${commit}:${path}`], { cwd: this.#projectDir, maxBuffer: MAX_OUTPUT_BYTES }).then(({ stdout }) => stdout))
+  }
+}
+
+interface Committed {
+  sinceOld: Hunk[]
+  sinceEdited: Hunk[]
 }
 
 /** The rows that a thread's line or range is on, or null when any of them changed. */
@@ -168,9 +260,8 @@ function isChanged({ left, right }: FileRow): boolean {
   return left === null || right === null
 }
 
-/** Whether the lines that a thread is on were changes, and all of them have been committed. */
-function tookLines(thread: Thread, rows: FileRows, { sinceOld, sinceEdited }: CommittedFile): boolean {
-  const lines = findLines(thread, rows) ?? []
+/** Whether some lines were changes, and all of them have been committed. */
+function tookLines(lines: FileRow[], { sinceOld, sinceEdited }: Committed): boolean {
   return lines.some(isChanged) && lines.every(({ left, right }) => {
     if (right === null) return sinceOld.some(({ oldStart, oldCount }) => isWithin(left!, oldStart, oldCount))
     // Unchanged lines too: of several alike, git may take one of those for the line that's missing.
@@ -194,42 +285,53 @@ async function readLog(projectDir: string, of: string, notOf: string): Promise<L
 /** What was stashed since a time in ms, by the names that files had then and those they have in a commit. */
 async function readStashes(projectDir: string, since: number, commit: string): Promise<Listed[]> {
   const stashes = await readList(projectDir, ['stash', 'list', `--max-count=${MAX_STASHES}`], '%P')
-  return Promise.all(stashes.filter(({ until }) => until > since).map(async ({ fields: [parents = ''], until, files }) => {
+  return Promise.all(stashes.filter(({ made }) => made + 1000 > since).map(async ({ fields: [parents = ''], made, files }) => {
     // A stash keeps untracked files in a commit of their own, its third parent.
     const [from = '', , untracked] = parents.split(' ')
-    const [{ renames }, added] = await Promise.all([
+    const [committed, { stdout }] = await Promise.all([
       readChanges(projectDir, from, commit),
       untracked ? run('git', ['ls-tree', '-r', '-z', '--name-only', '--full-tree', untracked], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES }) : { stdout: '' }
     ])
-    return { until, files: [...files, ...files.map(file => renames.get(file) ?? file), ...added.stdout.split('\0')] }
+    const names = [...files.keys(), ...stdout.split('\0')].flatMap(file => [file, committed.get(file)?.to ?? file])
+    return { made, files: new Map(names.map(file => [file, {}])) }
   }))
 }
 
 /** Read commits from a git command that lists them, with the files each one changed. */
 async function readList(projectDir: string, command: string[], format: string, ...revisions: string[]): Promise<(Listed & { fields: string[] })[]> {
   const { stdout } = await run('git', [
-    ...command, '-z', '--name-only', '--no-renames', '--no-show-signature', `--format=%x01%ct%x09${format}`, ...revisions
+    ...command, '-z', '--raw', '-M', '--no-abbrev', '--no-show-signature', `--format=%x01%ct%x09${format}`, ...revisions
   ], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
   return stdout.split('\x01').slice(1).map(entry => {
-    const [head = '', ...files] = entry.split('\0')
+    const [head = ''] = entry.split('\0', 1)
     const [made, ...fields] = head.split('\t')
-    return { fields, until: (Number(made) + 1) * 1000, files: files.map(file => file.replace(/^\n/, '')) }
+    return { fields, made: Number(made) * 1000, files: parseChanges(entry.slice(head.length)) }
   })
 }
 
-/** The files that differ between two commits, with the ID of each one's blob in both, and the new names of any renamed. */
-async function readChanges(projectDir: string, from: string, to: string): Promise<{ files: Map<string, { was?: string, now?: string }>, renames: Map<string, string> }> {
+/** The files that differ between two commits. */
+async function readChanges(projectDir: string, from: string, to: string): Promise<FileChanges> {
   const { stdout } = await run('git', ['diff-tree', '-r', '-z', '-M', from, to], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
-  const [files, renames] = [new Map<string, { was?: string, now?: string }>(), new Map<string, string>()]
-  // `:mode mode blob blob status`, then the path, or for a rename the old path and the new.
-  for (const [, was, now, old, path = ''] of stdout.matchAll(/:\d+ \d+ (\w+) (\w+) (?:R\d+\0([^\0]+)|\w+)\0([^\0]+)\0/g)) {
-    files.set(path, old ? { now } : { was, now })
-    if (old) {
-      files.set(old, { was })
-      renames.set(old, path)
-    }
+  return parseChanges(stdout)
+}
+
+/** Read git's raw format: `:mode mode blob blob status`, then the path, or for a rename the old path and the new. */
+function parseChanges(raw: string): FileChanges {
+  const files: FileChanges = new Map()
+  for (const [, mode, was, now, from, path = ''] of raw.matchAll(/:\d+ (\d+) (\w+) (\w+) (?:R\d+\0([^\0]+)|\w+)\0([^\0]+)\0/g)) {
+    files.set(path, { was, now, mode, ...(from && { from }) })
+    if (from) files.set(from, { was, to: path })
   }
-  return { files, renames }
+  return files
+}
+
+/** The name that a file had in a commit, from the one it has in the newest of a list that goes back to it. */
+function nameIn(commits: LoggedCommit[], file: string, hash: string): string {
+  for (const commit of commits) {
+    if (commit.hash === hash) break
+    file = commit.files.get(file)?.from ?? file
+  }
+  return file
 }
 
 /** A commit in a list, by its hash or as a rebase made it anew. */
@@ -249,12 +351,11 @@ async function textOrNone(text: Promise<string>): Promise<string> {
   })
 }
 
-/** Read each file only once, however many threads it has. */
-function once<K, V>(read: (key: K) => Promise<V>): (key: K) => Promise<V> {
-  const results = new Map<K, Promise<V>>()
+/** Work something out only once for each key, however many threads need it. */
+function once<K, V>(read: (key: K) => V): (key: K) => V {
+  const results = new Map<K, V>()
   return key => {
-    const result = results.get(key) ?? read(key)
-    results.set(key, result)
-    return result
+    if (!results.has(key)) results.set(key, read(key))
+    return results.get(key)!
   }
 }

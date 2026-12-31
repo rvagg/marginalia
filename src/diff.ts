@@ -65,6 +65,18 @@ export async function getCurrentDiff(projectDir: string, base?: string, timeout 
   })
 }
 
+/** Diff what a commit has that another doesn't: all since their merge-base, or since the start if they share no history. */
+export async function diffCommit(projectDir: string, commit: string, other: string): Promise<DiffResult> {
+  // No page has to draw it, so it can be larger than the current diff.
+  const opts = { cwd: projectDir, maxBuffer: 64 * 1024 * 1024, timeout: DIFF_TIMEOUT_MS }
+  const from = await run('git', ['merge-base', commit, other], opts).then(({ stdout }) => stdout.trim(), (err: Error) => {
+    if (err instanceof CommandTimeout) throw err
+    return getEmptyTreeHash(opts)
+  })
+  const { stdout } = await run('git', ['diff', '--full-index', ...FORMAT_ARGS, from, commit], opts)
+  return { diff: stdout, from }
+}
+
 /**
  * The text of a file's new version, by the blob ID its `index` line in `diff`
  * names, so it is the content the diff was made from whatever has been edited
