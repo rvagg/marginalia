@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws'
 import { CommentMailbox } from './comments.js'
 import { getCurrentDiff, type DiffResult } from './diff.js'
 import { DrawingBoard } from './drawings.js'
-import { placeThreads, type Place } from './earlier.js'
+import { Shelf, type Placing } from './earlier.js'
 import { broadcast, type WebState } from './http.js'
 import { watchPickup, type Pickup } from './pickup.js'
 import { createDiffPoller, type DiffPoller, type PollStatus, type ReviewDiff } from './poller.js'
@@ -56,7 +56,8 @@ export class Review implements WebState {
   reviewer: string | null = null
   #poller: DiffPoller | undefined
   /** Where each diff puts the threads, kept apart from it because it goes to the page as it is. */
-  readonly #places = new WeakMap<ReviewDiff, Place[]>()
+  readonly #placings = new WeakMap<ReviewDiff, Placing>()
+  #shelf = new Shelf({ diff: '', from: '', at: 0 })
   #baseRequest = 0
 
   constructor({ projectDir, session, noteActivity }: ReviewOptions) {
@@ -79,6 +80,7 @@ export class Review implements WebState {
     this.base = base
     this.lastDiff = diff
     this.diffFrom = from
+    this.#shelf = new Shelf({ diff, from, at: Date.now() })
     this.reviewer = reviewer
     this.token = token
     this.title = title
@@ -159,19 +161,23 @@ export class Review implements WebState {
   }
 
   async #takeDiff(dir: string, base?: string): Promise<ReviewDiff> {
-    const last = { diff: this.lastDiff, from: this.diffFrom }
+    const at = Date.now()
     const taken = await getCurrentDiff(dir, base)
-    const [code, places] = await Promise.all([
+    const now = { ...taken, at }
+    if (taken.diff === this.lastDiff && taken.from === this.diffFrom) {
+      this.#shelf.confirm(now)
+      return taken
+    }
+    const [code, placing] = await Promise.all([
       // Drawings show code from the diff's files, so the page needs both from the same moment.
-      taken.diff === last.diff ? undefined : this.drawings.follow(dir),
-      taken.from === last.from ? [] : placeThreads(dir, this.threads.all(), last, taken).catch((err: Error) => {
-        // The diff matters more, and the threads can wait for the next commit.
+      taken.diff === this.lastDiff ? undefined : this.drawings.follow(dir),
+      this.#shelf.place(dir, this.threads.all(), now).catch((err: Error) => {
+        // The diff matters more, and the threads can wait until it next changes.
         process.stderr.write(`marginalia: can't tell which threads were committed: ${err.message}\n`)
-        return []
       })
     ])
     const result = { ...taken, ...(code && { code }) }
-    this.#places.set(result, places)
+    if (placing) this.#placings.set(result, placing)
     return result
   }
 
@@ -181,9 +187,7 @@ export class Review implements WebState {
     this.diffFrom = from
     this.drawings.update(code)
 
-    // One with a message since then is on show, whatever was committed.
-    const places = (this.#places.get(result) ?? []).filter(({ thread, messages }) => thread.messages.length === messages)
-    for (const { thread, file, earlier } of places) Object.assign(thread, { file, earlier })
-    if (places.length) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
+    const placing = this.#placings.get(result)
+    if (placing && this.#shelf.keep(placing)) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
   }
 }

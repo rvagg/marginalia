@@ -19,6 +19,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits. It also finds the lines for a thread the agent starts.
 - `src/threads.ts` keeps the review's threads and numbers them.
 - `src/earlier.ts` decides which threads a commit puts away, and which come back.
+- `src/step.ts` tells it, from one diff to the next, which changes are still in the diff and which were committed.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/commands.ts` runs git and every other command within a time limit, and cleans up after them.
@@ -81,15 +82,19 @@ Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only t
 
 ### Threads and commits
 
-A thread lasts as long as its code is in the diff. A commit puts it away, under Earlier at the foot of the Comments panel, in a list by commit. It's then out of the diff, the counts and the list. `placeThreads` in `src/earlier.ts` decides this whenever the diff starts from another commit:
+A thread lasts as long as its code is in the diff. A commit puts it away, under Earlier at the foot of the Comments panel, in a list by commit. It's then out of the diff, the counts and the list.
 
-- A thread on changed lines goes once the version the diff starts from has all of those changes: its added lines are there and new, and its deleted lines are gone. `git diff` between the versions settles that. The lines around a change can't, as a commit may take only some of a hunk. Of several commits, the thread goes under the one that completed its changes, so that undoing a later one leaves it there. Its file may have another name in each of them.
-- Any other goes when its file has left the diff and some file was committed just as it was. That includes a thread whose line was edited away, which follows its file. One without a file, such as a general comment or one on a tab, goes when nothing is left in the diff. A file that has left the diff may be stashed, which looks the same as undone, so a thread stays when its file is in a stash made since the thread began.
-- One waiting for the agent stays, and so does one the agent answered after the commit, which the reviewer may not have read. Git records only a commit's second, so an answer in that second counts as after. Whether it was resolved matters only in that a resolved thread isn't waiting.
+The diff decides which threads are on show, and git's history only which commit each is listed under. A thread is never put away while the diff has any of the changes it's about, and is back once the diff has one again. Don't work out from the history whether something was committed: there's always another way to amend, split, merge, stash or rename, and a mistake there would hide a comment. A mistake about the commit only puts it under another heading.
 
-Compare content, and don't take a new start for a commit. A pull, a rebase or another branch moves it too, perhaps while the changes are stashed. When in doubt a thread stays, as the next commit will take it.
+`Shelf` in `src/earlier.ts` applies this whenever the diff changes:
 
-A thread is back on show while the diff includes its commit, as after `git reset HEAD~` or with an older base, and a new message brings it back for good. When others take the place of one, as after an amend or a rebase, each of its threads moves to the one that has its changes, or is back on show if they were left out and are in the diff. That too is settled by content, with the undone commit's own diff in place of the page's: one made again with the same message and time may have only half of what it had.
+- A thread on changed lines is about those lines. Any other is about every change in its file, or in the whole diff if it has no file, as they were when it began and when last seen. That includes a thread whose line was edited away, which follows its file.
+- `git diff` between two versions of a file finds where each line went, so edits around a line, or others just like it, don't matter. A line is still in the diff if it's marked as changed there.
+- A thread goes only with a new commit, once that has its changes. It also goes if its file has left the diff, or nothing is left there, and some file was committed just as it was; otherwise the commits may be someone else's, as in a pull. Changes that were undone or stashed go this way, and threads on a stash come back with it.
+- One waiting for the agent stays. So does one the agent answered since the last diff, which the reviewer may not have read. Whether it was resolved matters only in that a resolved thread isn't waiting.
+- When git can't say, the thread stays or comes back, as the next commit will take it.
+
+So a thread is back after `git reset HEAD~`, or with an older base for as long as that's the base. A new message brings it back for good. A thread is listed under the newest commit to change its file since the last diff. After an amend or a rebase it moves to the commit that took the place of its own.
 
 The page gets put-away threads only as IDs by commit, in `init` and in the `threads` message that comes before a `diff`. It fetches a commit's threads from `GET /api/earlier/<hash>` when the reviewer opens it, so a long history costs nothing to load. A thread being replied to stays in the list until the reply is sent or cancelled.
 
