@@ -22,6 +22,14 @@ async function reviewing(session: Session) {
   return { report, page: await session.openPage() }
 }
 
+/** Have a.ts edited and put back, so that the page has a diff taken since the answers so far. */
+async function editAndUndo({ write }: Session, page: Awaited<ReturnType<Session['openPage']>>): Promise<void> {
+  for (const text of ['one\n2\nthree\nfour\n', 'one\n2\nthree\n']) {
+    await write('a.ts', text)
+    await page.next('diff')
+  }
+}
+
 async function pending({ client }: Session['agent']): Promise<string> {
   const { contents: [first] } = await client.readResource(PENDING)
   return first && 'text' in first ? first.text : ''
@@ -281,6 +289,60 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     const { threads: [thread] } = (await session.openPage()).init
     assert.deepEqual([thread.resolved, thread.anchor.line, said({ type: 'thread', thread })],
       [true, 2, ['user: Why?', 'assistant: Because.', 'user: I see.']])
+  })
+
+  test('a commit puts away the threads on what it took, and a message brings one back', async t => {
+    const session = await openSession(t)
+    const { agent, git, write } = session
+    await write('a.ts', 'one\n2\nthree\n')
+    await write('b.ts', 'b\n')
+    await session.start()
+    const page = await session.openPage()
+    for (const file of ['a.ts', 'b.ts']) {
+      await page.submit({ type: 'comment', file, line: 0, text: `Why ${file}?` })
+      const { thread } = await page.next('thread')
+      await agent.call('reply', { thread_id: thread.id, message_id: thread.id.slice(2), text: 'Because' })
+      await page.next('thread')
+    }
+
+    await editAndUndo(session, page)
+    git('commit', '-q', '-m', 'change a', 'a.ts')
+    const { threads: [left], earlier } = await page.next('threads')
+    const [commit] = earlier
+    assert.deepEqual([left.id, commit], ['t_2', { hash: git('rev-parse', 'HEAD'), subject: 'change a', at: commit.at, threads: ['t_1'] }])
+    // The threads come first, for the page to open the lines they're on as it draws the diff.
+    assert.doesNotMatch((await page.next('diff')).diff, /a\.ts/)
+    const { init } = await session.openPage()
+    assert.deepEqual([init.threads, init.earlier], [[left], earlier])
+    // From a page that hasn't heard yet.
+    page.send({ type: 'resolve', thread_id: 't_1', resolved: true })
+    const fetchEarlier = async () => (await (await session.get(`/api/earlier/${commit.hash}`)).json()).threads
+    assert.deepEqual((await fetchEarlier()).map(({ messages }: Message) => messages.map(({ text }: Message) => text)), [['Why a.ts?', 'Because']])
+
+    await page.submit({ type: 'thread_reply', thread_id: 't_1', text: 'Are you sure?' })
+    assert.equal((await page.next('thread')).thread.messages.length, 3)
+    assert.equal(page.count('thread'), 0)
+    assert.deepEqual(await fetchEarlier(), [])
+    assert.deepEqual((await session.openPage()).init.threads.map(({ id }: Message) => id), ['t_1', 't_2'])
+  })
+
+  test('a thread that was put away comes back whole when the agent says it is on to something', async t => {
+    const session = await openSession(t)
+    const { agent, git, write } = session
+    await write('a.ts', 'one\n2\nthree\n')
+    await session.start()
+    const page = await session.openPage()
+    await page.submit({ type: 'general', text: 'Is this right?' })
+    await page.next('thread')
+    await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'Yes' })
+    await page.next('thread')
+    await editAndUndo(session, page)
+    git('commit', '-q', '-a', '-m', 'change a')
+    assert.deepEqual((await page.next('threads')).threads, [])
+
+    await agent.call('reply', { thread_id: 't_1', message_id: '1', text: 'On second thoughts, checking', ephemeral: true })
+    assert.equal((await page.next('thread')).thread.messages.length, 2)
+    assert.equal((await page.next('reply')).thread_id, 't_1')
   })
 
   test('a comment sent again after a lost connection is taken once, and one that has no place is refused', async t => {

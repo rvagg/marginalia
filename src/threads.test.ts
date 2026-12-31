@@ -48,3 +48,20 @@ test('ThreadLog links a drawing once for each time the reviewer writes', () => {
   assert.equal(link('d_1', 7)?.messages.length, 6)
   assert.equal(log.addDrawing('t_9', { from: 'assistant', text: '', at: 8, drawing: { id: 'd_1', title: 'x' } }), undefined)
 })
+
+test('ThreadLog lists what was put away by commit, latest first, and a message puts it back', () => {
+  const log = new ThreadLog()
+  const [older, newer] = [{ hash: 'a1', subject: 'older', at: 1 }, { hash: 'b2', subject: 'newer', at: 2 }]
+  for (const earlier of [older, newer, older, undefined, { ...newer, back: true as const }]) {
+    log.open({ file: null }, { from: 'user', text: 'x', at: 1 }).earlier = earlier
+  }
+  assert.deepEqual(log.list().map(({ id }) => id), ['t_4', 't_5'])
+  assert.deepEqual(log.earlier(), [{ ...newer, threads: ['t_2'] }, { ...older, threads: ['t_1', 't_3'] }])
+  assert.deepEqual(log.putAwayWith('a1').map(({ id }) => id), ['t_1', 't_3'])
+
+  log.add('t_1', { from: 'assistant', text: 'y', at: 2 })
+  assert.equal(log.bringBack('t_2')?.id, 't_2')
+  assert.equal(log.bringBack('t_4'), undefined)
+  assert.deepEqual(log.list().map(({ id }) => id), ['t_1', 't_2', 't_4', 't_5'])
+  assert.deepEqual(log.earlier(), [{ ...older, threads: ['t_3'] }])
+})

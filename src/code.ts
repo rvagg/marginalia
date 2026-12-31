@@ -118,7 +118,8 @@ export async function followCode(projectDir: string, drawn: DrawingCode): Promis
     if (!source.live) continue
     const text = await readText(projectDir, source.file).catch(() => null)
     if (text === source.text) continue
-    const hunks = text === null ? null : await compare(source.text, text)
+    // Indenting code again leaves it where it is.
+    const hunks = text === null ? null : await compare(source.text, text, '--ignore-all-space')
     if (text === null) delete code.sources[name]
     else code.sources[name] = { ...source, text }
 
@@ -178,9 +179,7 @@ export async function anchorLines(projectDir: string, diff: string, lines: Lines
   const { line, side = 'right', start_line = line, start_side = side } = lines
   const path = projectPath(projectDir, lines.file)
   if (path === null) throw new Error(NOT_IN_PROJECT)
-  const changes = fileDiffs(diff)
-  const changed = changes.find(({ to }) => to === path) ?? changes.find(({ from }) => from === path)
-  const { from, to, part } = changed ?? { from: path, to: path, part: null }
+  const { from, to, part } = changeTo(fileDiffs(diff), path) ?? { from: path, to: path, part: null }
   const text = await readText(projectDir, to).catch((err: Error) => {
     // A file that was deleted, or emptied, still has its deleted lines.
     if (part && side === 'left') return ''
@@ -209,9 +208,20 @@ export async function anchorLines(projectDir: string, diff: string, lines: Lines
   }
 }
 
-/** Each file's part of a diff, with its paths before and after. */
-function fileDiffs(diff: string): Array<{ from: string, to: string, part: string }> {
+/** A file's part of a diff, with its paths before and after. */
+export interface FileDiff {
+  from: string
+  to: string
+  part: string
+}
+
+export function fileDiffs(diff: string): FileDiff[] {
   return diff ? diff.split(/^(?=diff --git )/m).map(part => ({ ...filePaths(part), part })) : []
+}
+
+/** What a diff changes in a file, given either of its paths. */
+function changeTo(changes: FileDiff[], path: string): FileDiff | undefined {
+  return changes.find(({ to }) => to === path) ?? changes.find(({ from }) => from === path)
 }
 
 /** Lines that differ between two texts: where each side's start, and how many there are. */
@@ -273,11 +283,11 @@ async function readText(projectDir: string, file: string, commit?: string): Prom
   return text
 }
 
-async function compare(before: string, after: string): Promise<Hunk[]> {
+/** Where two texts differ, with any more options for `git diff`. */
+export async function compare(before: string, after: string, ...options: string[]): Promise<Hunk[]> {
   return withTempDir(async (dir) => {
     await Promise.all([writeFile(join(dir, 'before'), before), writeFile(join(dir, 'after'), after)])
-    // Indenting code again leaves it where it is.
-    const args = ['diff', '--no-index', '--no-ext-diff', '--no-color', '--text', '--ignore-all-space', '--unified=0', '--inter-hunk-context=0', 'before', 'after']
+    const args = ['diff', '--no-index', '--no-ext-diff', '--no-color', '--text', '--unified=0', '--inter-hunk-context=0', ...options, 'before', 'after']
     const { stdout } = await run('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024 })
       // Exit code 1 only means that they differ.
       .catch((err: Error & { code?: unknown, stdout: string }) => { if (err.code === 1) return err; throw err })

@@ -18,6 +18,8 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/pickup.ts` tells the page which comments the agent shows no sign of having, and whether the reviewer has to ask it to look.
 - `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits. It also finds the lines for a thread the agent starts.
 - `src/threads.ts` keeps the review's threads and numbers them.
+- `src/earlier.ts` decides which threads a commit puts away, and which come back.
+- `src/step.ts` tells it, from one diff to the next, which changes are still in the diff and which were committed.
 - `src/drawings.ts` holds the review's drawings and matches each page's report to the version it drew.
 - `src/diff.ts` builds a complete working-tree diff through a temporary Git index.
 - `src/commands.ts` runs git and every other command within a time limit, and cleans up after them.
@@ -78,13 +80,32 @@ When operating through Marginalia:
 
 Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only the reviewer resolves it. On the page it opens hidden lines as any comment does, but it never scrolls, opens the panel or changes what's on show, as the agent may start several while the reviewer reads. If a drawing covers the diff, the Diff tab gets the dot that marks something unseen.
 
+### Threads and commits
+
+A thread lasts as long as its code is in the diff. A commit puts it away, under Earlier at the foot of the Comments panel, in a list by commit. It's then out of the diff, the counts and the list.
+
+The diff decides which threads are on show, and git's history only which commit each is listed under. A thread is never put away while the diff has any of the changes it's about, and is back once the diff has one again. Don't work out from the history whether something was committed: there's always another way to amend, split, merge, stash or rename, and a mistake there would hide a comment. A mistake about the commit only puts it under another heading.
+
+`Shelf` in `src/earlier.ts` applies this whenever the diff changes:
+
+- A thread on changed lines is about those lines. Any other is about every change in its file, or in the whole diff if it has no file, as they were when it began and when last seen. That includes a thread whose line was edited away, which follows its file.
+- A rename is an old name going and a new one coming, so a commit of only one of them leaves its threads on show. When a file moves, its threads follow it to the name git gives when it compares the working tree with the one before, whatever was committed, and even if another file has its old name. For that, `getCurrentDiff()` writes its temporary index as a tree, which nothing refers to, so git deletes it in time.
+- `git diff` between two versions of a file finds where each line went, so edits around a line, or others just like it, don't matter. A line is still in the diff if it's marked as changed there.
+- A thread goes only with a new commit, once that has its changes. It also goes if its file has left the diff, or nothing is left there, and some file was committed just as it was; otherwise the commits may be someone else's, as in a pull. Changes that were undone or stashed go this way, and threads on a stash come back with it.
+- One waiting for the agent stays. So does one the agent answered since the last diff, which the reviewer may not have read. Whether it was resolved matters only in that a resolved thread isn't waiting.
+- When git can't say, the thread stays or comes back, as the next commit will take it. If a command fails, threads stay where they are and are placed at the next look, even if the diff is the same.
+
+So a thread is back after `git reset HEAD~`, or with an older base for as long as that's the base. A new message brings it back for good. A thread is listed under the newest commit to change its file since the last diff. After an amend or a rebase it moves to the commit that took the place of its own.
+
+The page gets put-away threads only as IDs by commit, in `init` and in the `threads` message that comes before a `diff`. It fetches a commit's threads from `GET /api/earlier/<hash>` when the reviewer opens it, so a long history costs nothing to load. A thread being replied to stays in the list until the reply is sent or cancelled.
+
 ### Diff safety
 
 `getCurrentDiff()` stages tracked and untracked files into a per-call temporary index and diffs it against `HEAD`, or the empty tree in a repository without commits. With a base ref it diffs against the merge-base of that ref and `HEAD`, matching a GitHub pull request. The diff covers the whole repository and its paths start from the root, so a review started in a subfolder is a review of the root: comments, links and the code in drawings then name a file the same way. The user's real index must never change. Keep each call isolated so concurrent or slow polls cannot contend.
 
 The diff's format doesn't depend on the user's git config. It always has three lines of context, because `ui/expand.js` reads a shorter end as the end of the file, and it shows renames and git's `a/` and `b/` prefixes for `ui/file-paths.js`.
 
-The page knows a file by its new path, never by the label diff2html draws, which merges a rename's two paths. A comment on an old line is sent with the old path, where the agent can read that line. A thread keeps the path it was sent with, and the page finds it after a rename.
+The page knows a file by its new path, never by the label diff2html draws, which merges a rename's two paths. A comment on an old line is sent with the old path, where the agent can read that line. A thread keeps the path it was sent with, and the page finds it after a rename. Once the rename is committed, the diff has only the new path, so the thread takes that.
 
 ### Hidden lines
 
@@ -150,7 +171,7 @@ The reviewer's comments are headed with their GitHub username, as `gh` has it in
 
 `start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A restart keeps the running review until the new diff succeeds.
 
-Every wait has a limit, except a command waiting for comments. Run commands only through `run` in `src/commands.ts`, which `src/source.test.ts` checks too. It gives a command no input, and kills it and whatever it started after 10 seconds, or 2 minutes for each git command in a diff. On Windows it kills only the command itself. The failure is then a `CommandTimeout`. Code that takes a failure as an answer, such as no commits yet, must pass that one on. The server pings each page every 30 seconds and drops it after three without an answer: a computer that sleeps never closes its connection, which would keep the diff polling. A review that stops gives its connections a second to finish, then cuts them off, and the process exits within 5 seconds of its agent. An exit or a signal first kills running commands and removes temporary folders.
+Every wait has a limit, except a command waiting for comments. Run commands only through `run` in `src/commands.ts`, which `src/source.test.ts` checks too. It gives a command no input, and kills it and whatever it started after 10 seconds, or 2 minutes for each git command in a diff. On Windows it kills only the command itself. The failure is then a `CommandTimeout`. Code that takes a failure as an answer, such as no commits yet, must pass that one on. When there may be a command for each of many files, put them through a `newQueue`, which runs a few at a time. The server pings each page every 30 seconds and drops it after three without an answer: a computer that sleeps never closes its connection, which would keep the diff polling. A review that stops gives its connections a second to finish, then cuts them off, and the process exits within 5 seconds of its agent. An exit or a signal first kills running commands and removes temporary folders.
 
 `src/poller.ts` polls every 500ms, or at the first step (1, 2, 5, 10, 30s) of at least three times the last diff's duration, so a large repository isn't diffed nonstop. With no browser connected it checks every 500ms. A base change polls at once. The browser status shows a slower pace, and a failing diff as an alert.
 

@@ -28,15 +28,21 @@ export interface DiffResult {
   from: string
 }
 
+/** A diff, and the ID of a git tree with every file as it was then. Git may have deleted the tree since, or been unable to write it. */
+export interface WorkingDiff extends DiffResult {
+  tree?: string | undefined
+}
+
 /**
  * Diff the working tree, untracked files included, against a base commit.
  * Without `base` the diff starts at HEAD, or the empty tree before the first
  * commit. With `base` it starts at the merge-base of `base` and HEAD, as a
  * GitHub pull request does, so a commit on the current branch is used as is.
  * Rejects when `base` doesn't name a commit or shares no history with HEAD,
- * or when the diff exceeds MAX_DIFF_BYTES.
+ * or when the diff exceeds MAX_DIFF_BYTES. Given the `last` diff, its tree isn't
+ * written again when nothing has changed.
  */
-export async function getCurrentDiff(projectDir: string, base?: string, timeout = DIFF_TIMEOUT_MS): Promise<DiffResult> {
+export async function getCurrentDiff(projectDir: string, base?: string, last?: WorkingDiff, timeout = DIFF_TIMEOUT_MS): Promise<WorkingDiff> {
   const opts = { cwd: projectDir, maxBuffer: MAX_DIFF_BYTES, timeout }
   const from = base === undefined ? await defaultBase(opts) : await mergeBase(base, opts)
 
@@ -55,7 +61,13 @@ export async function getCurrentDiff(projectDir: string, base?: string, timeout 
     await run('git', ['-c', 'core.splitIndex=false', 'add', '--all'], tmpOpts)
     try {
       const { stdout } = await run('git', ['diff', '--cached', '--full-index', ...FORMAT_ARGS, from], tmpOpts)
-      return { diff: stdout, from }
+      if (last?.tree && last.diff === stdout && last.from === from) return { diff: stdout, from, tree: last.tree }
+      // Its objects are left for git to clean up, as are the blobs from staging the files.
+      const tree = await run('git', ['-c', 'core.splitIndex=false', 'write-tree', '--missing-ok'], tmpOpts).then(({ stdout }) => stdout.trim(), (err: Error) => {
+        if (err instanceof CommandTimeout) throw err
+        return undefined
+      })
+      return { diff: stdout, from, tree }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
         throw new Error(`the diff is larger than ${MAX_DIFF_BYTES / 1024 / 1024} MB; review against a closer base`)

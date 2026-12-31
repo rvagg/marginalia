@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import type { WebSocket } from 'ws'
 import { CommentMailbox } from './comments.js'
-import { getCurrentDiff, type DiffResult } from './diff.js'
+import { getCurrentDiff, type DiffResult, type WorkingDiff } from './diff.js'
 import { DrawingBoard } from './drawings.js'
+import { Shelf, type Placing } from './earlier.js'
 import { broadcast, type WebState } from './http.js'
 import { watchPickup, type Pickup } from './pickup.js'
 import { createDiffPoller, type DiffPoller, type PollStatus, type ReviewDiff } from './poller.js'
@@ -19,7 +20,7 @@ interface ReviewOptions {
 }
 
 /** What a review opens on. Without a title it keeps the one it had. */
-interface Opening extends DiffResult {
+interface Opening extends WorkingDiff {
   projectDir: string
   base: string | undefined
   reviewer: string | null
@@ -54,6 +55,11 @@ export class Review implements WebState {
   title = ''
   reviewer: string | null = null
   #poller: DiffPoller | undefined
+  /** Where each diff puts the threads, kept apart from it because it goes to the page as it is. */
+  readonly #placings = new WeakMap<ReviewDiff, Placing>()
+  /** What stopped the last placing, so that it's logged only once. */
+  #placingError: string | undefined
+  #shelf = new Shelf({ diff: '', from: '', at: 0 })
   #baseRequest = 0
 
   constructor({ projectDir, session, noteActivity }: ReviewOptions) {
@@ -66,7 +72,7 @@ export class Review implements WebState {
     }).setAsk
   }
 
-  open({ projectDir, base, diff, from, reviewer, token, title = this.title }: Opening): void {
+  open({ projectDir, base, diff, from, tree, reviewer, token, title = this.title }: Opening): void {
     this.mailbox.clear()
     this.threads.clear()
     this.drawings.clear()
@@ -76,6 +82,7 @@ export class Review implements WebState {
     this.base = base
     this.lastDiff = diff
     this.diffFrom = from
+    this.#shelf = new Shelf({ diff, from, tree, at: Date.now() })
     this.reviewer = reviewer
     this.token = token
     this.title = title
@@ -90,6 +97,7 @@ export class Review implements WebState {
       getBase: () => this.base,
       getCurrentDiff: (dir, base) => this.#takeDiff(dir, base),
       getLastDiff: () => ({ diff: this.lastDiff, from: this.diffFrom }),
+      hasMore: result => this.#placings.has(result),
       setLastDiff: result => {
         this.#keepDiff(result)
         this.noteActivity()
@@ -155,16 +163,32 @@ export class Review implements WebState {
     return `The diff compares the files in ${this.projectDir}, new ones included, with commit ${this.diffFrom.slice(0, 12)}, ${this.base ? `the merge-base of HEAD and ${this.base}` : 'the last commit'}.`
   }
 
-  // Drawings show code from the diff's files, so the page needs both from the same moment.
   async #takeDiff(dir: string, base?: string): Promise<ReviewDiff> {
-    const result = await getCurrentDiff(dir, base)
-    if (result.diff === this.lastDiff) return result
-    return { ...result, code: await this.drawings.follow(dir) }
+    const at = Date.now()
+    const { diff, from, tree } = await getCurrentDiff(dir, base, this.#shelf.last)
+    const now = { diff, from, tree, at }
+    if (diff === this.lastDiff && from === this.diffFrom && this.#shelf.confirm(now)) return { diff, from }
+    // Drawings show code from the diff's files, so the page needs both from the same moment.
+    const code = diff === this.lastDiff ? undefined : await this.drawings.follow(dir)
+    // Last, so that no other diff is kept between this and its own.
+    const placing = await this.#shelf.place(dir, this.threads.all(), now).catch((err: Error) => {
+      // The diff matters more, and the threads can wait for the next look.
+      if (err.message !== this.#placingError) process.stderr.write(`marginalia: can't tell which threads were committed: ${err.message}\n`)
+      this.#placingError = err.message
+    })
+    if (placing) this.#placingError = undefined
+    const result = { diff, from, ...(code && { code }) }
+    if (placing) this.#placings.set(result, placing)
+    return result
   }
 
-  #keepDiff({ diff, from, code = {} }: ReviewDiff): void {
+  #keepDiff(result: ReviewDiff): void {
+    const { diff, from, code = {} } = result
     this.lastDiff = diff
     this.diffFrom = from
     this.drawings.update(code)
+
+    const placing = this.#placings.get(result)
+    if (placing && this.#shelf.keep(placing, this.threads.all())) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
   }
 }

@@ -116,11 +116,11 @@ async function startReview(opts: StartOptions): Promise<string> {
   // A running review stays up until the new one's diff succeeds.
   const diffStartedAt = Date.now()
   const reviewer = findReviewer(dir)
-  const { diff, from } = await getCurrentDiff(dir, base)
+  const taken = await getCurrentDiff(dir, base)
   const diffSeconds = (Date.now() - diffStartedAt) / 1000
   const projectDir = await repositoryRoot(dir)
   const opening = {
-    projectDir, base, diff, from, title: opts.title,
+    ...taken, projectDir, base, title: opts.title,
     reviewer: await reviewer,
     token: FIXED_TOKEN ?? randomBytes(18).toString('base64url')
   }

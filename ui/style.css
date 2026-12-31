@@ -328,8 +328,30 @@ body { display: flex; flex-direction: column; }
 .mg-panel-summary:empty { display: none; }
 #comments-list { display: flex; flex-direction: column; gap: 12px; padding: 0 16px 16px; }
 .mg-panel-summary:empty + #comments-list > .comment-input-row:first-child { margin-top: 12px; }
-#comments-list .mg-thread { margin: 0; max-width: none; }
+#comments-list .mg-thread, .mg-earlier-threads .mg-thread { margin: 0; max-width: none; }
 .mg-panel-empty { padding: 24px; text-align: center; color: var(--mg-text-muted); }
+
+/* Threads whose code was committed, folded away at the foot of the panel. */
+.mg-fold > summary {
+  display: flex; align-items: center; gap: 4px;
+  min-height: 36px; padding: 0 16px 0 8px;
+  font-size: 12px; color: var(--mg-text-muted);
+  list-style: none; cursor: pointer;
+}
+.mg-fold > summary::-webkit-details-marker { display: none; }
+.mg-fold > summary:hover { color: var(--mg-text); }
+.mg-fold > summary svg { flex: none; transition: transform 0.1s; }
+.mg-fold:not([open]) > summary svg { transform: rotate(-90deg); }
+.mg-fold .mg-counter { margin-left: auto; }
+#earlier { margin-top: auto; border-top: 1px solid var(--mg-border); background: var(--mg-bg); }
+#earlier:not([open]) { position: sticky; bottom: 0; }
+#earlier.hidden { display: none; }
+#earlier > summary { font-size: 14px; font-weight: 500; }
+#earlier-commits { padding-bottom: 8px; }
+#earlier-commits .mg-fold > summary { padding-left: 16px; }
+.mg-commit-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mg-text); }
+.mg-commit-hash { flex: none; margin-left: 4px; font-family: var(--mg-mono); }
+.mg-earlier-threads { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 12px; }
 
 /* --- Popovers --- */
 
