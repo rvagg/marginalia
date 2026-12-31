@@ -79,8 +79,8 @@ export class Step {
   follow(file: string): string {
     const now = this.#now.find(file)
     if (now && !(now.from === now.to && marksOf(now).includes(`-${file}`))) return file
-    const name = this.#before.find(file)?.to ?? file
-    return this.#working.get(name)?.to ?? this.#committed.get(file)?.to ?? name
+    const { from, to } = this.#before.find(file) ?? { from: file, to: file }
+    return this.#working.get(to)?.to ?? this.#committed.get(from)?.to ?? to
   }
 
   /** Changes in an earlier diff, under the names their files have now. */
@@ -162,9 +162,9 @@ export class Step {
     if (!lines && marks.length) return true
     const shared = lines ? lines.filter(isChanged).map(textOf).filter(isThere) : both
     if (!shared.length) return false
-    // While the old version has as many copies of a line as it did, none was committed, so it's the same change wherever it has moved to.
-    const [before, after] = await Promise.all([this.#oldLines(change.part), this.#oldLines(now.part)])
-    if (shared.some(line => isTelling(line) && before.get(line.slice(1)) === after.get(line.slice(1)))) return true
+    // A line that the old version doesn't have was added, and is the same change wherever it has moved to.
+    const old = await this.#oldLines(now.part)
+    if (shared.some(line => isTelling(line) && !old.has(line.slice(1)))) return true
     const [was, is] = [blobsOf(change.part), blobsOf(now.part)]
     if (!was || !is) return false
     const [older, newer] = await Promise.all([this.#compare(was[0], is[0]), this.#compare(was[1], is[1])])
@@ -218,12 +218,8 @@ export class Step {
 
   #changesOf = once(async (part: string): Promise<FileRow[]> => (await this.#rowsOf(part)).rows.filter(isChanged))
 
-  /** How many times a file's old version has each of its lines. */
-  #oldLines = once(async (part: string): Promise<Map<string, number>> => {
-    const counts = new Map<string, number>()
-    for (const text of (await this.#rowsOf(part)).left.values()) counts.set(text, (counts.get(text) ?? 0) + 1)
-    return counts
-  })
+  /** The lines of a file's old version. */
+  #oldLines = once(async (part: string): Promise<Set<string>> => new Set((await this.#rowsOf(part)).left.values()))
 }
 
 /** A diff's changes by file. */
