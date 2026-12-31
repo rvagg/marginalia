@@ -77,10 +77,14 @@ export class Step {
 
   /** A file's name now. One that the diff renames is known by its old name as well. */
   follow(file: string): string {
-    const now = this.#now.find(file)
-    if (now && !(now.from === now.to && marksOf(now).includes(`-${file}`))) return file
     const { from, to } = this.#before.find(file) ?? { from: file, to: file }
-    return this.#working.get(to)?.to ?? this.#committed.get(from)?.to ?? to
+    const moved = this.#working.get(to)?.to
+    const committed = this.#committed.get(from)?.to
+    const now = this.#now.find(file)
+    // When it has moved, a file with its name is another.
+    const isTaken = moved !== undefined || (file === from && committed !== undefined)
+    if (now && (now.to !== file || !(isTaken || marksOf(now).includes(`-${file}`)))) return file
+    return moved ?? committed ?? to
   }
 
   /** Changes in an earlier diff, under the names their files have now. */
@@ -342,14 +346,14 @@ async function readLost(projectDir: string, commits: string[], history: string):
   return new Set(stdout.split('\n'))
 }
 
-/** The files that differ between two commits or trees. */
+/** The files that differ between two commits or trees. With -B, one whose content moved is a rename though another file took its name. */
 async function readChanges(projectDir: string, from: string, to: string): Promise<Map<string, FileChange>> {
-  const { stdout } = await run('git', ['diff-tree', '-r', '-z', '-M', from, to], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
+  const { stdout } = await run('git', ['diff-tree', '-r', '-z', '-B', '-M', from, to], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
   const files = new Map<string, FileChange>()
-  // `:mode mode blob blob status`, then the path, or for a rename the old path and the new.
-  for (const [, was, now, old, path = ''] of stdout.matchAll(/:\d+ \d+ (\w+) (\w+) (?:R\d+\0([^\0]+)|\w+)\0([^\0]+)\0/g)) {
-    files.set(path, old ? { now } : { was, now })
-    if (old) files.set(old, { was, to: path })
+  // `:mode mode blob blob status`, then the path, or for a rename the old path and the new. It's a copy when the old path is another file now.
+  for (const [, was, now, old, path = ''] of stdout.matchAll(/:\d+ \d+ (\w+) (\w+) (?:[RC]\d+\0([^\0]+)|\w+)\0([^\0]+)\0/g)) {
+    files.set(path, { ...files.get(path), ...(old ? { now } : { was, now }) })
+    if (old) files.set(old, { ...files.get(old), was, to: path })
   }
   return files
 }

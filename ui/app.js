@@ -1849,6 +1849,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     thread.resolved = record.resolved
     thread.count = record.messages.length
     threads[record.id] = thread
+    if (!quiet) for (const commit of earlier) commit.threads = commit.threads.filter((id) => id !== thread.id)
     // One the agent starts on code waits to be found, and leaves what the reviewer is reading in place.
     const waits = !local && !returned && !quiet && Boolean(thread.file) && record.messages[0].from === 'assistant'
     const view = waits ? captureView() : null
@@ -1858,7 +1859,6 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     if (view) restoreView(view)
     if (waits && diffIndex.has(shownPath(thread.file)) && !isInTab(thread)) drawings.markDiff()
     if (quiet) return
-    for (const commit of earlier) commit.threads = commit.threads.filter((id) => id !== thread.id)
     renderPanel()
     renderEarlier()
     if (agentReplied || (!local && !waits && (!thread.file || drawings.shown())) || (grew && thread.drawing)) reveal(thread)
@@ -1870,7 +1870,9 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
     earlier = commits
     const ids = new Set(records.map(r => r.id))
     for (const thread of Object.values(threads)) {
-      if (!ids.has(thread.id) && !(thread.reply && isPutAway(thread))) dropThread(thread)
+      if (ids.has(thread.id)) continue
+      if (thread.reply && isPutAway(thread)) renderThread(thread)
+      else dropThread(thread)
     }
     for (const record of records) applyThread(record, { quiet: true })
     renderPanel()
@@ -2120,7 +2122,7 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
           ? `<div class="mg-thread-unseen">${ICON_CLOCK}<span>The agent hasn't picked this up yet. If it isn't busy, ask it to check marginalia.</span></div>` : '') +
         '<div class="mg-thread-reply"></div>' +
       '</div>' +
-      (view === 'earlier' ? ''
+      (view === 'earlier' || isPutAway(thread) ? ''
         : `<div class="mg-thread-footer"><button type="button" class="mg-btn" data-action="resolve">${thread.resolved ? 'Unresolve conversation' : 'Resolve conversation'}</button></div>`)
 
     const rerender = () => {

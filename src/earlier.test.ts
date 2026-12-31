@@ -1689,6 +1689,62 @@ test('a thread on a line that repeats another stays away when the other is repla
   assert.deepEqual((await look()).shown, [])
 })
 
+for (const [what, word] of [['small', 'line'], ['large', 'a line that is long enough for git, with the number']] as const) {
+  for (const isCommitted of what === 'small' ? [true] : [true, false]) {
+    test(`threads follow a ${what} file whose rename is ${isCommitted ? 'committed' : 'yet to be committed'} when another takes its old name`, async t => {
+      const { review, discuss, find, look, write, commit } = await newReview(t)
+      await write('a.ts', file('top', 'end', word))
+      commit('start with a')
+      await write('a.ts', file('TOP', 'end', word))
+      await look()
+      await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
+      await rename(join(review.projectDir, 'a.ts'), join(review.projectDir, 'a-main.ts'))
+      if (isCommitted) {
+        await write('a-main.ts', file('top', 'end', word))
+        commit('rename a')
+        await write('a-main.ts', file('TOP', 'end', word))
+      }
+      await write('a.ts', "export * from './a-main.js'\n")
+      assert.deepEqual((await look()).shown, ['line', 'file'])
+      assert.deepEqual([find('line').file, find('file').file], ['a-main.ts', 'a-main.ts'])
+      commit('add another a', 'a.ts')
+      assert.deepEqual((await look()).shown, ['line', 'file'])
+      commit('finish the rename')
+      assert.deepEqual((await look()).shown, [])
+    })
+  }
+}
+
+test('threads known by the old name of a rename take the new one when that is committed first', async t => {
+  const { review, discuss, find, look, write, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
+  await rename(join(review.projectDir, 'a.ts'), join(review.projectDir, 'c.ts'))
+  await look()
+  await write('c.ts', file())
+  commit('add c', 'c.ts')
+  await write('c.ts', file('TOP'))
+  assert.deepEqual((await look()).shown, ['line', 'file'])
+  assert.deepEqual([find('line').file, find('file').file], ['c.ts', 'c.ts'])
+  commit('remove a', 'a.ts')
+  assert.deepEqual((await look()).shown, ['line', 'file'])
+  commit('change c')
+  assert.deepEqual((await look()).shown, [])
+})
+
+test('threads stay with a file that is still there when a copy of it is committed under another name', async t => {
+  const { review, discuss, find, look, write, commit } = await newReview(t)
+  await rename(join(review.projectDir, 'a.ts'), join(review.projectDir, 'c.ts'))
+  await write('c.ts', file('TOP'))
+  await look()
+  await discuss({ line: { file: 'c.ts', line: 1 }, file: 'c.ts' })
+  await write('d.ts', file())
+  commit('rename a to d', 'a.ts', 'd.ts')
+  assert.deepEqual((await look()).shown, ['line', 'file'])
+  assert.deepEqual([find('line').file, find('file').file], ['c.ts', 'c.ts'])
+})
+
 test('threads come back with a file that was renamed twice and deleted, when it is restored under the name they were on', async t => {
   const { review, discuss, look, write, git, commit } = await newReview(t)
   git('mv', 'a.ts', 'c.ts')
