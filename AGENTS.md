@@ -89,10 +89,11 @@ The diff decides which threads are on show, and git's history only which commit 
 `Shelf` in `src/earlier.ts` applies this whenever the diff changes:
 
 - A thread on changed lines is about those lines. Any other is about every change in its file, or in the whole diff if it has no file, as they were when it began and when last seen. That includes a thread whose line was edited away, which follows its file.
+- A rename is an old name going and a new one coming, so a commit of only one of them leaves its threads on show. When a file is gone, its threads follow it to the name git gives when it compares the working tree with the one before, whatever was committed. For that, `getCurrentDiff()` writes its temporary index as a tree, which nothing refers to, so git deletes it in time.
 - `git diff` between two versions of a file finds where each line went, so edits around a line, or others just like it, don't matter. A line is still in the diff if it's marked as changed there.
 - A thread goes only with a new commit, once that has its changes. It also goes if its file has left the diff, or nothing is left there, and some file was committed just as it was; otherwise the commits may be someone else's, as in a pull. Changes that were undone or stashed go this way, and threads on a stash come back with it.
 - One waiting for the agent stays. So does one the agent answered since the last diff, which the reviewer may not have read. Whether it was resolved matters only in that a resolved thread isn't waiting.
-- When git can't say, the thread stays or comes back, as the next commit will take it.
+- When git can't say, the thread stays or comes back, as the next commit will take it. If a command fails, threads stay where they are and are placed at the next look, even if the diff is the same.
 
 So a thread is back after `git reset HEAD~`, or with an older base for as long as that's the base. A new message brings it back for good. A thread is listed under the newest commit to change its file since the last diff. After an amend or a rebase it moves to the commit that took the place of its own.
 

@@ -28,6 +28,8 @@ export interface DiffPollerOptions {
   getBase: () => string | undefined
   getCurrentDiff: (projectDir: string, base?: string) => Promise<ReviewDiff>
   getLastDiff: () => DiffResult
+  /** Whether a result has something to set though its diff is the last one. */
+  hasMore?: (result: ReviewDiff) => boolean
   setLastDiff: (result: ReviewDiff) => void
   hasClients: () => boolean
   broadcast: (msg: Record<string, unknown>) => void
@@ -99,7 +101,7 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
       if (!stopped && base === opts.getBase()) {
         const last = opts.getLastDiff()
         // HEAD can move without changing the diff, only where it starts.
-        if (result.diff !== last.diff || result.from !== last.from) {
+        if (result.diff !== last.diff || result.from !== last.from || opts.hasMore?.(result)) {
           opts.setLastDiff(result)
           opts.broadcast({ type: 'diff', ...result, base: base ?? null })
         }

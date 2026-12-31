@@ -2432,6 +2432,14 @@ import { markCommenting, pickLines, rowsBetween } from './pick-lines.js'
 
   // Back to the list to be answered. The server brings it back for good once the reply is sent.
   function replyToEarlier(thread) {
+    // Its card is only a copy, and stays there until the list is loaded again.
+    const shown = threads[thread.id]
+    if (shown) {
+      shown.reply ??= { text: '', view: 'panel' }
+      renderThread(shown)
+      renderPanel()
+      return revealInPanel(shown)
+    }
     Object.assign(thread, { el: null, count: thread.messages.length, reply: { text: '', view: 'panel' }, panelCollapsed: false })
     threads[thread.id] = thread
     placeThread(thread)

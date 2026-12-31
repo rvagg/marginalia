@@ -229,13 +229,35 @@ test('getCurrentDiff shows three lines of context whatever git is configured to'
   })
 })
 
+test('a diff comes with a tree of every file, which is written again only once something changes', async () => {
+  await withRepo(async (dir) => {
+    const git = async (...args: string[]) => (await execFile('git', args, { cwd: dir })).stdout
+    await writeFile(join(dir, 'kept.txt'), 'one\n')
+    await writeFile(join(dir, 'moved.txt'), 'two\n')
+    await git('add', '.')
+    await git('commit', '-m', 'initial')
+    await rename(join(dir, 'moved.txt'), join(dir, 'new.txt'))
+
+    const first = await getCurrentDiff(dir)
+    assert.equal(await git('ls-tree', '-r', '--name-only', first.tree!), 'kept.txt\nnew.txt\n')
+    assert.equal(await git('diff', '--cached', '--name-only'), '')
+
+    await git('prune', '--expire=now')
+    assert.deepEqual(await getCurrentDiff(dir, undefined, first), first)
+    await assert.rejects(git('cat-file', '-e', first.tree!))
+    await writeFile(join(dir, 'new.txt'), 'three\n')
+    const { tree } = await getCurrentDiff(dir, undefined, first)
+    assert.equal(await git('show', `${tree}:new.txt`), 'three\n')
+  })
+})
+
 test('a filter that never ends fails the diff, and the next one works', { skip: process.platform === 'win32' }, async t => {
   t.after(cleanUp)
   await withRepo(async (dir) => {
     await writeFile(join(dir, '.gitattributes'), '*.txt filter=slow\n')
     await writeFile(join(dir, 'a.txt'), 'one\n')
     await execFile('git', ['config', 'filter.slow.clean', 'sleep 300'], { cwd: dir })
-    await assert.rejects(getCurrentDiff(dir, undefined, 1000), CommandTimeout)
+    await assert.rejects(getCurrentDiff(dir, undefined, undefined, 1000), CommandTimeout)
     await execFile('git', ['config', 'filter.slow.clean', 'cat'], { cwd: dir })
     assert.match((await getCurrentDiff(dir)).diff, /^\+one$/m)
   })
@@ -245,8 +267,8 @@ test('a git too slow to name the base is not taken for a repository without one'
   await withRepo(async (dir) => {
     const git = useHangingGit(t, await mkdtemp(join(dir, 'git-')))
     git.hangOn('rev-parse HEAD')
-    await assert.rejects(getCurrentDiff(dir, undefined, 300), CommandTimeout)
+    await assert.rejects(getCurrentDiff(dir, undefined, undefined, 300), CommandTimeout)
     git.hangOn('rev-parse --verify')
-    await assert.rejects(getCurrentDiff(dir, 'main', 300), CommandTimeout)
+    await assert.rejects(getCurrentDiff(dir, 'main', undefined, 300), CommandTimeout)
   })
 })

@@ -1,6 +1,6 @@
-import { changeTo, compare, fileDiffs, moveRange, type FileDiff, type Hunk } from './code.js'
+import { compare, fileDiffs, moveRange, type FileDiff, type Hunk } from './code.js'
 import { CommandTimeout, newQueue, run } from './commands.js'
-import type { DiffResult } from './diff.js'
+import type { DiffResult, WorkingDiff } from './diff.js'
 import type { Commit, Thread } from './threads.js'
 import { fileLines, fileRows, findRows, type CommentTarget, type FileRow, type FileRows } from '../ui/expand.js'
 
@@ -28,11 +28,14 @@ interface FileChange {
   to?: string
 }
 
-/** How the commit that a diff starts from differs from the one before. */
+/** What happened from one diff to the next, other than what the diffs show. */
 interface History {
   /** The commits that are new, newest first. */
   added: LoggedCommit[]
+  /** What the commits changed. */
   files: Map<string, FileChange>
+  /** What changed in the working tree, committed or not. */
+  working: Map<string, FileChange>
   /** The commits that threads were put away with, or are listed under, and that are gone. */
   lost: Set<string>
 }
@@ -46,33 +49,38 @@ export class Step {
   readonly #projectDir: string
   /** Whether the diff starts from another commit. */
   readonly #moved: boolean
-  readonly #before: Change[]
-  readonly #now: Change[]
+  readonly #before: Changes
+  readonly #now: Changes
   readonly #committed: Map<string, FileChange>
+  readonly #working: Map<string, FileChange>
   readonly #queue = newQueue(MAX_COMMANDS)
 
-  constructor(projectDir: string, before: DiffResult, after: DiffResult, { added, lost, files }: History) {
+  constructor(projectDir: string, before: DiffResult, after: DiffResult, { added, lost, files, working }: History) {
     this.#projectDir = projectDir
     this.#moved = before.from !== after.from
-    this.#before = splitDiff(before)
-    this.#now = splitDiff(after)
+    this.#before = new Changes(before)
+    this.#now = new Changes(after)
     this.#committed = files
+    this.#working = working
     this.start = after.from
     this.added = added
     this.lost = lost
   }
 
   changesBefore(file: string | null): Change[] {
-    return changesOf(this.#before, file)
+    return this.#before.of(file)
   }
 
   changesNow(file: string | null): Change[] {
-    return changesOf(this.#now, file)
+    return this.#now.of(file)
   }
 
-  /** A file's name now: a rename that's committed is no longer in the diff. */
+  /** A file's name now. One that the diff renames is known by its old name as well. */
   follow(file: string): string {
-    return this.#committed.get(file)?.to ?? file
+    const now = this.#now.find(file)
+    if (now && !(now.from === now.to && marksOf(now).includes(`-${file}`))) return file
+    const name = this.#before.find(file)?.to ?? file
+    return this.#working.get(name)?.to ?? this.#committed.get(file)?.to ?? name
   }
 
   /** Changes in an earlier diff, under the names their files have now. */
@@ -82,7 +90,7 @@ export class Step {
 
   /** Whether some file was committed just as it was. Otherwise the commits may be someone else's, as in a pull. */
   get tookFile(): boolean {
-    return this.#before.some(({ from, to, part }) => {
+    return this.#before.all.some(({ from, to, part }) => {
       const now = this.#committed.get(this.follow(to))?.now
       // A diff gives no blobs for a file whose content is the same, under another name or mode.
       return now !== undefined && now === (blobsOf(part)?.[1] ?? this.#committed.get(from)?.was)
@@ -113,7 +121,7 @@ export class Step {
   async isPending(thread: Thread, changes: Change[]): Promise<boolean> {
     for (const change of changes) {
       // All or part of it may be under a name that the file had before.
-      for (const now of new Set([change.file, change.to, change.from].map(this.#changeTo))) {
+      for (const now of new Set([change.file, change.to, change.from].map(file => this.#now.find(file)))) {
         if (now && await this.#shares(thread, change, now)) return true
       }
     }
@@ -140,8 +148,11 @@ export class Step {
   /** Whether two diffs of a file have a change in common that a thread is about. */
   async #shares(thread: Thread, change: Change, now: Change): Promise<boolean> {
     const changedLines = [...this.#linesIn(change.part)]
-    const both = changedLines.filter(line => this.#linesIn(now.part).has(line))
-    const marks = marksOf(now.part).filter(mark => marksOf(change.part).includes(mark))
+    const isThere = (line: string) => this.#linesIn(now.part).has(line)
+    const both = changedLines.filter(isThere)
+    // The file may have another name since.
+    const had = marksOf(change).map(mark => mark === `+${change.to}` ? `+${change.file}` : mark)
+    const marks = marksOf(now).filter(mark => had.includes(mark))
     if (!marks.length && !both.length) return false
     // Comparing the files with each edit would cost too much when all they share is a bracket or an empty line, as most do.
     const isLikely = this.#moved || marks.length || both.some(line => isTelling(line) || textsOf(thread).includes(line.slice(1)))
@@ -149,6 +160,11 @@ export class Step {
 
     const lines = await this.linesOf(thread, change)
     if (!lines && marks.length) return true
+    const shared = lines ? lines.filter(isChanged).map(textOf).filter(isThere) : both
+    if (!shared.length) return false
+    // While the old version has as many copies of a line as it did, none was committed, so it's the same change wherever it has moved to.
+    const [before, after] = await Promise.all([this.#oldLines(change.part), this.#oldLines(now.part)])
+    if (shared.some(line => isTelling(line) && before.get(line.slice(1)) === after.get(line.slice(1)))) return true
     const [was, is] = [blobsOf(change.part), blobsOf(now.part)]
     if (!was || !is) return false
     const [older, newer] = await Promise.all([this.#compare(was[0], is[0]), this.#compare(was[1], is[1])])
@@ -161,20 +177,18 @@ export class Step {
 
   /** Whether the commit that the diff starts from has a file's new name and mode. */
   async #hasNameAndMode({ file, from, to, part }: Change): Promise<boolean> {
-    const [now, old] = await Promise.all([this.#lookUp(this.#changeTo(file)?.from ?? file), from === to ? null : this.#lookUp(from)])
+    const [now, old] = await Promise.all([this.#lookUp(this.#now.find(file)?.from ?? file), from === to ? null : this.#lookUp(from)])
     const mode = /^new mode (\d+)/m.exec(part)?.[1] ?? now?.mode
     return now !== null && old === null && now.mode === mode
   }
 
   /** The ID of a file's blob in the commit that the diff starts from, or null or all zeros when it has none. */
   async #blobAtStart(file: string): Promise<string | null> {
-    const change = this.#changeTo(file)
+    const change = this.#now.find(file)
     const name = change?.from ?? file
     // Mostly the diff says, so git needn't be asked about each file.
     return (change && blobsOf(change.part)?.[0]) ?? this.#committed.get(name)?.now ?? (await this.#lookUp(name))?.blob ?? null
   }
-
-  #changeTo = once((file: string): Change | undefined => changeTo(this.#now, file))
 
   /** A file in the commit that the diff starts from. */
   #lookUp = once(async (file: string): Promise<{ mode: string, blob: string } | null> => {
@@ -203,17 +217,34 @@ export class Step {
   #rowsOf = once(async (part: string): Promise<FileRows> => fileRows(part, fileLines(await this.#read(blobsOf(part)?.[1] ?? '0') ?? '')))
 
   #changesOf = once(async (part: string): Promise<FileRow[]> => (await this.#rowsOf(part)).rows.filter(isChanged))
+
+  /** How many times a file's old version has each of its lines. */
+  #oldLines = once(async (part: string): Promise<Map<string, number>> => {
+    const counts = new Map<string, number>()
+    for (const text of (await this.#rowsOf(part)).left.values()) counts.set(text, (counts.get(text) ?? 0) + 1)
+    return counts
+  })
 }
 
-function splitDiff({ diff }: DiffResult): Change[] {
-  return fileDiffs(diff).map(change => ({ ...change, file: change.to }))
-}
+/** A diff's changes by file. */
+class Changes {
+  readonly all: Change[]
+  readonly #byName: Map<string, Change>
 
-/** The changes to a file, or all of them for a thread without one. */
-function changesOf(changes: Change[], file: string | null): Change[] {
-  if (file === null) return changes
-  const change = changeTo(changes, file)
-  return change ? [change] : []
+  constructor({ diff }: DiffResult) {
+    this.all = fileDiffs(diff).map(change => ({ ...change, file: change.to }))
+    this.#byName = new Map([...this.all.map(change => [change.from, change] as const), ...this.all.map(change => [change.to, change] as const)])
+  }
+
+  /** The changes to a file, given either of its names. */
+  find(file: string): Change | undefined {
+    return this.#byName.get(file)
+  }
+
+  /** The changes to a file, or all of them for a thread without one. */
+  of(file: string | null): Change[] {
+    return file === null ? this.all : [this.find(file) ?? []].flat()
+  }
 }
 
 /** The IDs of a file's old and new versions, or null when only its name or mode changed. */
@@ -222,10 +253,18 @@ function blobsOf(part: string): [was: string, now: string] | null {
   return was && now ? [was, now] : null
 }
 
-/** What changed about a file, other than its lines. */
-function marksOf(part: string): string[] {
+/**
+ * What changed about a file, other than its lines: a name that goes or comes, of which a rename has both, a mode, or
+ * a binary file's new version. A commit may have only some of these.
+ */
+function marksOf({ from, to, part }: FileDiff): string[] {
   const [head = ''] = part.split(/^@@ /m, 1)
-  return head.match(/^(?:(?:rename to|new mode|new file mode|deleted file mode) .+|index \S+(?=.*\nBinary files ))/gm) ?? []
+  return [
+    ...from !== to || /^deleted file mode /m.test(head) ? [`-${from}`] : [],
+    ...from !== to || /^new file mode /m.test(head) ? [`+${to}`] : [],
+    ...head.match(/^new mode .+/gm) ?? [],
+    ...head.match(/(?<=^index \w+\.\.)\w+(?=.*\nBinary files )/m) ?? []
+  ]
 }
 
 /** Whether a line says something, unlike a lone bracket, which any two changes may have in common. */
@@ -241,6 +280,11 @@ function textsOf({ anchor, start, code }: Thread): string[] {
 
 function isChanged({ left, right }: FileRow): boolean {
   return left === null || right === null
+}
+
+/** A changed line as it is in the diff. */
+function textOf({ right, text }: FileRow): string {
+  return (right === null ? '-' : '+') + text
 }
 
 /** Whether a commit has some changed lines, from how its version of the file differs from the old and the new one that they were between. */
@@ -263,14 +307,24 @@ function isWithin(line: number, start: number, count: number): boolean {
   return start <= line && line < start + count
 }
 
-/** How one commit's history differs from another's, and which of `commits` it has lost. */
-export async function readHistory(projectDir: string, from: string, to: string, commits: string[]): Promise<History> {
+/** What happened from one diff to the next, and which of `commits` are gone. */
+export async function readHistory(projectDir: string, before: WorkingDiff, after: WorkingDiff, commits: string[]): Promise<History> {
+  const [history, working] = await Promise.all([readCommits(projectDir, before.from, after.from, commits), readWorking(projectDir, before.tree, after.tree)])
+  return { ...history, working }
+}
+
+async function readCommits(projectDir: string, from: string, to: string, commits: string[]): Promise<Omit<History, 'working'>> {
   if (from === to) return { added: [], files: new Map(), lost: new Set() }
   const exists = await run('git', ['cat-file', '-e', from], { cwd: projectDir }).catch(nullUnlessSlow)
   // It was undone, and git has since deleted it.
   if (!exists) return { added: await readLog(projectDir, to), files: new Map(), lost: new Set(commits) }
   const [added, files, lost] = await Promise.all([readLog(projectDir, to, `^${from}`), readChanges(projectDir, from, to), readLost(projectDir, commits, to)])
   return { added, files, lost }
+}
+
+async function readWorking(projectDir: string, before?: string, after?: string): Promise<Map<string, FileChange>> {
+  if (!before || !after || before === after) return new Map()
+  return await readChanges(projectDir, before, after).catch(nullUnlessSlow) ?? new Map()
 }
 
 /** The commits in some history, newest first. An empty tree has none. */
@@ -292,7 +346,7 @@ async function readLost(projectDir: string, commits: string[], history: string):
   return new Set(stdout.split('\n'))
 }
 
-/** The files that differ between two commits. */
+/** The files that differ between two commits or trees. */
 async function readChanges(projectDir: string, from: string, to: string): Promise<Map<string, FileChange>> {
   const { stdout } = await run('git', ['diff-tree', '-r', '-z', '-M', from, to], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
   const files = new Map<string, FileChange>()

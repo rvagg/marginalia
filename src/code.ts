@@ -220,7 +220,7 @@ export function fileDiffs(diff: string): FileDiff[] {
 }
 
 /** What a diff changes in a file, given either of its paths. */
-export function changeTo<T extends FileDiff>(changes: T[], path: string): T | undefined {
+function changeTo(changes: FileDiff[], path: string): FileDiff | undefined {
   return changes.find(({ to }) => to === path) ?? changes.find(({ from }) => from === path)
 }
 

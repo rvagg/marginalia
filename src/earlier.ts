@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { DiffResult } from './diff.js'
+import type { WorkingDiff } from './diff.js'
 import { readHistory, Step, type Change } from './step.js'
 import { isPutAway, isWaiting, type Commit, type Thread } from './threads.js'
 
 /** A diff, and when it was taken, in ms. */
-export interface TakenDiff extends DiffResult {
+export interface TakenDiff extends WorkingDiff {
   at: number
 }
 
@@ -45,16 +45,22 @@ interface Seen {
  */
 export class Shelf {
   readonly #seen = new WeakMap<Thread, Seen>()
-  /** The diff that threads were last placed by. */
   #last: TakenDiff
 
   constructor(diff: TakenDiff) {
     this.#last = diff
   }
 
-  /** Note that the diff was still the same at some later time. */
-  confirm({ diff, from, at }: TakenDiff): void {
-    if (diff === this.#last.diff && from === this.#last.from) this.#last = { diff, from, at }
+  /** The diff that threads were last placed by. */
+  get last(): TakenDiff {
+    return this.#last
+  }
+
+  /** Note that the diff was still the same at some later time. Returns false when threads are yet to be placed by it. */
+  confirm(now: TakenDiff): boolean {
+    if (now.diff !== this.#last.diff || now.from !== this.#last.from) return false
+    this.#last = now
+    return true
   }
 
   /** Decide where threads belong with a new diff. */
@@ -62,7 +68,7 @@ export class Shelf {
     const last = this.#last
     const states = threads.map(stateOf)
     const commits = threads.filter(isPutAway).flatMap(thread => [thread.earlier!.hash, this.#seen.get(thread)!.start!])
-    const step = new Step(projectDir, last, now, await readHistory(projectDir, last.from, now.from, commits))
+    const step = new Step(projectDir, last, now, await readHistory(projectDir, last, now, commits))
     const places = await Promise.all(threads.map(async (thread, i) => {
       const { file, seen } = this.#follow(thread, step)
       const decided = isPutAway(thread) ? await bringBack(step, thread, file, seen) : await putAway(step, thread, file, seen, last.at)
