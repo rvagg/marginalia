@@ -89,7 +89,7 @@ A thread lasts as long as its code is in the diff. A commit puts it away, under 
 
 Compare content, and don't take a new start for a commit. A pull, a rebase or another branch moves it too, perhaps while the changes are stashed. When in doubt a thread stays, as the next commit will take it.
 
-A thread is back on show while the diff includes its commit, as after `git reset HEAD~` or with an older base, and a new message brings it back for good. `earlier` on a thread names its commit, by hash or, after a rebase, by the time it was written and its subject. An amend may change the subject, so there the time alone has to do.
+A thread is back on show while the diff includes its commit, as after `git reset HEAD~` or with an older base, and a new message brings it back for good. When another commit takes the place of one, as after an amend, its threads move to that commit, except those on changes it left out, which are back on show. `earlier` on a thread names its commit, by hash or, after a rebase, by the time it was written and its subject. An amend may change the subject, so there the time alone has to do.
 
 The page gets put-away threads only as IDs by commit, in `init` and in the `threads` message that comes before a `diff`. It fetches a commit's threads from `GET /api/earlier/<hash>` when the reviewer opens it, so a long history costs nothing to load. A thread being replied to stays in the list until the reply is sent or cancelled.
 
@@ -99,7 +99,7 @@ The page gets put-away threads only as IDs by commit, in `init` and in the `thre
 
 The diff's format doesn't depend on the user's git config. It always has three lines of context, because `ui/expand.js` reads a shorter end as the end of the file, and it shows renames and git's `a/` and `b/` prefixes for `ui/file-paths.js`.
 
-The page knows a file by its new path, never by the label diff2html draws, which merges a rename's two paths. A comment on an old line is sent with the old path, where the agent can read that line. A thread keeps the path it was sent with, and the page finds it after a rename.
+The page knows a file by its new path, never by the label diff2html draws, which merges a rename's two paths. A comment on an old line is sent with the old path, where the agent can read that line. A thread keeps the path it was sent with, and the page finds it after a rename. Once the rename is committed, the diff has only the new path, so the thread takes that.
 
 ### Hidden lines
 

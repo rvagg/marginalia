@@ -183,7 +183,7 @@ export class Review implements WebState {
 
     // One with a message since then is on show, whatever was committed.
     const places = (this.#places.get(result) ?? []).filter(({ thread, messages }) => thread.messages.length === messages)
-    for (const { thread, earlier } of places) thread.earlier = earlier
+    for (const { thread, file, earlier } of places) Object.assign(thread, { file, earlier })
     if (places.length) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
   }
 }
