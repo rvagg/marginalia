@@ -168,14 +168,13 @@ export class Review implements WebState {
       this.#shelf.confirm(now)
       return taken
     }
-    const [code, placing] = await Promise.all([
-      // Drawings show code from the diff's files, so the page needs both from the same moment.
-      taken.diff === this.lastDiff ? undefined : this.drawings.follow(dir),
-      this.#shelf.place(dir, this.threads.all(), now).catch((err: Error) => {
-        // The diff matters more, and the threads can wait until it next changes.
-        process.stderr.write(`marginalia: can't tell which threads were committed: ${err.message}\n`)
-      })
-    ])
+    // Drawings show code from the diff's files, so the page needs both from the same moment.
+    const code = taken.diff === this.lastDiff ? undefined : await this.drawings.follow(dir)
+    // Last, so that no other diff is kept between this and its own.
+    const placing = await this.#shelf.place(dir, this.threads.all(), now).catch((err: Error) => {
+      // The diff matters more, and the threads can wait until it next changes.
+      process.stderr.write(`marginalia: can't tell which threads were committed: ${err.message}\n`)
+    })
     const result = { ...taken, ...(code && { code }) }
     if (placing) this.#placings.set(result, placing)
     return result
@@ -188,6 +187,6 @@ export class Review implements WebState {
     this.drawings.update(code)
 
     const placing = this.#placings.get(result)
-    if (placing && this.#shelf.keep(placing)) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
+    if (placing && this.#shelf.keep(placing, this.threads.all())) this.broadcast({ type: 'threads', threads: this.threads.list(), earlier: this.threads.earlier() })
   }
 }

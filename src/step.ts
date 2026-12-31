@@ -32,7 +32,7 @@ interface History {
   /** The commits that are new, newest first. */
   added: LoggedCommit[]
   files: Map<string, FileChange>
-  /** The commits that threads were put away with and that are gone. */
+  /** The commits that threads were put away with, or are listed under, and that are gone. */
   lost: Set<string>
 }
 
@@ -43,12 +43,15 @@ export class Step {
   readonly added: LoggedCommit[]
   readonly lost: Set<string>
   readonly #projectDir: string
+  /** Whether the diff starts from another commit. */
+  readonly #moved: boolean
   readonly #before: Change[]
   readonly #now: Change[]
   readonly #committed: Map<string, FileChange>
 
   constructor(projectDir: string, before: DiffResult, after: DiffResult, { added, lost, files }: History) {
     this.#projectDir = projectDir
+    this.#moved = before.from !== after.from
     this.#before = splitDiff(before)
     this.#now = splitDiff(after)
     this.#committed = files
@@ -84,16 +87,16 @@ export class Step {
     })
   }
 
-  /** The commit to list a thread under: the last to change its file. */
-  newest(file: string | null): LoggedCommit | undefined {
-    return this.added.find(({ files }) => file !== null && files.includes(file)) ?? this.added[0]
+  /** The commit to list a thread under: of those that are new, or some of them, the last to change its file. */
+  newest(file: string | null, commits = this.added): LoggedCommit | undefined {
+    return commits.find(({ files }) => file !== null && files.includes(file)) ?? commits[0]
   }
 
-  /** The commit that a rebase made of one or, if it was undone, an amend: that may change the subject, but keeps the time. */
-  findAgain({ hash, at, subject }: Commit, undone: boolean): LoggedCommit | undefined {
-    return this.added.find(commit => commit.hash === hash) ??
-      this.added.find(commit => commit.at === at && commit.subject === subject) ??
-      (undone ? this.added.find(commit => commit.at === at) : undefined)
+  /** The commit that took the place of one that's gone: a rebase or an amend keeps the time, and mostly the subject. */
+  findAgain({ hash, at, subject }: Commit, file: string | null): LoggedCommit | undefined {
+    if (!this.lost.has(hash)) return undefined
+    const written = this.added.filter(commit => commit.at === at)
+    return this.newest(file, written.filter(commit => commit.subject === subject)) ?? this.newest(file, written)
   }
 
   /** The rows of a file's changes that a thread is on, if any of them is a change. */
@@ -107,8 +110,8 @@ export class Step {
   /** Whether the diff has any of the changes that a thread is about. */
   async isPending(thread: Thread, changes: Change[]): Promise<boolean> {
     for (const change of changes) {
-      // The deleted lines of a renamed file may still be under its old name.
-      for (const now of new Set([this.#changeTo(change.file), this.#changeTo(change.from)])) {
+      // All or part of it may be under a name that the file had before.
+      for (const now of new Set([change.file, change.to, change.from].map(this.#changeTo))) {
         if (now && await this.#shares(thread, change, now)) return true
       }
     }
@@ -132,10 +135,13 @@ export class Step {
 
   /** Whether two diffs of a file have a change in common that a thread is about. */
   async #shares(thread: Thread, change: Change, now: Change): Promise<boolean> {
-    // Mostly they have none, and comparing the files to be sure would cost too much with each edit.
-    const both = [...this.#linesIn(now.part)].filter(line => this.#linesIn(change.part).has(line))
+    const changedLines = [...this.#linesIn(change.part)]
+    const both = changedLines.filter(line => this.#linesIn(now.part).has(line))
     const marks = marksOf(now.part).filter(mark => marksOf(change.part).includes(mark))
-    if (!marks.length && !both.some(line => isTelling(line) || textsOf(thread).includes(line.slice(1)))) return false
+    if (!marks.length && !both.length) return false
+    // Comparing the files with each edit would cost too much when all they share is a bracket or an empty line, as most do.
+    const isLikely = this.#moved || marks.length || both.some(line => isTelling(line) || textsOf(thread).includes(line.slice(1)))
+    if (!isLikely && changedLines.some(isTelling)) return false
 
     const lines = await this.linesOf(thread, change)
     if (!lines && marks.length) return true
@@ -240,13 +246,13 @@ function isWithin(line: number, start: number, count: number): boolean {
   return start <= line && line < start + count
 }
 
-/** How one commit's history differs from another's, and which of `starts` it has lost. */
-export async function readHistory(projectDir: string, from: string, to: string, starts: string[]): Promise<History> {
+/** How one commit's history differs from another's, and which of `commits` it has lost. */
+export async function readHistory(projectDir: string, from: string, to: string, commits: string[]): Promise<History> {
   if (from === to) return { added: [], files: new Map(), lost: new Set() }
   const exists = await run('git', ['cat-file', '-e', from], { cwd: projectDir }).catch(nullUnlessSlow)
   // It was undone, and git has since deleted it.
-  if (!exists) return { added: await readLog(projectDir, to), files: new Map(), lost: new Set(starts) }
-  const [added, files, lost] = await Promise.all([readLog(projectDir, to, `^${from}`), readChanges(projectDir, from, to), readLost(projectDir, starts, to)])
+  if (!exists) return { added: await readLog(projectDir, to), files: new Map(), lost: new Set(commits) }
+  const [added, files, lost] = await Promise.all([readLog(projectDir, to, `^${from}`), readChanges(projectDir, from, to), readLost(projectDir, commits, to)])
   return { added, files, lost }
 }
 
@@ -262,10 +268,10 @@ async function readLog(projectDir: string, ...commits: string[]): Promise<Logged
   })
 }
 
-/** Which of some commits aren't in the history of another. */
+/** Which of some commits aren't in the history of another. Leaves out any that git has deleted. */
 async function readLost(projectDir: string, commits: string[], history: string): Promise<Set<string>> {
   if (!commits.length) return new Set()
-  const { stdout } = await run('git', ['rev-list', ...new Set(commits), `^${history}`], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
+  const { stdout } = await run('git', ['rev-list', '--ignore-missing', ...new Set(commits), `^${history}`], { cwd: projectDir, maxBuffer: MAX_OUTPUT_BYTES })
   return new Set(stdout.split('\n'))
 }
 
