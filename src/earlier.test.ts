@@ -9,6 +9,7 @@ import { anchorLines, type Lines } from './code.js'
 import { getCurrentDiff } from './diff.js'
 import { Shelf } from './earlier.js'
 import { Review } from './review.js'
+import { countingGit } from './test-util/counting-git.js'
 import { isPutAway } from './threads.js'
 
 const HOUR = 60 * 60 * 1000
@@ -438,7 +439,63 @@ for (const [change, make] of Object.entries({
     commit(`a ${change}`)
     assert.deepEqual(await look(), { shown: [], earlier: { [`a ${change}`]: ['file', 'general'] } })
   })
+
+  test(`a commit of only a ${change} puts threads away though the file is edited again, and undoing it doesn't`, async t => {
+    const { review, discuss, look, write, git, commit } = await newReview(t)
+    const name = change === 'rename' ? 'c.ts' : 'a.ts'
+    await make(review.projectDir)
+    await look()
+    await discuss({ file: name, general: null })
+    git('stash', '-q', '-u')
+    await write('a.ts', file('TOP'))
+    await write('b.ts', file('TOP', 'bottom', 'row'))
+    commit('change b', 'b.ts')
+    assert.deepEqual((await look()).shown, ['file', 'general'])
+
+    git('checkout', '-q', 'a.ts')
+    await make(review.projectDir)
+    await look()
+    commit(`a ${change}`)
+    await write(name, file('TOP'))
+    assert.deepEqual(await look(), { shown: [], earlier: { [`a ${change}`]: ['file', 'general'] } })
+  })
+
+  test(`a commit of only a ${change} puts away the threads on what was undone`, async t => {
+    const { review, discuss, look, write, git, commit } = await newReview(t)
+    await make(review.projectDir)
+    await write('b.ts', file('TOP', 'bottom', 'row'))
+    await look()
+    await discuss({ undone: { file: 'b.ts', line: 1 } })
+    git('checkout', '-q', 'b.ts')
+    commit(`a ${change}`)
+    assert.deepEqual((await look()).shown, [])
+  })
 }
+
+test('a thread on an edit goes with it though the rename it came with is still to be committed', async t => {
+  const { review, discuss, look, write, commit } = await newReview(t)
+  const [before, after] = ['a.ts', 'c.ts'].map(name => join(review.projectDir, name)) as [string, string]
+  await rename(before, after)
+  await write('c.ts', file('TOP'))
+  await look()
+  await discuss({ line: { file: 'c.ts', line: 1 }, file: 'c.ts' })
+  await rename(after, before)
+  commit('change a')
+  await rename(before, after)
+  assert.deepEqual(await look(), { shown: ['file'], earlier: { 'change a': ['line'] } })
+})
+
+test('threads on a rename stay until the old name is gone too', async t => {
+  const { review, discuss, look, write, commit } = await newReview(t)
+  await rename(join(review.projectDir, 'a.ts'), join(review.projectDir, 'c.ts'))
+  await look()
+  await discuss({ file: 'c.ts', general: null })
+  commit('add c', 'c.ts')
+  await write('c.ts', file('TOP'))
+  assert.deepEqual((await look()).shown, ['file', 'general'])
+  commit('remove a')
+  assert.deepEqual((await look()).shown, [])
+})
 
 test('a thread whose line was edited away goes with its file', async t => {
   const { discuss, look, write, commit } = await newReview(t)
@@ -1094,6 +1151,38 @@ test('of rebased commits written at the same time, a thread goes with the one th
   assert.deepEqual(await look(), away)
 })
 
+test('a thread keeps its commit while that exists, though a later one is amended', async t => {
+  const { review, discuss, look, write, git, commit } = await newReview(t)
+  const headings = () => review.threads.earlier().map(({ hash }) => hash)
+  await write('a.ts', file('TOP'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  await look()
+  await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
+  commit('change a', 'a.ts')
+  commit('change b')
+  await look()
+  const own = git('rev-parse', 'HEAD~')
+  assert.deepEqual(headings(), [own])
+  git('commit', '-q', '--amend', '-m', 'change only b')
+  assert.deepEqual((await look()).shown, [])
+  assert.deepEqual(headings(), [own])
+})
+
+test('a thread whose commit was thrown away stays away when its file is edited later', async t => {
+  const { discuss, look, write, git, commit } = await newReview(t)
+  await write('a.ts', file('TOP'))
+  await look()
+  await discuss({ line: { file: 'a.ts', line: 1 } })
+  commit('change a')
+  await look()
+  git('reset', '-q', '--hard', 'HEAD~')
+  assert.deepEqual((await look()).shown, [])
+  await write('a.ts', file('top', 'BOTTOM'))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  commit('change b', 'b.ts')
+  assert.deepEqual((await look()).shown, [])
+})
+
 test('a rebase seen halfway still finds the commit it makes anew', async t => {
   const { review, discuss, look, write, git, commit } = await newReview(t)
   git('switch', '-q', '-c', 'topic')
@@ -1159,4 +1248,30 @@ test('the diff is kept up when git cannot say what was committed, and the thread
   place.mock.restore()
   await write('b.ts', file('TOP', 'bottom', 'row'))
   assert.deepEqual(await look(), { shown: [], earlier: { 'change a': ['line'] } })
+})
+
+test('few commands run at once, however many files there are', { skip: process.platform === 'win32' }, async t => {
+  const { review, discuss, look, write, commit } = await newReview(t)
+  const names = Array.from({ length: 40 }, (_, i) => `new${i}.ts`)
+  const writeAll = (first: string) => Promise.all(names.map(name => write(name, file(first, 'bottom', name))))
+  await writeAll('top')
+  await look()
+  await discuss({ general: null, ...Object.fromEntries(names.map(name => [name, name])) })
+  const git = countingGit(t)
+  commit('add one', names[0]!)
+  await look()
+  assert.ok(git.most() <= 8, `${git.most()} ran at once with most files still in the diff`)
+  // Undone, so the diff doesn't say what the commit has.
+  await Promise.all(names.map(name => rm(join(review.projectDir, name))))
+  await write('b.ts', file('TOP', 'bottom', 'row'))
+  commit('change b', 'b.ts')
+  await look()
+  assert.ok(git.most() <= 8, `${git.most()} ran at once with every file to look up`)
+  await writeAll('top')
+  await look()
+  // Committed as something other than what was last seen, so their versions have to be compared.
+  await writeAll('TOP')
+  commit('add the rest')
+  await look()
+  assert.ok(git.most() > 1 && git.most() <= 8, `${git.most()} ran at once with every file to compare`)
 })

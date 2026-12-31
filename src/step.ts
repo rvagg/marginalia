@@ -1,5 +1,5 @@
 import { changeTo, compare, fileDiffs, moveRange, type FileDiff, type Hunk } from './code.js'
-import { CommandTimeout, run } from './commands.js'
+import { CommandTimeout, newQueue, run } from './commands.js'
 import type { DiffResult } from './diff.js'
 import type { Commit, Thread } from './threads.js'
 import { fileLines, fileRows, findRows, type CommentTarget, type FileRow, type FileRows } from '../ui/expand.js'
@@ -7,6 +7,7 @@ import { fileLines, fileRows, findRows, type CommentTarget, type FileRow, type F
 // Enough to list threads by commit, without reading all that a pull brings.
 const MAX_COMMITS = 200
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+const MAX_COMMANDS = 8
 const NO_BLOB = /^0+$/
 
 /** A file's changes in some diff, and the name that the file has now. */
@@ -48,6 +49,7 @@ export class Step {
   readonly #before: Change[]
   readonly #now: Change[]
   readonly #committed: Map<string, FileChange>
+  readonly #queue = newQueue(MAX_COMMANDS)
 
   constructor(projectDir: string, before: DiffResult, after: DiffResult, { added, lost, files }: History) {
     this.#projectDir = projectDir
@@ -121,11 +123,13 @@ export class Step {
   /** Whether the commit that the diff starts from has all the changes that a thread is about. */
   async isCommitted(thread: Thread, changes: Change[]): Promise<boolean> {
     const all = await Promise.all(changes.map(async change => {
-      const [was, edited] = blobsOf(change.part) ?? []
+      const blobs = blobsOf(change.part)
+      if (!blobs) return this.#hasNameAndMode(change)
+      const [was, edited] = blobs
       const committed = await this.#blobAtStart(change.file)
       if (committed === edited) return true
       // The commit may have the file under a name that git doesn't connect with this one.
-      if (!was || !edited || !committed || NO_BLOB.test(committed)) return false
+      if (!committed || NO_BLOB.test(committed)) return false
       const [older, newer] = await Promise.all([this.#compare(was, committed), this.#compare(edited, committed)])
       if (!older || !newer) return false
       return tookLines(await this.linesOf(thread, change) ?? await this.#changesOf(change.part), older, newer)
@@ -155,24 +159,37 @@ export class Step {
       changed.has(right === null ? `L${follow(left!, older)}` : `R${follow(right, newer)}`))
   }
 
-  /** The ID of a file's blob in the commit that the diff starts from, or null when it has none. */
+  /** Whether the commit that the diff starts from has a file's new name and mode. */
+  async #hasNameAndMode({ file, from, to, part }: Change): Promise<boolean> {
+    const [now, old] = await Promise.all([this.#lookUp(this.#changeTo(file)?.from ?? file), from === to ? null : this.#lookUp(from)])
+    const mode = /^new mode (\d+)/m.exec(part)?.[1] ?? now?.mode
+    return now !== null && old === null && now.mode === mode
+  }
+
+  /** The ID of a file's blob in the commit that the diff starts from, or null or all zeros when it has none. */
   async #blobAtStart(file: string): Promise<string | null> {
-    const name = this.#changeTo(file)?.from ?? file
-    return this.#committed.get(name)?.now ?? this.#lookUp(name)
+    const change = this.#changeTo(file)
+    const name = change?.from ?? file
+    // Mostly the diff says, so git needn't be asked about each file.
+    return (change && blobsOf(change.part)?.[0]) ?? this.#committed.get(name)?.now ?? (await this.#lookUp(name))?.blob ?? null
   }
 
   #changeTo = once((file: string): Change | undefined => changeTo(this.#now, file))
 
-  #lookUp = once((file: string): Promise<string | null> =>
-    run('git', ['rev-parse', '--verify', '--quiet', `${this.start}:${file}`], { cwd: this.#projectDir }).then(({ stdout }) => stdout.trim(), nullUnlessSlow))
+  /** A file in the commit that the diff starts from. */
+  #lookUp = once(async (file: string): Promise<{ mode: string, blob: string } | null> => {
+    const found = await this.#queue(() => run('git', ['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', this.start, '--', file], { cwd: this.#projectDir }).catch(nullUnlessSlow))
+    const [, mode, blob] = /^(\d+) \w+ (\w+)\t/.exec(found?.stdout ?? '') ?? []
+    return mode && blob ? { mode, blob } : null
+  })
 
   /** A blob's text, or null when git no longer has it or it isn't a file's, such as a submodule's commit. */
   #read = once(async (blob: string): Promise<string | null> => NO_BLOB.test(blob) ? '' :
-    run('git', ['cat-file', 'blob', blob], { cwd: this.#projectDir, maxBuffer: MAX_OUTPUT_BYTES }).then(({ stdout }) => stdout, nullUnlessSlow))
+    this.#queue(() => run('git', ['cat-file', 'blob', blob], { cwd: this.#projectDir, maxBuffer: MAX_OUTPUT_BYTES }).then(({ stdout }) => stdout, nullUnlessSlow)))
 
   #compareOnce = once(async (blobs: string): Promise<Hunk[] | null> => {
     const [before = null, after = null] = await Promise.all(blobs.split('\0').map(this.#read))
-    return before === null || after === null ? null : compare(before, after)
+    return before === null || after === null ? null : this.#queue(() => compare(before, after))
   })
 
   /** Where two blobs differ, or null when either can't be read. */

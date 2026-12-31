@@ -130,7 +130,7 @@ async function bringBack(step: Step, thread: Thread, file: string | null, seen: 
   const earlier = thread.earlier!
   const back = { earlier: { ...earlier, back: true as const }, seen }
   if (await step.isPending(thread, [...seen.first, ...seen.last])) return back
-  const lost = step.lost.has(seen.start!)
+  const lost = step.lost.has(earlier.hash) && step.lost.has(seen.start!)
   const again = step.findAgain(earlier, file)
   if (!lost && !again) return { earlier, seen }
   const committed = await step.isCommitted(thread, seen.last)

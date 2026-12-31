@@ -100,6 +100,33 @@ export async function withTempDir<T>(use: (dir: string) => Promise<T>): Promise<
   }
 }
 
+/**
+ * Make a queue that runs a few tasks at a time, for when there may be a command
+ * for each of many files. Once a task fails, those still waiting fail with it,
+ * so a stuck disk isn't waited for again and again.
+ */
+export function newQueue(limit: number): <T>(task: () => Promise<T>) => Promise<T> {
+  const waiting: (() => void)[] = []
+  let running = 0
+  let failure: { err: unknown } | undefined
+  return async task => {
+    if (running < limit) running++
+    // The task that ends hands over its place.
+    else await new Promise<void>(resolve => { waiting.push(resolve) })
+    try {
+      if (failure) throw failure.err
+      return await task()
+    } catch (err) {
+      failure ??= { err }
+      throw err
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else running--
+    }
+  }
+}
+
 /** Kill every running command and remove the temporary folders, for a process about to exit. */
 export function cleanUp(): void {
   for (const child of running) kill(child)

@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { cleanUp, CommandTimeout, run } from './commands.js'
+import { setTimeout as delay } from 'node:timers/promises'
+import { cleanUp, CommandTimeout, newQueue, run } from './commands.js'
 import { goneWithin } from './test-util/hanging-git.js'
 
 test('a command returns what it printed, or fails with its exit code and errors', async () => {
@@ -28,4 +29,35 @@ test('a command that takes too long is killed along with what it started', { ski
     (err: Error) => err instanceof CommandTimeout && err.message.startsWith('Stopped after 1s: sh -c '))
   const [parent, child] = (await readFile(pids, 'utf-8')).trim().split(' ').map(Number)
   assert.ok(await goneWithin(2000, [parent!, child!]))
+})
+
+test('a queue runs a few tasks at a time, in order', async () => {
+  const queue = newQueue(3)
+  const started: number[] = []
+  let running = 0
+  let most = 0
+  const done = await Promise.all(Array.from({ length: 10 }, (_, i) => queue(async () => {
+    started.push(i)
+    most = Math.max(most, ++running)
+    await delay(5)
+    running--
+    return i
+  })))
+  assert.deepEqual(done, [...done.keys()])
+  assert.deepEqual(started, done)
+  assert.equal(most, 3)
+  assert.equal(await queue(async () => 'again'), 'again')
+})
+
+test('once a task fails, those waiting in its queue fail with it', async () => {
+  const queue = newQueue(2)
+  let started = 0
+  const results = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => queue(async () => {
+    started++
+    await delay(i ? 20 : 5)
+    if (i === 0) throw new Error('stuck')
+  })))
+  assert.equal(started, 2)
+  assert.deepEqual(results.map(({ status }) => status), ['rejected', 'fulfilled', ...Array(4).fill('rejected')])
+  assert.ok(results.every(result => result.status === 'fulfilled' || result.reason.message === 'stuck'))
 })
