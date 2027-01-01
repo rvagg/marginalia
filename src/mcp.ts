@@ -534,7 +534,8 @@ function describeThread(id: string, { file, start, code, ...end }: ThreadPlace, 
 
 /** Tells the agent which threads a commit put away unresolved. */
 function describeLeft(threads: Thread[]): string {
-  const lines = threads.slice(-MAX_LEFT).map(({ id, file, messages }) => {
+  const byLastMessage = threads.toSorted((a, b) => a.messages.at(-1)!.at - b.messages.at(-1)!.at)
+  const lines = byLastMessage.slice(-MAX_LEFT).map(({ id, file, messages }) => {
     const { text, drawing } = messages.at(-1)!
     return `- ${id}${file === null ? '' : ` on ${quote(file)}`}, ${messages.some(({ from }) => from === 'user') ? 'where you answered' : 'which you started'}: "${quote(drawing ? `(the tab "${drawing.title}")` : text)}"`
   })

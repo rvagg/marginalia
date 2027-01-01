@@ -493,7 +493,7 @@ test('draw shows a file, reports what the page found and links it from the threa
   }
 })
 
-test('the agent is reminded of the last threads that were left, and of both ends of a long message', async () => {
+test('the agent is reminded of the left threads it last wrote in, and of both ends of a long message', async () => {
   const threads = new ThreadLog()
   const mailbox = new CommentMailbox()
   const starting = Promise.withResolvers<string>()
@@ -529,6 +529,7 @@ test('the agent is reminded of the last threads that were left, and of both ends
     for (let i = 1; i <= 12; i++) threads.open({ file: null }, { from: 'assistant', text: `point ${i}`, at: i })
     threads.add('t_11', { from: 'assistant', text: '', at: 20, drawing: { id: 'd_1', title: 'Path' } })
     threads.add('t_12', { from: 'assistant', text: `Start${'.'.repeat(300)}shall I?`, at: 20 })
+    threads.add('t_1', { from: 'assistant', text: 'One more thing', at: 21 })
     for (const thread of threads.all()) thread.earlier = { hash: 'abc', subject: 'change', at: 1 }
     running = false
     assert.deepEqual(await poll(), ['marginalia is not running'])
@@ -548,8 +549,13 @@ test('the agent is reminded of the last threads that were left, and of both ends
     assert.equal(comments, '(no pending comments)')
     const lines = note.split('\n').filter(line => line.startsWith('- '))
     assert.equal(lines.length, 11)
-    assert.deepEqual([lines[0], lines[8], lines[10]], ['- t_3, which you started: "point 3"', '- t_11, which you started: "(the tab "Path")"', '- and 2 before these'])
-    assert.match(lines[9]!, /^- t_12, which you started: "Start\.{95} \.\.\. \.{92}shall I\?"$/)
+    assert.deepEqual([lines[0], lines[7], ...lines.slice(9)], [
+      '- t_4, which you started: "point 4"',
+      '- t_11, which you started: "(the tab "Path")"',
+      '- t_1, which you started: "One more thing"',
+      '- and 2 before these'
+    ])
+    assert.match(lines[8]!, /^- t_12, which you started: "Start\.{95} \.\.\. \.{92}shall I\?"$/)
     assert.deepEqual(await poll(), ['(no pending comments)'])
 
     // A name from someone else's branch can't pass for a comment.
