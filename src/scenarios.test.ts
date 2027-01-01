@@ -273,13 +273,19 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.deepEqual([drawing.dir, drawing.code.sources['a.ts'].text], [dir, 'one\ntwo\nIII\n'])
     const file = join(home, 'sketch.html')
     await writeFile(file, '<div data-code="a.ts"></div>')
-    for (const args of [{ dir: '../tree' }, {}]) {
+    for (const args of [{ dir: '../tree' }, {}, { file: '../sketch.html' }]) {
       const redrawn = agent.call('draw', { file, title: 'Sketch', ...args })
       const { drawing } = await page.next('drawing')
       page.send({ type: 'drawing_report', version: drawing.version, width: 800, problems: [] })
       await redrawn
       assert.equal(drawing.dir, dir)
     }
+    // A path that means another file in each folder doesn't say which.
+    await writeFile(join(home, 'project/.git/inside.html'), '<p>Shapes</p>')
+    const inside = agent.call('draw', { file: '.git/inside.html', title: 'Inside', dir: '.' })
+    page.send({ type: 'drawing_report', version: (await page.next('drawing')).drawing.version, width: 800, problems: [] })
+    await inside
+    assert.match(await agent.call('draw', { file: '.git/inside.html', title: 'Inside' }), /^error: several folders/)
     await page.submit({ type: 'general', text: 'Draw it' })
     const { meta: { thread_id } } = await agent.next(CHANNEL)
     assert.match(await agent.call('draw', { file, title: 'Sketch', thread_id }), /^error: several folders/)

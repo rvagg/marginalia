@@ -113,7 +113,7 @@ export function createThreads({ outbox, send, views, worktrees, tabComments, ear
     threads.set(record.id, thread)
     if (!quiet) earlier.takeBack(thread.id)
     // One the agent starts on code waits to be found, and leaves what the reviewer is reading in place.
-    const waits = !local && !returned && !quiet && Boolean(thread.file) && record.messages[0].from === 'assistant'
+    const waits = !local && !returned && !quiet && isFromAgent(record)
     const diff = diffOf(thread)
     const show = () => {
       if (local) renderThread(thread)
@@ -122,11 +122,17 @@ export function createThreads({ outbox, send, views, worktrees, tabComments, ear
     }
     if (waits) worktrees.holdPlaces(show)
     else show()
-    if (waits && diff.has(thread.file) && !tabComments.isShowing(thread)) views.mark(thread.dir)
+    if (waits) markTab(thread)
     if (quiet) return
     onChange()
     earlier.render()
     if (agentReplied || (!local && !waits && (!thread.file || views.shown() !== thread.dir)) || (grew && thread.drawing)) reveal(thread)
+  }
+
+  const isFromAgent = ({ file, messages }) => Boolean(file) && messages[0].from === 'assistant'
+
+  function markTab(thread) {
+    if (diffOf(thread).has(thread.file) && !tabComments.isShowing(thread)) views.mark(thread.dir)
   }
 
   function dropThread({ id, el, tabEl, bubble }) {
@@ -304,9 +310,11 @@ export function createThreads({ outbox, send, views, worktrees, tabComments, ear
 
     /**
      * Takes the server's full set, as on a page load, a reconnect or a commit. A
-     * thread being replied to stays until the reply is sent or cancelled.
+     * thread being replied to stays until the reply is sent or cancelled. `mark`
+     * says to mark the tabs of those the agent started while the page was away.
      */
-    load(records, commits) {
+    load(records, commits, { mark = false } = {}) {
+      const started = mark ? records.filter((record) => isFromAgent(record) && !threads.has(record.id) && !earlier.has(record.id)) : []
       earlier.set(commits)
       const ids = new Set(records.map(r => r.id))
       for (const thread of all()) {
@@ -315,6 +323,7 @@ export function createThreads({ outbox, send, views, worktrees, tabComments, ear
         else dropThread(thread)
       }
       for (const record of records) applyThread(record, { quiet: true })
+      for (const { id } of started) markTab(threads.get(id))
       onChange()
       earlier.render()
     },

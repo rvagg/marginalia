@@ -565,7 +565,8 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
         if (!isRunning()) return { content: [{ type: 'text', text: notRunning() }] }
         const { dir, thread_id } = parsed.data
-        const drawn = drawings.list().filter(({ file }) => file === parsed.data.file)
+        // A relative path names a drawing only if it's the same file from every folder.
+        const drawn = drawings.list().filter(({ file }) => [...review.diffs.keys()].every(dir => resolve(dir, parsed.data.file) === file))
         const text = await findDiff({ dir, hints: [...drawn.map(({ dir }) => dir), threads.get(thread_id ?? '')?.dir] }).then(diff => {
           const file = resolve(diff.projectDir, parsed.data.file)
           // Correcting a note beside code that was kept must not replace that code with today's.

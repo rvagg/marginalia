@@ -41,10 +41,10 @@ export function keptTime(keptAt) {
  *   returns its id; `block` counts the pieces of code before the one clicked on
  * @param {(drawing: { id: string }, source: object) => TabComment[]} options.commentsOn the comments on a source's lines
  * @param {(id: string) => void} options.toggleThread opens or closes a thread that is minimized to a bubble
- * @param {() => boolean} options.isWriting whether a new tab in front would interrupt the reviewer
+ * @param {(drawing: { dir: string }) => boolean} options.wouldInterrupt whether a new tab in front would interrupt the reviewer
  * @param {() => void} options.onScroll called when a drawing has scrolled
  */
-export function createDrawings({ views, frames, closedButton, closedList, send, openFile, changesIn, drawCode, comment, commentsOn, toggleThread, isWriting, onScroll }) {
+export function createDrawings({ views, frames, closedButton, closedList, send, openFile, changesIn, drawCode, comment, commentsOn, toggleThread, wouldInterrupt, onScroll }) {
   // id -> { id, dir, title, html, code, version, hasTab, frame, incoming, scroll, landing, drawn, writing }.
   // Only a drawing with a tab has a frame. incoming is the frame of a version
   // still being drawn, which then takes over from frame; landing is the line to
@@ -348,9 +348,9 @@ export function createDrawings({ views, frames, closedButton, closedList, send, 
       const { frame, writing } = drawings.get(views.shown()) ?? {}
       return Boolean(writing) && document.activeElement === frame
     },
-    /** Takes the agent's new or changed drawing, and opens a new one if asked, unless the reviewer is writing. */
+    /** Takes the agent's new or changed drawing, and opens a new one if asked, unless that would interrupt. */
     draw(drawing, open) {
-      if (update(drawing) && open && !isWriting()) views.show(drawing.id)
+      if (update(drawing) && open && !wouldInterrupt(drawing)) views.show(drawing.id)
     },
     /** Takes the code that changed along with a folder's diff, to show once the page has drawn that diff if it is new. */
     setCode(dir, changes, newDiff) {

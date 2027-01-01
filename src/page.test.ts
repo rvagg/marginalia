@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { browse, eventually, launchBrowser, lineIn, Link, shows, type Locator, type Page, type Route } from './test-util/browser.js'
@@ -726,7 +726,7 @@ describe('the page', { skip, concurrency: 4 }, () => {
 
   test('tabs switched while the connection is lost still say so, and show what changed once it is back', async t => {
     const link = new Link()
-    const { git, home, page, start, write, openPage, unseen, tree, switchTo } = await reviewBesideWorktree(t, { link })
+    const { agent, git, home, page, start, write, openPage, unseen, tree, switchTo } = await reviewBesideWorktree(t, { link })
     await start({ dir: tree })
     await link.cut()
     const status = page.locator('#status')
@@ -744,6 +744,23 @@ describe('the page', { skip, concurrency: 4 }, () => {
     link.restore()
     await shows(unseen, 'project', 'third')
     await eventually(async () => /^watching/.test(await status.innerText()), true)
+
+    // A conversation the agent began meanwhile, on a diff that is as it was.
+    await switchTo('project')
+    await switchTo('third')
+    await shows(unseen)
+    await link.cut()
+    await shows(status, 'disconnected, retrying')
+    await agent.call('comment', { dir: tree, file: 'a.ts', line: 3, text: 'Start here' })
+    link.restore()
+    await shows(unseen, 'tree')
+    await switchTo('tree')
+    await link.cut()
+    await shows(status, 'disconnected, retrying')
+    await switchTo('project')
+    link.restore()
+    await eventually(async () => /^watching/.test(await status.innerText()), true)
+    await shows(unseen)
   })
 
   test('a drawing has the code of its own folder, and comments on it go there', async t => {
@@ -776,6 +793,54 @@ describe('the page', { skip, concurrency: 4 }, () => {
     assert.equal(await realpath((await agent.next(CHANNEL)).meta.dir), tree)
     await switchTo('project')
     await shows(page.locator('.mg-tree-file'), 'a.ts')
+  })
+
+  test('a drawing from another folder waits while a general comment is being written', async t => {
+    const { agent, home, page, start, tree, dir, onShow, unseen, switchTo } = await reviewBesideWorktree(t)
+    await start({ dir: tree })
+    await switchTo('tree')
+    await switchTo('project')
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<p>Shapes</p>')
+    const input = page.locator('#general-input')
+    await input.fill('Rename it')
+    await page.locator('.mg-current .d2h-file-name').first().click()
+    await agent.call('draw', { file: sketch, title: 'Theirs', dir: tree })
+    await shows(unseen, 'Theirs')
+    await shows(onShow, 'project')
+    await input.press('Enter')
+    const { content, meta } = await agent.next(CHANNEL)
+    assert.deepEqual([content, await realpath(meta.dir)], ['Rename it', dir])
+
+    // One from the same folder changes nothing about the comment.
+    await shows(page.locator('#comments-list .mg-comment-body'), 'Rename it')
+    await input.fill('And this')
+    await agent.call('draw', { file: sketch, title: 'Ours', dir })
+    await shows(onShow, 'Ours')
+  })
+
+  test('each folder keeps its own filter and closed directories in the file tree', async t => {
+    const { page, start, dir, tree, switchTo } = await reviewBesideWorktree(t)
+    for (const root of [dir, tree]) {
+      await mkdir(join(root, 'src'))
+      await writeFile(join(root, 'src/b.ts'), 'b\n')
+    }
+    await start({ dir: tree })
+    const files = page.locator('.mg-tree-file .mg-tree-name')
+    const filter = page.locator('#file-tree input')
+    await shows(files, 'b.ts', 'a.ts')
+    await page.locator('.mg-tree-dir').click()
+    await shows(files, 'a.ts')
+    await filter.fill('b.')
+    await shows(files, 'b.ts')
+    await switchTo('tree')
+    assert.equal(await filter.inputValue(), '')
+    await shows(files, 'b.ts', 'a.ts')
+    await switchTo('project')
+    assert.equal(await filter.inputValue(), 'b.')
+    await shows(files, 'b.ts')
+    await filter.press('Escape')
+    await shows(files, 'a.ts')
   })
 
   test('the line over the diff says which branch is checked out, as it changes', async t => {

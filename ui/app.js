@@ -76,7 +76,7 @@ const drawings = createDrawings({
   comment: (drawing, source, lines, block) => tabComments.openOnCode(drawing, source, lines, block),
   commentsOn: (drawing, source) => [...threads.onCode(source), ...tabComments.draftsOn(drawing, source)],
   toggleThread: (id) => threads.toggle(id),
-  isWriting,
+  wouldInterrupt,
   onScroll: () => showEdge()
 })
 
@@ -98,7 +98,7 @@ const worktrees = createWorktrees({
     // Until then the status is about the connection.
     if (connection.isReady()) showPoll(worktree.poll)
     basePicker.restart(worktree.base)
-    tree.render()
+    tree.show(worktree.dir)
     tree.setActive(worktree.diff.fileInView())
   }
 })
@@ -181,8 +181,10 @@ const permission = createPermissionBar(byId('permission-bar'), (requestId, behav
 
 const generalComment = createGeneralComment(byId('chat-toggle'), outbox, currentDir)
 
-function isWriting() {
-  return document.activeElement.matches('#stage textarea') || drawings.isWriting()
+function wouldInterrupt({ dir }) {
+  return document.activeElement.matches('#stage textarea') || drawings.isWriting() ||
+    // A general comment goes to the folder on show when it's sent.
+    (dir !== currentDir() && generalComment.hasText())
 }
 
 // A thread says which drawing answered it.
@@ -305,7 +307,7 @@ function openReview(msg) {
   threads.setNames(typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent', msg.reviewer || 'you')
   showPickup(msg.pickup)
   // First, so that the diffs open the lines they're on.
-  threads.load(msg.threads ?? [], msg.earlier ?? [])
+  threads.load(msg.threads ?? [], msg.earlier ?? [], { mark: !opening })
   for (const folder of msg.folders) {
     const { diff } = worktrees.get(folder.dir)
     // What happened to a covered one while the page was away.
