@@ -1,3 +1,9 @@
+## [0.26.0](https://github.com/rvagg/marginalia/compare/v0.25.1...v0.26.0) (2027-01-01)
+
+### Features
+
+* wake Codex when you comment ([#138](https://github.com/rvagg/marginalia/issues/138)) ([f5cc038](https://github.com/rvagg/marginalia/commit/f5cc038e1d224104b5ae793de90b7e8ed007f6fd))
+
 ## [0.25.1](https://github.com/rvagg/marginalia/compare/v0.25.0...v0.25.1) (2027-01-01)
 
 ### Bug Fixes
