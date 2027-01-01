@@ -20,8 +20,6 @@ export class CodexWaker {
   #sentFor: number | undefined
   // Whether the last message to finish failed. One that's being sent may yet fail too.
   #failed = false
-  // The newest comment that came while the thread was unknown.
-  #missed: number | undefined
 
   /** Calls onSent with whether Codex took a message, unless there has been another since. */
   constructor(mailbox: CommentMailbox, onSent: (arrived: boolean) => void) {
@@ -35,15 +33,13 @@ export class CodexWaker {
     return this.thread !== undefined && await takesMessages() && !this.#failed
   }
 
-  /** Wake the session for a new comment, unless it has yet to act on a message, or its thread is unknown. */
+  /** Wake the session for a new comment, unless it has yet to act on a message. Its thread has to be known. */
   async wake(): Promise<void> {
-    const newest = this.#mailbox.unseen.at(-1)?.number
-    if (this.thread === undefined) {
-      this.#missed = newest
-      return
-    }
+    const { unseen } = this.#mailbox
+    const newest = unseen.at(-1)?.number
     // It fetches every comment at once, so it hasn't acted on a message while the comment it was for is unseen.
-    if (newest === undefined || this.#isUnseen(this.#sentFor)) return
+    const waiting = unseen.some(({ number }) => number === this.#sentFor)
+    if (this.thread === undefined || newest === undefined || waiting) return
 
     this.#sentFor = newest
     const arrived = await sendMessage(this.thread)
@@ -51,15 +47,6 @@ export class CodexWaker {
     if (!arrived) this.#sentFor = undefined
     this.#failed = !arrived
     this.#onSent(arrived)
-  }
-
-  /** Once the thread is known, wake the session for what came before, if it hasn't fetched that. */
-  async catchUp(): Promise<void> {
-    if (this.#isUnseen(this.#missed)) await this.wake()
-  }
-
-  #isUnseen(comment: number | undefined): boolean {
-    return this.#mailbox.unseen.some(({ number }) => number === comment)
   }
 }
 

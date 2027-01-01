@@ -12,6 +12,8 @@ import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
 import { DrawingBoard, type Drawing } from './drawings.js'
 import { createMcpServer } from './mcp.js'
 import type { Session } from './session.js'
+import { fakeCodex } from './test-util/fake-codex.js'
+import { until } from './test-util/session.js'
 import { ThreadLog } from './threads.js'
 
 const SESSION: Session = { dir: '.', base: undefined, claude: { sessionId: null, entrypoint: undefined, command: async () => undefined } }
@@ -219,6 +221,58 @@ test('once a command has waited, comments go to it and not to a channel as well'
     await client.close()
     await server.close()
   }
+})
+
+test('a comment made before the handshake is signalled once, after it', { skip: process.platform === 'win32' }, async t => {
+  const codex = fakeCodex(t)
+  const { PATH } = process.env
+  process.env.PATH = codex.path
+  t.after(() => { process.env.PATH = PATH })
+
+  for (const name of ['claude-code', 'codex-mcp-client']) {
+    const { server, publishComment } = createMcpServer({
+      session: SESSION,
+      broadcast: () => {},
+      getUrl: () => 'http://127.0.0.1:3456',
+      getLocalUrl: () => undefined,
+      getProjectDir: () => '.',
+      refreshDiff: async () => ({ diff: '', from: '' }),
+      describeDiff: () => 'The diff compares this with that.',
+      mailbox: new CommentMailbox(),
+      setAsk: () => {},
+      threads: new ThreadLog(),
+      drawings: new DrawingBoard(),
+      hasPage: () => false,
+      version: 'test',
+      startServer: async () => '',
+      stopServer: async () => {},
+      setTitle: () => {},
+      noteActivity: () => {},
+      notRunning: () => '',
+      isRunning: () => true
+    })
+    const client = new Client({ name, version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const channelled: string[] = []
+    client.setNotificationHandler(ChannelNotificationSchema, () => {
+      channelled.push(client.getServerVersion() ? 'after' : 'before')
+    })
+    await server.connect(serverTransport)
+    try {
+      publishComment('Early', { type: 'general', thread_id: 't_1' })
+      await client.connect(clientTransport)
+      await client.listTools()
+      assert.deepEqual(channelled, name === 'claude-code' ? ['after'] : [])
+      if (name === 'claude-code') continue
+      await client.callTool({ name: 'get_url', arguments: {}, _meta: { threadId: 'thread-1' } })
+      await until('Codex has been woken', async () => codex.queued().length > 0)
+      assert.deepEqual(channelled, [])
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  }
+  assert.equal(codex.queued().length, 1)
 })
 
 test('a final reply joins the thread record and an ephemeral one does not', async () => {

@@ -370,6 +370,23 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.deepEqual(codex.queued(), [])
   })
 
+  test('a comment made before Codex has said which thread it is reaches it by a subscription that comes first', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await page.submit({ type: 'general', text: 'First.' })
+    await agent.client.subscribeResource(PENDING)
+    await agent.next(UPDATED)
+
+    agent.meta = { threadId: 'thread-1' }
+    await agent.call('get_url')
+    await agent.client.unsubscribeResource(PENDING)
+    // Codex is slower to answer this than to take a message, so one sent by then would be noted by now.
+    await agent.call('get_url')
+    assert.deepEqual(codex.queued(), [])
+  })
+
   test('subscribing counts for more than a check that began before it', { skip: process.platform === 'win32' }, async t => {
     const codex = fakeCodex(t)
     const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })

@@ -63,6 +63,19 @@ test('comment mailbox escapes channel attributes and content', () => {
   assert.doesNotMatch(formatted, /<channel source="forged">/)
 })
 
+test('a comment is due one signal, and none once the agent has seen it', () => {
+  const mailbox = new CommentMailbox()
+  const due = () => mailbox.takeUnsignalled().map(({ content }) => content)
+  for (const content of ['First', 'Second']) mailbox.add({ content, meta: { thread_id: 't_1' } })
+  assert.deepEqual(due(), ['First', 'Second'])
+  assert.deepEqual(due(), [])
+
+  mailbox.add({ content: 'Third', meta: { thread_id: 't_1' } })
+  mailbox.read()
+  mailbox.add({ content: 'Fourth', meta: { thread_id: 't_1' } })
+  assert.deepEqual(due(), ['Fourth'])
+})
+
 test('a wait returns the comments after the last one received, until they are answered', () => {
   const mailbox = new CommentMailbox()
   const got: Array<{ text: string, last?: number | undefined }> = []

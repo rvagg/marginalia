@@ -200,13 +200,37 @@ export function createMcpServer(opts: McpOptions) {
     return `${text}\n\n${await checkDelivery()}`
   }
 
+  /** Signal each comment once, by the one way that suits the client. Until that's known, comments wait. */
+  function signalComments(): void {
+    const unknown = mcp.getClientVersion() === undefined || (isCodex() && codex.thread === undefined)
+    if (unknown && !commentsSubscribed) return
+    const comments = mailbox.takeUnsignalled()
+    if (!comments.length) return
+
+    if (commentsSubscribed) {
+      void mcp.sendResourceUpdated({ uri: COMMENTS_RESOURCE_URI }).catch(err => {
+        process.stderr.write(`marginalia: failed to notify comment resource update: ${err instanceof Error ? err.message : err}\n`)
+      })
+    } else if (mailbox.waitedOn) {
+      // The command that waits is the signal.
+    } else if (isCodex()) {
+      void codex.wake()
+    } else {
+      for (const { content, meta } of comments) deliver(mcp, content, meta)
+    }
+  }
+
   function setSubscribed(subscribed: boolean): void {
     commentsSubscribed = subscribed
     if (isRunning()) void checkDelivery()
+    signalComments()
   }
 
-  // A review that starts by itself can be up before the client has said what it is.
-  mcp.oninitialized = () => { if (isRunning()) void checkDelivery() }
+  // A review that starts by itself can be up, and have comments, before the client has said what it is.
+  mcp.oninitialized = () => {
+    if (isRunning()) void checkDelivery()
+    signalComments()
+  }
 
   mcp.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: [{
@@ -405,14 +429,13 @@ export function createMcpServer(opts: McpOptions) {
 
   mcp.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const thread = req.params._meta?.threadId
-    const introduced = codex.thread === undefined && isCodex() && typeof thread === 'string'
-    if (introduced) {
+    if (codex.thread === undefined && isCodex() && typeof thread === 'string') {
       codex.thread = thread
       if (isRunning()) void checkDelivery()
     }
     const result = await callTool(req)
-    // A review that starts by itself may have had comments before marginalia knew who to wake.
-    if (introduced && isRunning() && !commentsSubscribed && !mailbox.waitedOn) void codex.catchUp()
+    // Those that waited for the thread to be known, unless the call fetched them.
+    if (isRunning()) signalComments()
     // Told here, the agent isn't woken for it. The result of a cancelled call isn't sent.
     const left = isRunning() && !signal.aborted ? threads.takeLeft() : []
     if (left.length) result.content.push({ type: 'text', text: describeLeft(left) })
@@ -541,16 +564,8 @@ export function createMcpServer(opts: McpOptions) {
     server: mcp,
     checkDelivery,
     publishComment(content: string, meta: Record<string, string>): void {
-      const comment = mailbox.add({ content, meta })
-      if (!commentsSubscribed) {
-        if (mailbox.waitedOn) return
-        if (isCodex()) void codex.wake()
-        else deliver(mcp, comment.content, comment.meta)
-        return
-      }
-      void mcp.sendResourceUpdated({ uri: COMMENTS_RESOURCE_URI }).catch(err => {
-        process.stderr.write(`marginalia: failed to notify comment resource update: ${err instanceof Error ? err.message : err}\n`)
-      })
+      mailbox.add({ content, meta })
+      signalComments()
     }
   }
 }

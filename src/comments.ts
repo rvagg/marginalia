@@ -49,6 +49,8 @@ export class CommentMailbox {
   #waits: Array<{ after: number, done: WaitDone }> = []
   // The last comment that may have gone to a channel, set when a command first waits and takes over.
   #lastChannelled: number | undefined
+  // The last comment that was due a signal, and had one if it needed it.
+  #signalled = 0
   // The last comment the agent has shown it has. It has every one before that too, as they go out in order.
   #seen = 0
   // The comments in the newest answer to a wait: those after one number, through another.
@@ -81,6 +83,13 @@ export class CommentMailbox {
     if (newest && this.#answer(newest)) this.#waits.pop()
     this.onChange()
     return pending
+  }
+
+  /** Take the comments that are due a signal: those the agent hasn't seen, and that weren't taken before. Oldest first. */
+  takeUnsignalled(): PendingComment[] {
+    const after = Math.max(this.#signalled, this.#seen)
+    this.#signalled = this.#nextMessageId
+    return this.#comments.filter(comment => numberOf(comment) > after)
   }
 
   /**
