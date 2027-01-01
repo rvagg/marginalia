@@ -97,6 +97,8 @@ The diff decides which threads are on show, and git's history only which commit 
 
 So a thread is back after `git reset HEAD~`, or with an older base for as long as that's the base. A new message brings it back for good. A thread is listed under the newest commit to change its file since the last diff. After an amend or a rebase it moves to the commit that took the place of its own.
 
+The agent hears which threads a commit put away unresolved, in case the reviewer missed something. It had the last word in each, as one waiting for it stays on show. The note is a second part of the result of its next tool call, so it wakes nobody, and a comment has only what the reviewer wrote. Each thread is in it once, unless there's a new message by the next commit. A thread left unresolved isn't in itself a reason to act, and the note says so. It's there because the agent may know why one mattered, such as a question it needed answered.
+
 The page gets put-away threads only as IDs by commit, in `init` and in the `threads` message that comes before a `diff`. It fetches a commit's threads from `GET /api/earlier/<hash>` when the reviewer opens it, so a long history costs nothing to load. A thread being replied to stays in the list until the reply is sent or cancelled.
 
 ### Diff safety
