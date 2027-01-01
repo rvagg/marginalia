@@ -163,6 +163,8 @@ export async function openSession(t: TestContext, { client = 'claude-code', meta
       address = /^marginalia started at (\S+)/.exec(report)?.[1] ?? address
       return report
     },
+    /** Where its page is. */
+    url: () => address,
     /** Open the review in another tab. */
     async openPage(): Promise<Page> {
       const page = new Page(address)

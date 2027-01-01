@@ -19,6 +19,8 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Install Dependencies
         run: npm ci --no-progress
+      - name: Install Browser
+        run: npx --no-install playwright-core install --only-shell chromium
       - name: Run tests
         run: npm test
 

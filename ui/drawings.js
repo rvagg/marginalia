@@ -60,6 +60,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
 
   const diffName = nameButton(icons.diff, () => show(null))
   label(diffName, 'Diff')
+  diffName.ariaCurrent = 'page'
   tabs.append(tab(diffName))
   closedButton.insertAdjacentHTML('afterbegin', icons.drawing)
   hangFrom(closedButton, closedList)
@@ -354,8 +355,6 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         break
     }
   })
-
-  show(null)
 
   return {
     show,
