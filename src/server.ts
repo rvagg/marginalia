@@ -84,7 +84,12 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ close
 
 type StartOptions = { dir?: string; base?: string; port?: number; host?: string; title?: string }
 
-export function startServer(opts: StartOptions = {}): Promise<string> {
+/**
+ * Start a review, unless the signal is aborted before its turn. After that it
+ * carries on, so an agent whose client gave up on a slow repository can still
+ * ask for its URL.
+ */
+export function startServer(opts: StartOptions = {}, signal?: AbortSignal): Promise<string> {
   return inTurn(async () => {
     try {
       const url = await startReview(opts)
@@ -94,7 +99,7 @@ export function startServer(opts: StartOptions = {}): Promise<string> {
       idle.failedStart = { error: err instanceof Error ? err.message : String(err), at: Date.now() }
       throw err
     }
-  })
+  }, signal)
 }
 
 /** A folder as seen from the session's. path.join would drop `link/..` without following the link. */
@@ -154,13 +159,13 @@ async function stopIdle(afterMs: number): Promise<void> {
   await closeReview(why)
 }
 
-/** Stop the review, and say whether there was one. */
-export function stopServer(): Promise<boolean> {
+/** Stop the review, unless the signal is aborted before its turn, and say whether there was one. */
+export function stopServer(signal?: AbortSignal): Promise<boolean> {
   return inTurn(async () => {
     const running = closeHttp !== null
     await closeReview()
     return running
-  })
+  }, signal)
 }
 
 async function closeReview(why?: string): Promise<void> {

@@ -143,6 +143,21 @@ test('starts and stops take turns, in the order they were asked for', async t =>
   assert.deepEqual(await answering([fourth, fifth]), [])
 })
 
+test('a start or stop cancelled before its turn leaves the review alone', async t => {
+  const { agent } = await openSession(t)
+  await openDeafPage(t, urlIn(await agent.call('start')))
+  const restarted = agent.call('start')
+  const client = new AbortController()
+  const cancelled = ['start', 'stop'].map(name => assert.rejects(agent.client.callTool({ name }, undefined, { signal: client.signal })))
+  client.abort()
+  await Promise.all(cancelled)
+  // Its turn comes after theirs, and it leaves the review as it is.
+  await agent.call('start', { base: 'nowhere' })
+  const url = urlIn(await restarted)
+  assert.ok((await agent.call('get_url')).includes(url))
+  assert.deepEqual(await answering([url]), [url])
+})
+
 test('a start that fails lets the next one have its turn', async t => {
   const { agent } = await openSession(t)
   const [failed, started] = await Promise.all([agent.call('start', { base: 'nowhere' }), agent.call('start')])
