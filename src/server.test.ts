@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { glob, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { WebSocket } from 'ws'
 import { goneWithin, hangingGit } from './test-util/hanging-git.js'
 import { openSession, SERVER } from './test-util/session.js'
@@ -57,8 +58,8 @@ test('closing a server cuts off a connection that stays open', async t => {
 })
 
 // A real server process, ready once it has answered MCP initialize.
-async function spawnServer() {
-  const child = spawn(process.execPath, [SERVER], { stdio: 'pipe' })
+async function spawnServer(options: { cwd?: string, env?: NodeJS.ProcessEnv } = {}) {
+  const child = spawn(process.execPath, [SERVER], { ...options, stdio: 'pipe' })
   let stderr = ''
   child.stderr.on('data', chunk => { stderr += chunk })
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } }) + '\n')
@@ -107,6 +108,78 @@ test('an idle review stops, says why, and starts again', async t => {
   assert.notEqual(init.instance, first.init.instance)
 })
 
+/** Open a page that never answers the goodbye, so its review takes the whole of its second to stop. */
+async function openDeafPage(t: TestContext, url: string): Promise<void> {
+  const page = new WebSocket(url.replace(/^http/, 'ws'), ['marginalia'])
+  t.after(() => { page.terminate() })
+  page.on('error', () => {})
+  await once(page, 'message')
+  page.pause()
+}
+
+const urlIn = (report: string) => /http:\S+/.exec(report)![0]
+// A port that has just been let go can be given out again, so two reviews can have had the same address.
+const answering = async (urls: string[]) => {
+  const ok = await Promise.all(urls.map(url => fetch(url).then(({ ok }) => ok, () => false)))
+  return [...new Set(urls.filter((_, i) => ok[i]))]
+}
+
+test('starts and stops take turns, in the order they were asked for', async t => {
+  const { agent } = await openSession(t)
+  const first = urlIn(await agent.call('start'))
+  await openDeafPage(t, first)
+  const [second, third] = (await Promise.all([agent.call('start'), agent.call('start')])).map(urlIn) as [string, string]
+  assert.deepEqual(await answering([first, second, third]), [third])
+
+  await openDeafPage(t, third)
+  const [stopped, fourth] = await Promise.all([agent.call('stop'), agent.call('start').then(urlIn)])
+  assert.equal(stopped, 'marginalia stopped')
+  assert.ok((await agent.call('get_url')).includes(fourth))
+  assert.deepEqual(await answering([third, fourth]), [fourth])
+
+  const [fifth, ...stops] = await Promise.all([agent.call('start').then(urlIn), agent.call('stop'), agent.call('stop')])
+  assert.equal(stops[0], 'marginalia stopped')
+  assert.match(stops[1]!, /^marginalia is not running: the review of .+ stopped just now/)
+  assert.deepEqual(await answering([fourth, fifth]), [])
+})
+
+test('a start or stop cancelled before its turn leaves the review alone', async t => {
+  const { agent } = await openSession(t)
+  await openDeafPage(t, urlIn(await agent.call('start')))
+  const restarted = agent.call('start')
+  const client = new AbortController()
+  const cancelled = ['start', 'stop'].map(name => assert.rejects(agent.client.callTool({ name }, undefined, { signal: client.signal })))
+  client.abort()
+  await Promise.all(cancelled)
+  // Its turn comes after theirs, and it leaves the review as it is.
+  await agent.call('start', { base: 'nowhere' })
+  const url = urlIn(await restarted)
+  assert.ok((await agent.call('get_url')).includes(url))
+  assert.deepEqual(await answering([url]), [url])
+})
+
+test('a start that fails lets the next one have its turn', async t => {
+  const { agent } = await openSession(t)
+  const [failed, started] = await Promise.all([agent.call('start', { base: 'nowhere' }), agent.call('start')])
+  assert.match(failed, /^failed to start: /)
+  assert.deepEqual(await answering([urlIn(started)]), [urlIn(started)])
+})
+
+test('a review that was idle until another start leaves the new one running', { skip: process.platform === 'win32' }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-slow-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const git = hangingGit(dir)
+  const { agent } = await openSession(t, { env: { PATH: git.path, MARGINALIA_IDLE_STOP: '1s' } })
+  await agent.call('start')
+  git.hangOn('add --all')
+  const restarted = agent.call('start')
+  await git.hung()
+  await delay(1200)
+  git.hangOn('nothing now')
+  const url = urlIn(await restarted)
+  assert.ok((await agent.call('get_url')).includes(url))
+})
+
 // A review in a process of its own, with a git that can hang and a temporary folder to check.
 async function reviewWithHangingGit(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-hang-'))
@@ -151,6 +224,22 @@ test('marginalia exits with its agent, whatever a page or git is doing', { skip:
   page.pause()
   git.hangOn('for-each-ref')
   fetch(`http://${host}/api/bases?q=x`).catch(() => {})
+  const hung = await git.hung()
+  const closedAt = Date.now()
+  child.stdin.end()
+  assert.deepEqual(await exited, [0, null])
+  assert.ok(Date.now() - closedAt < 4000, `took ${Date.now() - closedAt}ms`)
+  assert.ok(await goneWithin(2000, hung))
+})
+
+test('marginalia exits with its agent while a start waits for git', { skip: process.platform === 'win32' }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'marginalia-hang-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
+  execFileSync('git', ['init', '-q'], { cwd: dir })
+  const git = hangingGit(dir)
+  git.hangOn('add --all')
+  const { child, exited } = await spawnServer({ cwd: dir, env: { ...process.env, PATH: git.path, MARGINALIA_AUTO_START: '1' } })
+  t.after(() => { child.kill('SIGKILL') })
   const hung = await git.hung()
   const closedAt = Date.now()
   child.stdin.end()

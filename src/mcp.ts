@@ -40,8 +40,9 @@ interface McpOptions {
   getUrl: () => string
   /** The address for commands on this machine, if one works without a token. */
   getLocalUrl: () => string | undefined
-  startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
-  stopServer: () => Promise<void>
+  startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }, signal?: AbortSignal) => Promise<string>
+  /** Returns whether there was a review to stop. */
+  stopServer: (signal?: AbortSignal) => Promise<boolean>
   isRunning: () => boolean
   /** Why no review is running, for the agent to relay. */
   notRunning: () => string
@@ -424,7 +425,7 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
       codex.thread = thread
       if (isRunning()) void checkDelivery()
     }
-    const result = await callTool(req)
+    const result = await callTool(req, signal)
     // Those that waited for the thread to be known, unless the call fetched them.
     if (isRunning()) signalComments()
     // Told here, the agent isn't woken for it. The result of a cancelled call isn't sent.
@@ -433,14 +434,14 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
     return result
   })
 
-  async function callTool(req: CallToolRequest): Promise<CallToolResult> {
+  async function callTool(req: CallToolRequest, signal: AbortSignal): Promise<CallToolResult> {
     if (req.params.name !== 'poll_comments') review.noteActivity()
     switch (req.params.name) {
       case 'start': {
         const parsed = parseArgs(StartArgs, req.params.arguments ?? {})
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
         try {
-          const url = await startServer(parsed.data)
+          const url = await startServer(parsed.data, signal)
           return { content: [{ type: 'text', text: await withDelivery(`marginalia started at ${url}`) }] }
         } catch (err) {
           return { content: [{ type: 'text', text: `failed to start: ${err instanceof Error ? err.message : err}` }] }
@@ -453,11 +454,8 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
         return { content: [{ type: 'text', text: parsed.data.title ? `title set to "${parsed.data.title}"` : 'title cleared' }] }
       }
       case 'stop': {
-        if (!isRunning()) {
-          return { content: [{ type: 'text', text: notRunning() }] }
-        }
-        await stopServer()
-        return { content: [{ type: 'text', text: 'marginalia stopped' }] }
+        // This waits for a start still on its way, so there can be one to stop though none is running yet.
+        return { content: [{ type: 'text', text: await stopServer(signal) ? 'marginalia stopped' : notRunning() }] }
       }
       case 'reply': {
         if (!isRunning()) {

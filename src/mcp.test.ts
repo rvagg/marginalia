@@ -29,7 +29,7 @@ function serve(review: Review, options: Partial<Parameters<typeof createMcpServe
     getUrl: () => URL,
     getLocalUrl: () => undefined,
     startServer: async () => URL,
-    stopServer: async () => {},
+    stopServer: async () => false,
     isRunning: () => true,
     notRunning: () => 'marginalia is not running',
     ...options

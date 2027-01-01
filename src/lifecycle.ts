@@ -42,3 +42,20 @@ export function closeWithin(server: Server, graceMs: number): () => Promise<void
     clearTimeout(cutOff)
   }
 }
+
+/**
+ * Returns a function that runs tasks one at a time, in the order it's given
+ * them. One that fails doesn't hold up the next, and one whose signal is aborted
+ * before its turn doesn't run.
+ */
+export function takeTurns(): <T>(task: () => Promise<T>, signal?: AbortSignal) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve()
+  return (task, signal) => {
+    const result = last.then(() => {
+      signal?.throwIfAborted()
+      return task()
+    })
+    last = result.catch(() => {})
+    return result
+  }
+}
