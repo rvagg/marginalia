@@ -11,6 +11,7 @@ function judge(session: Partial<AgentSession>, claude: Partial<ClaudeSession> = 
     subscribed: false,
     waiting: false,
     localUrl: undefined,
+    codexWakes: async () => false,
     dir: '.',
     base: undefined,
     claude: { sessionId: 'abc-123', entrypoint: 'cli', command: async () => 'claude', ...claude },
@@ -74,16 +75,23 @@ test('Claude Code without channels is given a command to wait with, and the advi
 
 test('other clients are told to poll, and omp which setting to change', async () => {
   assert.match(await describe({ client: 'omp-coding-agent' }), /omp config set mcp\.notifications true/)
-  for (const client of ['codex-mcp-client', undefined]) {
-    const other = await describe({ client })
-    assert.match(other, /won't reach you by themselves: this client doesn't subscribe/)
-    assert.match(other, /poll_comments/)
-  }
+  const other = await describe({ client: undefined })
+  assert.match(other, /won't reach you by themselves: this client doesn't subscribe/)
+  assert.match(other, /poll_comments/)
+})
+
+test('Codex is told to poll only if marginalia has no way to wake it', async () => {
+  const client = 'codex-mcp-client'
+  assert.match(await describe({ client, codexWakes: async () => true }), /^Comments should reach you by themselves/)
+  const off = await describe({ client })
+  assert.match(off, /won't reach you by themselves: marginalia couldn't wake this session/)
+  assert.match(off, /poll_comments.*version 0\.149\.0 or later/)
 })
 
 test('the reviewer is told to ask only when marginalia is sure of it', async () => {
   const ask = async (session: Partial<AgentSession>, claude?: Partial<ClaudeSession>) => (await judge(session, claude)).ask
   assert.equal(await ask({ client: 'codex-mcp-client' }), true)
+  assert.equal(await ask({ client: 'codex-mcp-client', codexWakes: async () => true }), false)
   assert.equal(await ask({}), true)
   assert.equal(await ask({ client: 'omp-coding-agent', subscribed: true }), false)
   assert.equal(await ask({ localUrl: 'http://127.0.0.1:3456' }), false)

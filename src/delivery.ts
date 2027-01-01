@@ -1,3 +1,4 @@
+import { CODEX_CLIENT } from './codex.js'
 import type { ClaudeSession, Session } from './session.js'
 
 const CHANNELS_FLAG = '--dangerously-load-development-channels'
@@ -19,6 +20,8 @@ export interface AgentSession extends Session {
   waiting: boolean
   /** The review's address for commands on this machine, or undefined if there isn't one without a token. */
   localUrl: string | undefined
+  /** Whether Codex will pass on that there's a comment. Only asked about a Codex session. */
+  codexWakes: () => Promise<boolean>
 }
 
 export interface Delivery {
@@ -39,6 +42,11 @@ export async function describeDelivery(session: AgentSession): Promise<Delivery>
   if (session.subscribed) return live(LIVE)
   if (session.client === 'omp-coding-agent') {
     return off("Oh My Pi isn't set to pass them on", 'run `omp config set mcp.notifications true` and restart omp')
+  }
+  if (session.client === CODEX_CLIENT) {
+    return await session.codexWakes()
+      ? live(LIVE)
+      : off("marginalia couldn't wake this session with `codex queue`", 'check that `codex` is on the PATH and is version 0.149.0 or later')
   }
   if (session.client !== 'claude-code') return off("this client doesn't subscribe to them")
   if (session.waiting) return live(WAITING)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
+import { fakeCodex } from './test-util/fake-codex.js'
 import { openSession, until, type Message, type Session } from './test-util/session.js'
 
 // What an agent and a page can count on, from a real marginalia process. Only
@@ -251,6 +252,180 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.match(await second, /^<channel [^>]*message_id="2".*>\nAnd this\?\n/)
     await agent.call('get_url')
     assert.equal(agent.count(CHANNEL), 0)
+  })
+
+  test('a comment wakes Codex, which fetches it with any that came after', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent } = session
+    const { report, page } = await reviewing(session)
+    assert.match(report, /\n\nComments should reach you by themselves/)
+    assert.equal(page.init.pickup.ask, false)
+
+    const nudge = '--thread thread-1 --message I commented in marginalia. Call poll_comments and answer there.'
+    await page.submit(onLine2('Why 2?'))
+    await until('Codex has been woken', async () => codex.queued().length > 0)
+    await page.submit({ type: 'general', text: 'Nice.' })
+    // Codex is slower to answer this than to take a message, so a second would be noted by now.
+    await agent.call('get_url')
+    assert.deepEqual(codex.queued(), [nudge])
+    assert.match(await agent.call('poll_comments'), /Why 2\?\n[^]*Nice\.\n/)
+
+    await page.submit({ type: 'general', text: 'One more thing.' })
+    await until('Codex has been woken again', async () => codex.queued().length > 1)
+    assert.deepEqual(codex.queued(), [nudge, nudge])
+    assert.equal(agent.count(CHANNEL), 0)
+  })
+
+  test("the reviewer has to ask a Codex that can't be woken, until it can", { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent, start, openPage } = session
+    const { page } = await reviewing(session)
+    codex.become('refusing')
+    await page.submit({ type: 'general', text: 'First.' })
+    assert.equal((await page.next('pickup')).ask, true)
+    assert.match(await agent.call('get_url'), /Comments won't reach you by themselves: marginalia couldn't wake/)
+
+    codex.become('working')
+    await page.submit({ type: 'general', text: 'Second.' })
+    assert.equal((await page.next('pickup')).ask, false)
+    assert.match(await agent.call('get_url'), /Comments should reach you by themselves/)
+    assert.match(await agent.call('poll_comments'), /First\.\n[^]*Second\.\n/)
+
+    for (const state of ['old', 'hanging'] as const) {
+      codex.become(state)
+      assert.match(await start(), /Comments won't reach you by themselves: marginalia couldn't wake/, state)
+      assert.equal((await openPage()).init.pickup.ask, true, state)
+    }
+  })
+
+  test('a wakeup that fails counts for more than a check that passes after it', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent, openPage } = session
+    const { page } = await reviewing(session)
+    codex.become('refusing')
+    const before = codex.checks()
+    const answer = agent.call('get_url')
+    await until('codex is being checked', async () => codex.checks() > before)
+    await page.submit({ type: 'general', text: 'Anyone?' })
+    assert.equal((await page.next('pickup')).ask, true)
+    assert.match(await answer, /Comments won't reach you by themselves/)
+    assert.equal((await openPage()).init.pickup.ask, true)
+  })
+
+  test('a comment made before Codex has said which thread it is wakes it once it has', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await page.submit({ type: 'general', text: 'First.' })
+    agent.meta = { threadId: 'thread-1' }
+    assert.match(await agent.call('get_url'), /Comments should reach you by themselves/)
+    await until('Codex has been woken', async () => codex.queued().length > 0)
+    assert.equal(agent.count(CHANNEL), 0)
+  })
+
+  test('the page stops saying to ask once Codex has said which thread it is, whatever it called', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    assert.equal(page.init.pickup.ask, true)
+    agent.meta = { threadId: 'thread-1' }
+    await agent.call('poll_comments')
+    assert.equal((await page.next('pickup')).ask, false)
+  })
+
+  test('the reviewer still has to ask while a wakeup is tried again', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent, openPage } = session
+    const { page } = await reviewing(session)
+    codex.become('refusing')
+    await page.submit({ type: 'general', text: 'First.' })
+    assert.equal((await page.next('pickup')).ask, true)
+
+    codex.become('stalling')
+    await page.submit({ type: 'general', text: 'Second.' })
+    assert.match(await agent.call('get_url'), /Comments won't reach you by themselves/)
+    assert.equal((await openPage()).init.pickup.ask, true)
+  })
+
+  test("Codex isn't woken for a comment it was told of while subscribed", { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await agent.client.subscribeResource(PENDING)
+    await page.submit({ type: 'general', text: 'First.' })
+    await agent.next(UPDATED)
+    await agent.client.unsubscribeResource(PENDING)
+
+    agent.meta = { threadId: 'thread-1' }
+    await agent.call('get_url')
+    // Codex is slower to answer this than to take a message, so one sent after the first call would be noted by now.
+    await agent.call('get_url')
+    assert.deepEqual(codex.queued(), [])
+  })
+
+  test('a comment made before Codex has said which thread it is reaches it by a subscription that comes first', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await page.submit({ type: 'general', text: 'First.' })
+    await agent.client.subscribeResource(PENDING)
+    await agent.next(UPDATED)
+
+    agent.meta = { threadId: 'thread-1' }
+    await agent.call('get_url')
+    await agent.client.unsubscribeResource(PENDING)
+    // Codex is slower to answer this than to take a message, so one sent by then would be noted by now.
+    await agent.call('get_url')
+    assert.deepEqual(codex.queued(), [])
+  })
+
+  test('subscribing counts for more than a check that began before it', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent, openPage } = session
+    const { page } = await reviewing(session)
+    codex.become('refusing')
+    await page.submit({ type: 'general', text: 'Anyone?' })
+    assert.equal((await page.next('pickup')).ask, true)
+
+    const before = codex.checks()
+    const answer = agent.call('get_url')
+    await until('codex is being checked', async () => codex.checks() > before)
+    await agent.client.subscribeResource(PENDING)
+    assert.match(await answer, /Comments should reach you by themselves/)
+    assert.equal((await openPage()).init.pickup.ask, false)
+  })
+
+  test('Codex is woken again after a spell of subscribing to comments', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await page.submit({ type: 'general', text: 'First.' })
+    await until('Codex has been woken', async () => codex.queued().length > 0)
+    await agent.call('poll_comments')
+
+    await agent.client.subscribeResource(PENDING)
+    await page.submit({ type: 'general', text: 'Second.' })
+    await agent.next(UPDATED)
+    await agent.client.unsubscribeResource(PENDING)
+    await page.submit({ type: 'general', text: 'Third.' })
+    await until('Codex has been woken again', async () => codex.queued().length > 1)
+  })
+
+  test('only the tools that start and stop a review leave Codex to ask the user first', async t => {
+    const { agent } = await openSession(t, { client: 'codex-mcp-client' })
+    const { tools } = await agent.client.listTools()
+    const asks = tools.filter(({ annotations }) => annotations?.destructiveHint !== false || annotations.openWorldHint !== false)
+    assert.deepEqual(asks.map(({ name }) => name), ['start', 'stop'])
   })
 
   test('a client that has to be asked polls for comments, and the page says so', async t => {

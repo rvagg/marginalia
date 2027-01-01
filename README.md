@@ -111,7 +111,9 @@ With MCP Update Injection enabled, OMP subscribes to `marginalia://comments/pend
 
 ### Codex
 
-Codex can list and read MCP resources, but does not subscribe to them or inject resource updates into the model turn. Browser comments are queued and must be drained with the `poll_comments` tool or the `/api/pending-comments` HTTP endpoint. The review UI, live diff updates, and MCP tools still work.
+When you comment, marginalia uses `codex queue` to send the session a message, "I commented in marginalia. Call poll_comments and answer there." Codex treats it as something you typed. It starts within about 10 seconds, or once it has finished what it's doing.
+
+This needs Codex 0.149.0 or later, with `codex` on the `PATH`. If marginalia can't wake the session, Codex says so when it starts the review, and the page shows a notice. Then ask it to "check marginalia" after you comment.
 
 Add marginalia to `~/.codex/config.toml`:
 
@@ -148,11 +150,11 @@ If Codex is sandboxing local commands, allow the MCP launch command so marginali
 prefix_rule(pattern=["node", "/path/to/marginalia/dist/server.js"], decision="allow")
 ```
 
-For a live review loop, you can ask Codex to make it work, e.g.:
+If you've set `CODEX_HOME`, Codex doesn't pass it on by itself, and without it marginalia can't find your sessions. Add this line to the `[mcp_servers.marginalia]` table you already have, above `[mcp_servers.marginalia.env]`:
 
-> "For the next 30 minutes, poll marginalia for comments every 5 seconds and reply to each thread."
-
-Codex repeatedly calls `poll_comments` while that turn remains active. Approve the polling and reply tools if prompted.
+```toml
+env_vars = ["CODEX_HOME"]
+```
 
 ### Other MCP harnesses
 
