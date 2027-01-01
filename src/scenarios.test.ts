@@ -326,6 +326,37 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.deepEqual((await session.openPage()).init.threads.map(({ id }: Message) => id), ['t_1', 't_2'])
   })
 
+  test('the agent hears once, with whatever it does next, which threads a commit put away unresolved', async t => {
+    const session = await openSession(t)
+    const { agent, git, write } = session
+    await write('a.ts', 'one\n2\nthree\n')
+    await session.start()
+    const page = await session.openPage()
+    await agent.call('comment', { file: 'a.ts', line: 2, text: 'Is this\nstill counted?' })
+    for (const [id, message_id] of [['t_2', '1'], ['t_3', '2']] as const) {
+      await page.submit({ type: 'comment', file: 'a.ts', line: 0, text: 'Why 2?' })
+      const said = await agent.call('reply', { thread_id: id, message_id, text: 'It reads better' })
+      assert.equal(said, `replied to ${id} through message ${message_id}`)
+    }
+    page.send({ type: 'resolve', thread_id: 't_3', resolved: true })
+    await editAndUndo(session, page)
+    git('commit', '-q', '-a', '-m', 'change a')
+    await page.next('threads')
+
+    // The commit alone tells the agent nothing. The next comment has only what the reviewer wrote.
+    await page.submit({ type: 'general', text: 'What next?' })
+    assert.equal((await agent.next(CHANNEL)).content, 'Why 2?')
+    assert.equal((await agent.next(CHANNEL)).content, 'Why 2?')
+    assert.equal((await agent.next(CHANNEL)).content, 'What next?')
+    assert.equal(agent.count(CHANNEL), 0)
+    const reply = () => agent.call('reply', { thread_id: 't_4', message_id: '3', text: 'Looking', ephemeral: true })
+    const [done, , ...left] = (await reply()).split('\n').filter(Boolean)
+    assert.equal(done, 'replied to t_4 through message 3 (ephemeral)')
+    assert.deepEqual(left.slice(0, 2), ['- t_1 on a.ts, which you started: "Is this still counted?"', '- t_2 on a.ts, where you answered: "It reads better"'])
+    assert.equal(left.length, 3)
+    assert.equal(await reply(), 'replied to t_4 through message 3 (ephemeral)')
+  })
+
   test('a thread that was put away comes back whole when the agent says it is on to something', async t => {
     const session = await openSession(t)
     const { agent, git, write } = session

@@ -59,10 +59,9 @@ export class Agent extends Inbox {
 
   /** Call a tool and return what it says. */
   async call(name: string, args: Record<string, unknown> = {}): Promise<string> {
-    const { content: [first] } = CallToolResultSchema.parse(
+    const { content } = CallToolResultSchema.parse(
       await this.client.callTool({ name, arguments: args }, undefined, { timeout: PATIENCE_MS }))
-    assert.equal(first?.type, 'text')
-    return first.text
+    return content.map(part => part.type === 'text' ? part.text : assert.fail(`${name} returned ${part.type}`)).join('\n\n')
   }
 }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ThreadLog } from './threads.js'
+import { ThreadLog, type Thread } from './threads.js'
 
 test('ThreadLog keeps threads in the order they were opened', () => {
   const log = new ThreadLog()
@@ -64,4 +64,33 @@ test('ThreadLog lists what was put away by commit, latest first, and a message p
   assert.equal(log.bringBack('t_4'), undefined)
   assert.deepEqual(log.list().map(({ id }) => id), ['t_1', 't_2', 't_4', 't_5'])
   assert.deepEqual(log.earlier(), [{ ...older, threads: ['t_3'] }])
+})
+
+test('ThreadLog gives each thread that was left once, until there is more in it', () => {
+  const log = new ThreadLog()
+  const earlier = { hash: 'abc', subject: 'change', at: 1 }
+  const threads = ['shown', 'left', 'resolved', 'back'].map(text => log.open({ file: null }, { from: 'assistant', text, at: 1 }))
+  const [, left, resolved, back] = threads as [Thread, Thread, Thread, Thread]
+  for (const thread of [left, resolved]) thread.earlier = earlier
+  back.earlier = { ...earlier, back: true }
+  log.setResolved(resolved.id, true)
+  assert.deepEqual(log.takeLeft(), [left])
+  assert.deepEqual(log.takeLeft(), [])
+  // As when the commit is amended.
+  left.earlier = { ...earlier, hash: 'def' }
+  assert.deepEqual(log.takeLeft(), [])
+  log.add(left.id, { from: 'assistant', text: 'more', at: 2 })
+  assert.deepEqual(log.takeLeft(), [])
+  left.earlier = earlier
+  assert.deepEqual(log.takeLeft(), [left])
+})
+
+test("ThreadLog doesn't give a thread that the reviewer had the last word in", () => {
+  const log = new ThreadLog()
+  const thread = log.open({ file: null }, { from: 'user', text: 'never mind', at: 1 })
+  log.setResolved(thread.id, true)
+  thread.earlier = { hash: 'abc', subject: 'change', at: 1 }
+  // From a page that hasn't heard that it was put away.
+  log.setResolved(thread.id, false)
+  assert.deepEqual(log.takeLeft(), [])
 })

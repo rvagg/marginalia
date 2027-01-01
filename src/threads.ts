@@ -65,6 +65,8 @@ export class ThreadLog {
   #threads = new Map<string, Thread>()
   /** Counts on through a restart, so that an id from the review before names nothing. */
   #count = 0
+  /** How many messages a thread had when the agent was told that it was left. */
+  readonly #told = new WeakMap<Thread, number>()
 
   open(thread: NewThread, message: ThreadMessage): Thread {
     const opened: Thread = { id: `t_${++this.#count}`, ...thread, resolved: false, messages: [message] }
@@ -131,6 +133,13 @@ export class ThreadLog {
 
   putAwayWith(hash: string): Thread[] {
     return this.all().filter(thread => isPutAway(thread) && thread.earlier?.hash === hash)
+  }
+
+  /** The threads that were put away unresolved, with the agent's word the last. Each is given once, unless there's more in it by then. */
+  takeLeft(): Thread[] {
+    const left = this.all().filter(thread => isPutAway(thread) && !thread.resolved && !isWaiting(thread) && this.#told.get(thread) !== thread.messages.length)
+    for (const thread of left) this.#told.set(thread, thread.messages.length)
+    return left
   }
 
   clear(): void {

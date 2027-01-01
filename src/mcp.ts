@@ -5,7 +5,9 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
   SubscribeRequestSchema,
-  UnsubscribeRequestSchema
+  UnsubscribeRequestSchema,
+  type CallToolRequest,
+  type CallToolResult
 } from '@modelcontextprotocol/sdk/types.js'
 import { readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
@@ -17,12 +19,15 @@ import { describeDelivery } from './delivery.js'
 import type { DrawingBoard, DrawingReport } from './drawings.js'
 import { getAgentDisplayName } from './http.js'
 import type { Session } from './session.js'
-import type { ThreadLog, ThreadMessage } from './threads.js'
+import type { Thread, ThreadLog, ThreadMessage } from './threads.js'
 
 const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
 const MAX_DRAWING_BYTES = 512 * 1024
 // Long enough for a tab in the background, whose timers run slowly.
 const DRAWN_TIMEOUT_MS = 5000
+// Of the threads left at a commit, how many the agent is told of, and how much it's reminded it said in each.
+const MAX_LEFT = 10
+const MAX_QUOTE = 200
 
 export type BroadcastFn = (msg: Record<string, unknown>) => void
 
@@ -331,7 +336,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'poll_comments',
-        description: 'Check for pending review comments from the marginalia UI. Returns formatted comments or empty string if none. Use this when comments do not reach you by themselves.',
+        description: 'Check for pending review comments from the marginalia UI. Returns the comments, or "(no pending comments)". Use this when comments do not reach you by themselves.',
         inputSchema: {
           type: 'object' as const,
           properties: {}
@@ -377,7 +382,15 @@ export function createMcpServer(opts: McpOptions) {
     return describeDrawn(title, drawn && { report: await drawn })
   }
 
-  mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
+  mcp.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
+    const result = await callTool(req)
+    // Told here, the agent isn't woken for it. The result of a cancelled call isn't sent.
+    const left = isRunning() && !signal.aborted ? threads.takeLeft() : []
+    if (left.length) result.content.push({ type: 'text', text: describeLeft(left) })
+    return result
+  })
+
+  async function callTool(req: CallToolRequest): Promise<CallToolResult> {
     if (req.params.name !== 'poll_comments') noteActivity()
     switch (req.params.name) {
       case 'start': {
@@ -471,7 +484,7 @@ export function createMcpServer(opts: McpOptions) {
       default:
         throw new Error(`unknown tool: ${req.params.name}`)
     }
-  })
+  }
 
   // Permission relay
 
@@ -517,6 +530,22 @@ function describeThread(id: string, { file, start, code, ...end }: ThreadPlace, 
   const lines = [...(start ? [describe(start)] : []), ...(code && code.split('\n').length > 2 ? ['...'] : []), describe(end)]
   return `Started thread ${id} on ${file}:\n${lines.join('\n')}` +
     (inDiff ? '' : "\n\nThe file isn't in the diff, so the thread is only in the Comments panel. If the user needs to see the code around it, open that with show_context and the thread shows there too.")
+}
+
+/** Tells the agent which threads a commit put away unresolved. */
+function describeLeft(threads: Thread[]): string {
+  const lines = threads.slice(-MAX_LEFT).map(({ id, file, messages }) => {
+    const { text, drawing } = messages.at(-1)!
+    return `- ${id}${file === null ? '' : ` on ${quote(file)}`}, ${messages.some(({ from }) => from === 'user') ? 'where you answered' : 'which you started'}: "${quote(drawing ? `(the tab "${drawing.title}")` : text)}"`
+  })
+  const more = threads.length - lines.length
+  return `A commit has put away these threads, which the user hadn't resolved. You had the last word in each:\n${lines.join('\n')}${more ? `\n- and ${more} before these` : ''}\n\nThis is for your information, and isn't in itself a reason to act. But if it mattered that the user saw one, because it asks them something or raises a problem that the commit still has, remind them in a sentence as part of your next answer.`
+}
+
+/** Text on one line that can't pass for a comment. If it's long it loses its middle, so that a question at the end is kept. */
+function quote(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return escapeXmlText(line.length > MAX_QUOTE ? `${line.slice(0, MAX_QUOTE / 2)} ... ${line.slice(-MAX_QUOTE / 2)}`.toWellFormed() : line)
 }
 
 /** Tells the agent how its drawing came out. Without `page`, no browser has the review open. */
