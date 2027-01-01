@@ -1,3 +1,14 @@
+## [0.26.1](https://github.com/rvagg/marginalia/compare/v0.26.0...v0.26.1) (2027-01-01)
+
+### Bug Fixes
+
+* run starts and stops one at a time ([#141](https://github.com/rvagg/marginalia/issues/141)) ([e403cb0](https://github.com/rvagg/marginalia/commit/e403cb041607db317590d3d9a6f962fdf2942367))
+
+### Code Refactoring
+
+* keep a review's diff in an object of its own ([#140](https://github.com/rvagg/marginalia/issues/140)) ([da7c34c](https://github.com/rvagg/marginalia/commit/da7c34cd13877cfbb321564c1ddaaaae39c5b0d9))
+* split up the page's code ([#142](https://github.com/rvagg/marginalia/issues/142)) ([5ffbdc1](https://github.com/rvagg/marginalia/commit/5ffbdc11601c42c1aa95612d07b2d19e53751a1b))
+
 ## [0.26.0](https://github.com/rvagg/marginalia/compare/v0.25.1...v0.26.0) (2027-01-01)
 
 ### Features
