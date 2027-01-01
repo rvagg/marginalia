@@ -45,7 +45,7 @@ function fakeClock() {
 test('the watch fires once after a quiet stretch, and each touch restarts it', () => {
   const { clock, advance } = fakeClock()
   let fired = 0
-  const watch = watchIdle(10_000, () => { fired++ }, clock)
+  const watch = watchIdle(10_000, () => { fired++ }, { clock })
   advance(9_000)
   watch.touch()
   advance(9_000)
@@ -59,7 +59,7 @@ test('the watch fires once after a quiet stretch, and each touch restarts it', (
 test('a cancelled watch never fires', () => {
   const { clock, advance, pending } = fakeClock()
   let fired = 0
-  watchIdle(10_000, () => { fired++ }, clock).cancel()
+  watchIdle(10_000, () => { fired++ }, { clock }).cancel()
   advance(20_000)
   assert.equal(fired, 0)
   assert.equal(pending(), 0)
@@ -68,9 +68,33 @@ test('a cancelled watch never fires', () => {
 test('a wait longer than one timer allows is made of several', () => {
   const { clock, advance } = fakeClock()
   let fired = 0
-  watchIdle(30 * 86_400_000, () => { fired++ }, clock)
+  watchIdle(30 * 86_400_000, () => { fired++ }, { clock })
   advance(29 * 86_400_000)
   assert.equal(fired, 0)
   advance(86_400_000)
+  assert.equal(fired, 1)
+})
+
+test('activity while the watch waits its turn puts it off, and cancelling it then still counts', async () => {
+  const { clock, advance } = fakeClock()
+  const waiting: (() => Promise<void>)[] = []
+  let fired = 0
+  const watch = () => watchIdle(10_000, () => { fired++ }, { clock, inTurn: async task => { waiting.push(task) } })
+  const takeTurn = () => waiting.shift()!()
+  const { touch } = watch()
+  advance(12_000)
+  touch()
+  advance(1_000)
+  await takeTurn()
+  advance(8_000)
+  assert.deepEqual([fired, waiting.length], [0, 0])
+  advance(1_000)
+  await takeTurn()
+  assert.equal(fired, 1)
+
+  const { cancel } = watch()
+  advance(10_000)
+  cancel()
+  await takeTurn()
   assert.equal(fired, 1)
 })

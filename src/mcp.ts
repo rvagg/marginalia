@@ -41,7 +41,8 @@ interface McpOptions {
   /** The address for commands on this machine, if one works without a token. */
   getLocalUrl: () => string | undefined
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
-  stopServer: () => Promise<void>
+  /** Returns whether there was a review to stop. */
+  stopServer: () => Promise<boolean>
   isRunning: () => boolean
   /** Why no review is running, for the agent to relay. */
   notRunning: () => string
@@ -453,11 +454,8 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
         return { content: [{ type: 'text', text: parsed.data.title ? `title set to "${parsed.data.title}"` : 'title cleared' }] }
       }
       case 'stop': {
-        if (!isRunning()) {
-          return { content: [{ type: 'text', text: notRunning() }] }
-        }
-        await stopServer()
-        return { content: [{ type: 'text', text: 'marginalia stopped' }] }
+        // This waits for a start still on its way, so there can be one to stop though none is running yet.
+        return { content: [{ type: 'text', text: await stopServer() ? 'marginalia stopped' : notRunning() }] }
       }
       case 'reply': {
         if (!isRunning()) {

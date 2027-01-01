@@ -15,7 +15,7 @@ import { Review } from './review.js'
 import { findReviewer } from './reviewer.js'
 import { describeSession } from './session.js'
 import { cleanUp } from './commands.js'
-import { closeWithin, watchParentDisconnect } from './lifecycle.js'
+import { closeWithin, takeTurns, watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
 import { describeIdle, type IdleHistory } from './idle.js'
 import { formatDuration, parseDuration, watchIdle, type IdleWatch } from './idle-stop.js'
@@ -45,6 +45,8 @@ let serverUrl = ''
 let localUrl: string | undefined
 let closeHttp: (() => Promise<void>) | null = null
 let idleWatch: IdleWatch | null = null
+// A start takes a while, and another start or a stop in the middle of it would lose track of a server.
+const inTurn = takeTurns()
 
 // Lifecycle
 
@@ -82,15 +84,17 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ close
 
 type StartOptions = { dir?: string; base?: string; port?: number; host?: string; title?: string }
 
-export async function startServer(opts: StartOptions = {}): Promise<string> {
-  try {
-    const url = await startReview(opts)
-    delete idle.failedStart
-    return url
-  } catch (err) {
-    idle.failedStart = { error: err instanceof Error ? err.message : String(err), at: Date.now() }
-    throw err
-  }
+export function startServer(opts: StartOptions = {}): Promise<string> {
+  return inTurn(async () => {
+    try {
+      const url = await startReview(opts)
+      delete idle.failedStart
+      return url
+    } catch (err) {
+      idle.failedStart = { error: err instanceof Error ? err.message : String(err), at: Date.now() }
+      throw err
+    }
+  })
 }
 
 /** A folder as seen from the session's. path.join would drop `link/..` without following the link. */
@@ -124,9 +128,7 @@ async function startReview(opts: StartOptions): Promise<string> {
     reviewer: await reviewer,
     token: FIXED_TOKEN ?? randomBytes(18).toString('base64url')
   }
-  if (closeHttp) {
-    await stopServer()
-  }
+  await closeReview()
   review.open(opening)
 
   const result = await tryListen(port, host, 1)
@@ -135,7 +137,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   localUrl = loopbackUrl(result.host, result.port)
 
   review.diff.follow()
-  if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => { void stopIdle(idleStopMs) })
+  if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => stopIdle(idleStopMs), { inTurn })
 
   // The token stays out of the client's logs.
   process.stderr.write(`marginalia: listening on ${result.host}:${result.port}\n`)
@@ -149,10 +151,19 @@ async function startReview(opts: StartOptions): Promise<string> {
 async function stopIdle(afterMs: number): Promise<void> {
   const why = `after ${formatDuration(afterMs)} without activity`
   process.stderr.write(`marginalia: stopping the review of ${review.diff.projectDir} ${why}\n`)
-  await stopServer(why)
+  await closeReview(why)
 }
 
-export async function stopServer(why?: string): Promise<void> {
+/** Stop the review, and say whether there was one. */
+export function stopServer(): Promise<boolean> {
+  return inTurn(async () => {
+    const running = closeHttp !== null
+    await closeReview()
+    return running
+  })
+}
+
+async function closeReview(why?: string): Promise<void> {
   idleWatch?.cancel()
   idleWatch = null
   if (closeHttp) {
@@ -196,7 +207,8 @@ function logExit(reason: string): void {
 function exitOnParentDisconnect(): void {
   watchParentDisconnect(process.stdin, process.stdout, process.stderr, (reason) => {
     logExit(reason)
-    void Promise.race([stopServer(), delay(EXIT_LIMIT_MS)]).finally(() => process.exit(0))
+    // Out of turn, as a start can take minutes.
+    void Promise.race([closeReview(), delay(EXIT_LIMIT_MS)]).finally(() => process.exit(0))
   })
   // Logged, then re-raised: the handler is gone, so the default disposition kills the process as before.
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {

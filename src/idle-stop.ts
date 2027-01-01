@@ -37,20 +37,31 @@ export interface IdleWatch {
   cancel: () => void
 }
 
-/** Calls onIdle once, after afterMs with no touch. */
-export function watchIdle(afterMs: number, onIdle: () => void, clock: Clock = systemClock): IdleWatch {
+interface IdleOptions {
+  clock?: Clock
+  /** Runs a task once those ahead of it are done. */
+  inTurn?: (task: () => Promise<void>) => Promise<void>
+}
+
+/** Calls onIdle once, after afterMs with no touch. Whatever goes ahead of it in turn can still cancel it, or be activity. */
+export function watchIdle(afterMs: number, onIdle: () => void | Promise<void>, { clock = systemClock, inTurn = task => task() }: IdleOptions = {}): IdleWatch {
   let last = clock.now()
   let timer: unknown
+  let cancelled = false
   // A touch only moves the deadline; the timer finds it when it fires.
-  const arm = (ms: number) => { timer = clock.setTimeout(check, Math.min(ms, MAX_TIMER_MS)) }
-  const check = () => {
+  const arm = (ms: number) => { timer = clock.setTimeout(() => { void inTurn(check) }, Math.min(ms, MAX_TIMER_MS)) }
+  const check = async () => {
+    if (cancelled) return
     const quiet = clock.now() - last
-    if (quiet >= afterMs) onIdle()
+    if (quiet >= afterMs) await onIdle()
     else arm(afterMs - quiet)
   }
   arm(afterMs)
   return {
     touch: () => { last = clock.now() },
-    cancel: () => { clock.clearTimeout(timer) }
+    cancel: () => {
+      cancelled = true
+      clock.clearTimeout(timer)
+    }
   }
 }
