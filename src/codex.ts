@@ -16,8 +16,12 @@ export class CodexWaker {
   thread: string | undefined
   readonly #mailbox: CommentMailbox
   readonly #onSent: (arrived: boolean) => void
-  // The last message, and the comment that it was sent for.
-  #last: { comment: number, failed: boolean } | undefined
+  // The comment that the last message was sent for, unless that failed.
+  #sentFor: number | undefined
+  // Whether the last message to finish failed. One that's being sent may yet fail too.
+  #failed = false
+  // The newest comment that came while the thread was unknown.
+  #missed: number | undefined
 
   /** Calls onSent with whether Codex took a message, unless there has been another since. */
   constructor(mailbox: CommentMailbox, onSent: (arrived: boolean) => void) {
@@ -28,27 +32,45 @@ export class CodexWaker {
   /** Whether a comment will wake the session, as far as marginalia can tell. */
   async works(): Promise<boolean> {
     // Looks at the last message after the check, as it may fail while that runs.
-    return this.thread !== undefined && await takesMessages() && !this.#last?.failed
+    return this.thread !== undefined && await takesMessages() && !this.#failed
   }
 
-  /** Wake the session if its thread is known, and it has comments to fetch and no message that it has yet to act on. */
+  /** Wake the session for a new comment, unless it has yet to act on a message, or its thread is unknown. */
   async wake(): Promise<void> {
-    const { unseen } = this.#mailbox
-    const newest = unseen.at(-1)
-    const last = this.#last
-    // It fetches every comment at once, so it hasn't acted on a message while the comment it was for is unseen.
-    const waiting = last && !last.failed && unseen.some(({ number }) => number === last.comment)
-    if (this.thread === undefined || !newest || waiting) return
-
-    const message = { comment: newest.number, failed: false }
-    this.#last = message
-    try {
-      await run('codex', ['queue', '--thread', this.thread, '--message', MESSAGE])
-    } catch (err) {
-      message.failed = true
-      process.stderr.write(`marginalia: couldn't tell Codex about a comment: ${err instanceof Error ? err.message : err}\n`)
+    const newest = this.#mailbox.unseen.at(-1)?.number
+    if (this.thread === undefined) {
+      this.#missed = newest
+      return
     }
-    if (this.#last === message) this.#onSent(!message.failed)
+    // It fetches every comment at once, so it hasn't acted on a message while the comment it was for is unseen.
+    if (newest === undefined || this.#isUnseen(this.#sentFor)) return
+
+    this.#sentFor = newest
+    const arrived = await sendMessage(this.thread)
+    if (this.#sentFor !== newest) return
+    if (!arrived) this.#sentFor = undefined
+    this.#failed = !arrived
+    this.#onSent(arrived)
+  }
+
+  /** Once the thread is known, wake the session for what came before, if it hasn't fetched that. */
+  async catchUp(): Promise<void> {
+    if (this.#isUnseen(this.#missed)) await this.wake()
+  }
+
+  #isUnseen(comment: number | undefined): boolean {
+    return this.#mailbox.unseen.some(({ number }) => number === comment)
+  }
+}
+
+/** Has Codex pass the message to a thread. Returns whether it took it. */
+async function sendMessage(thread: string): Promise<boolean> {
+  try {
+    await run('codex', ['queue', '--thread', thread, '--message', MESSAGE])
+    return true
+  } catch (err) {
+    process.stderr.write(`marginalia: couldn't tell Codex about a comment: ${err instanceof Error ? err.message : err}\n`)
+    return false
   }
 }
 

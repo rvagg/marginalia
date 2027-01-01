@@ -412,7 +412,7 @@ export function createMcpServer(opts: McpOptions) {
     }
     const result = await callTool(req)
     // A review that starts by itself may have had comments before marginalia knew who to wake.
-    if (introduced && isRunning() && !commentsSubscribed && !mailbox.waitedOn) void codex.wake()
+    if (introduced && isRunning() && !commentsSubscribed && !mailbox.waitedOn) void codex.catchUp()
     // Told here, the agent isn't woken for it. The result of a cancelled call isn't sent.
     const left = isRunning() && !signal.aborted ? threads.takeLeft() : []
     if (left.length) result.content.push({ type: 'text', text: describeLeft(left) })

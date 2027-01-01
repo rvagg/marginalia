@@ -11,21 +11,21 @@ export function fakeCodex(t: TestContext) {
   writeFileSync(join(bin, 'codex'), `#!/bin/sh
 case "$*" in *--help) echo check >> '${checks}';; esac
 case "$(cat '${state}') $*" in
-  refusing*--help) sleep 0.5; echo 'Usage: codex queue --thread <THREAD> --message <TEXT>';;
   hanging*) exec sleep 300;;
   old*--help) echo 'Usage: codex [OPTIONS] [PROMPT]';;
-  *--help) echo 'Usage: codex queue --thread <THREAD> --message <TEXT>';;
+  *--help) sleep 0.5; echo 'Usage: codex queue --thread <THREAD> --message <TEXT>';;
   working*) shift; echo "$*" >> '${log}';;
+  stalling*) sleep 2; echo 'Error: no such thread' >&2; exit 1;;
   *) echo 'Error: no such thread' >&2; exit 1;;
 esac
 `)
   chmodSync(join(bin, 'codex'), 0o755)
-  const become = (how: 'working' | 'refusing' | 'old' | 'hanging') => { writeFileSync(state, how) }
+  const become = (how: 'working' | 'refusing' | 'stalling' | 'old' | 'hanging') => { writeFileSync(state, how) }
   become('working')
   const lines = (file: string) => existsSync(file) ? readFileSync(file, 'utf-8').trim().split('\n') : []
   return {
     path: bin + delimiter + process.env.PATH,
-    /** Change what it does. When refusing messages, it's slow to say that it takes them. */
+    /** Change what it does. Saying that it takes messages is slower than taking or refusing one, unless it's stalling. */
     become,
     /** What each message was queued with, in order. */
     queued: () => lines(log),

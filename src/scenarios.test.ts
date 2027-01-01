@@ -266,7 +266,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     await page.submit(onLine2('Why 2?'))
     await until('Codex has been woken', async () => codex.queued().length > 0)
     await page.submit({ type: 'general', text: 'Nice.' })
-    // This runs codex too, so by its answer a second message would have been noted.
+    // Codex is slower to answer this than to take a message, so a second would be noted by now.
     await agent.call('get_url')
     assert.deepEqual(codex.queued(), [nudge])
     assert.match(await agent.call('poll_comments'), /Why 2\?\n[^]*Nice\.\n/)
@@ -336,6 +336,38 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     agent.meta = { threadId: 'thread-1' }
     await agent.call('poll_comments')
     assert.equal((await page.next('pickup')).ask, false)
+  })
+
+  test('the reviewer still has to ask while a wakeup is tried again', { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', meta: { threadId: 'thread-1' }, env: { PATH: codex.path } })
+    const { agent, openPage } = session
+    const { page } = await reviewing(session)
+    codex.become('refusing')
+    await page.submit({ type: 'general', text: 'First.' })
+    assert.equal((await page.next('pickup')).ask, true)
+
+    codex.become('stalling')
+    await page.submit({ type: 'general', text: 'Second.' })
+    assert.match(await agent.call('get_url'), /Comments won't reach you by themselves/)
+    assert.equal((await openPage()).init.pickup.ask, true)
+  })
+
+  test("Codex isn't woken for a comment it was told of while subscribed", { skip: process.platform === 'win32' }, async t => {
+    const codex = fakeCodex(t)
+    const session = await openSession(t, { client: 'codex-mcp-client', env: { PATH: codex.path } })
+    const { agent } = session
+    const { page } = await reviewing(session)
+    await agent.client.subscribeResource(PENDING)
+    await page.submit({ type: 'general', text: 'First.' })
+    await agent.next(UPDATED)
+    await agent.client.unsubscribeResource(PENDING)
+
+    agent.meta = { threadId: 'thread-1' }
+    await agent.call('get_url')
+    // Codex is slower to answer this than to take a message, so one sent after the first call would be noted by now.
+    await agent.call('get_url')
+    assert.deepEqual(codex.queued(), [])
   })
 
   test('subscribing counts for more than a check that began before it', { skip: process.platform === 'win32' }, async t => {
