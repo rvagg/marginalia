@@ -4,15 +4,12 @@ import { join } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { checkAccess, WS_PROTOCOL } from './access.js'
 import type { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js'
-import { CommentMailbox } from './comments.js'
 import { waitCommand } from './delivery.js'
-import type { DrawingBoard } from './drawings.js'
 import { searchBases } from './refs.js'
 import { vendorFile } from './vendor.js'
 import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
-import type { Pickup } from './pickup.js'
-import type { PollStatus } from './poller.js'
-import { isPutAway, type Thread, type ThreadLog } from './threads.js'
+import type { Review } from './review.js'
+import { isPutAway, type Thread } from './threads.js'
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -56,33 +53,6 @@ function linePoint(side: unknown, anchor: unknown): { side: 'left' | 'right', an
 
 function commitHash(value: unknown): string | undefined {
   return typeof value === 'string' && /^[0-9a-f]{40,64}$/.test(value) ? value : undefined
-}
-
-export interface WebState {
-  clients: Set<WebSocket>
-  lastDiff: string
-  diffFrom: string
-  projectDir: string
-  base?: string
-  mailbox: CommentMailbox
-  pickup: Pickup
-  threads: ThreadLog
-  drawings: DrawingBoard
-  // Grants browsers on other machines access; see access.ts.
-  token: string
-  poll: PollStatus
-  // Names one review; a page that reconnects to another one keeps its unsent drafts.
-  instance: string
-  // Names the agent session, for a user with several: a title the agent gives,
-  // and the client's session ID when it passes one.
-  title: string
-  session: string | null
-  // Heads the reviewer's comments, when this machine knows their name.
-  reviewer: string | null
-  // Called for whatever shows the reviewer is still there; see idle-stop.ts.
-  noteActivity: () => void
-  // client_ids of handled submissions, so a resent one is acknowledged but not repeated.
-  received: Set<string>
 }
 
 // The page talks only to this server: comment Markdown can't load or send
@@ -129,7 +99,7 @@ async function serveStatic(res: ServerResponse, filePath: string, policy = CONTE
   }
 }
 
-function handleHttpRequest(uiDir: string, state: WebState) {
+function handleHttpRequest(uiDir: string, review: Review) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://x')
 
@@ -151,7 +121,7 @@ function handleHttpRequest(uiDir: string, state: WebState) {
       return serveStatic(res, join(uiDir, staticFile))
     }
 
-    if (url.pathname.startsWith('/api/') && checkAccess(req, state.token) === 'deny') {
+    if (url.pathname.startsWith('/api/') && checkAccess(req, review.token) === 'deny') {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end('forbidden: ask the agent for the marginalia URL\n')
       return
@@ -165,15 +135,15 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 
     if (url.pathname === '/api/diff') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ diff: state.lastDiff, projectDir: state.projectDir, base: state.base ?? null }))
+      res.end(JSON.stringify({ diff: review.diff.text, projectDir: review.diff.projectDir, base: review.diff.base ?? null }))
       return
     }
 
     // The whole of a changed file, for the lines its diff leaves out.
     if (url.pathname.startsWith('/api/blob/')) {
-      state.noteActivity()
+      review.noteActivity()
       try {
-        const text = await readNewVersion(state.projectDir, state.lastDiff, url.pathname.slice('/api/blob/'.length))
+        const text = await readNewVersion(review.diff.projectDir, review.diff.text, url.pathname.slice('/api/blob/'.length))
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ text }))
       } catch {
@@ -185,15 +155,15 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 
     // The threads put away with a commit. The page gets only their IDs until it shows them.
     if (url.pathname.startsWith('/api/earlier/')) {
-      state.noteActivity()
+      review.noteActivity()
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ threads: state.threads.putAwayWith(url.pathname.slice('/api/earlier/'.length)) }))
+      res.end(JSON.stringify({ threads: review.threads.putAwayWith(url.pathname.slice('/api/earlier/'.length)) }))
       return
     }
 
     if (url.pathname === '/api/bases') {
       try {
-        const found = await searchBases(state.projectDir, url.searchParams.get('q')?.trim() ?? '')
+        const found = await searchBases(review.diff.projectDir, url.searchParams.get('q')?.trim() ?? '')
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify(found))
       } catch {
@@ -205,14 +175,14 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 
     if (url.pathname === '/api/pending-comments') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end(state.mailbox.drain())
+      res.end(review.mailbox.drain())
       return
     }
 
     // Holds the request until a comment arrives, for an agent that is woken when a background command ends.
     const wait = /^\/api\/wait(?:\/(\d+))?$/.exec(url.pathname)
     if (wait) {
-      const giveUp = state.mailbox.wait(Number(wait[1] ?? 0), (text, last) => {
+      const giveUp = review.mailbox.wait(Number(wait[1] ?? 0), (text, last) => {
         const next = last === undefined ? ''
           : `\nOnce you have replied, run this in the background to wait for more:\n\n${waitCommand(`http://${req.headers.host}`, last)}\n`
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
@@ -228,20 +198,11 @@ function handleHttpRequest(uiDir: string, state: WebState) {
 }
 
 
-/** Sends a message to every tab. */
-export function broadcast(state: WebState, msg: Record<string, unknown>): void {
-  const data = JSON.stringify(msg)
-  for (const client of state.clients) {
-    if (client.readyState === client.OPEN) client.send(data)
-  }
-}
-
-function sendThread(state: WebState, thread: Thread): void {
-  broadcast(state, { type: 'thread', thread })
+function sendThread(review: Review, thread: Thread): void {
+  review.broadcast({ type: 'thread', thread })
 }
 
 export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
-export type SetBaseFn = (base: string | undefined) => Promise<void>
 
 // The start of a text for the agent. Half an emoji would make a strict client refuse the whole message.
 function cut(text: string, length: number): string {
@@ -249,7 +210,7 @@ function cut(text: string, length: number): string {
 }
 
 // A reviewer's comment, reply or general comment. Returns why it was refused, if it was.
-function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<string, unknown>): string | undefined {
+function submit(review: Review, publishComment: PublishCommentFn, msg: Record<string, unknown>): string | undefined {
   if (Buffer.byteLength(String(msg.text)) > MAX_COMMENT_BYTES) return `the comment is over ${MAX_COMMENT_BYTES / 1024} KB`
   switch (msg.type) {
     case 'comment': {
@@ -258,7 +219,7 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
       const commit = commitHash(msg.commit)
       const keptAt = msg.kept === true && Number.isSafeInteger(msg.kept_at) ? Number(msg.kept_at) : undefined
       const code = start && typeof msg.code === 'string' ? msg.code : end?.anchor.text
-      const thread = state.threads.open({
+      const thread = review.threads.open({
         file: String(msg.file),
         ...(end && { side: end.side, anchor: end.anchor, ...(commit && { commit }), ...(keptAt && { keptAt }) }),
         ...(start && { start, code })
@@ -268,13 +229,13 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
         file: String(msg.file),
         thread_id: thread.id
       }
-      const drawing = state.drawings.get(String(msg.drawing))
+      const drawing = review.drawings.get(String(msg.drawing))
       if (drawing) meta.drawing = drawing.file
       if (end && code !== undefined) {
         meta.line = String(end.anchor.line)
         meta.side = end.side
         // Old-side lines number the file at this commit. A kept copy's stays the one it was compared with.
-        const base = commit ?? commitHash(msg.base) ?? (state.base === undefined ? undefined : state.diffFrom)
+        const base = commit ?? commitHash(msg.base) ?? (review.diff.base === undefined ? undefined : review.diff.from)
         if (base !== undefined) meta.base = base
         // Its line is numbered as in code a drawing kept, not as in the working tree.
         if (msg.kept === true) meta.kept = 'true'
@@ -285,24 +246,24 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
         meta.code = code.length > MAX_CODE_ATTR ? cut(code, MAX_CODE_ATTR) + '...' : code
       }
       publishComment(String(msg.text), meta)
-      sendThread(state, thread)
+      sendThread(review, thread)
       break
     }
     case 'thread_reply': {
       const threadId = String(msg.thread_id)
-      const thread = state.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
+      const thread = review.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
       if (!thread) return "this thread isn't in the current review"
       publishComment(String(msg.text), { type: 'thread_reply', thread_id: threadId })
-      sendThread(state, thread)
+      sendThread(review, thread)
       break
     }
     case 'general': {
-      const drawing = state.drawings.get(String(msg.drawing))
-      const thread = state.threads.open(
+      const drawing = review.drawings.get(String(msg.drawing))
+      const thread = review.threads.open(
         { file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) },
         { from: 'user', text: String(msg.text), at: Date.now() })
       publishComment(String(msg.text), { type: 'general', thread_id: thread.id, ...(drawing && { drawing: drawing.file }) })
-      sendThread(state, thread)
+      sendThread(review, thread)
       break
     }
   }
@@ -317,10 +278,9 @@ function remember(received: Set<string>, clientId: string): void {
 
 function handleWebSocketMessage(
   ws: WebSocket,
-  state: WebState,
+  review: Review,
   mcp: McpServer,
   publishComment: PublishCommentFn,
-  setBase: SetBaseFn,
   raw: Buffer
 ) {
   let msg: Record<string, unknown>
@@ -335,10 +295,10 @@ function handleWebSocketMessage(
     case 'thread_reply':
     case 'general': {
       const clientId = typeof msg.client_id === 'string' && msg.client_id.length <= MAX_CLIENT_ID ? msg.client_id : undefined
-      state.noteActivity()
-      const error = clientId !== undefined && state.received.has(clientId) ? undefined : submit(state, publishComment, msg)
+      review.noteActivity()
+      const error = clientId !== undefined && review.received.has(clientId) ? undefined : submit(review, publishComment, msg)
       if (clientId === undefined) break
-      if (!error) remember(state.received, clientId)
+      if (!error) remember(review.received, clientId)
       ws.send(JSON.stringify({ type: 'ack', client_id: clientId, ...(error && { error }) }))
       break
     }
@@ -348,35 +308,35 @@ function handleWebSocketMessage(
       break
     // The reviewer's own housekeeping: the agent is not told.
     case 'resolve': {
-      state.noteActivity()
-      const thread = state.threads.setResolved(String(msg.thread_id), msg.resolved === true)
-      if (thread && !isPutAway(thread)) sendThread(state, thread)
+      review.noteActivity()
+      const thread = review.threads.setResolved(String(msg.thread_id), msg.resolved === true)
+      if (thread && !isPutAway(thread)) sendThread(review, thread)
       break
     }
     case 'drawing_report': {
       const problems = Array.isArray(msg.problems) ? msg.problems : []
-      state.drawings.report(Number(msg.version), {
+      review.drawings.report(Number(msg.version), {
         width: Number(msg.width),
         problems: problems.slice(0, MAX_PROBLEMS).map(problem => cut(String(problem), MAX_PROBLEM_LENGTH))
       })
       break
     }
     case 'close_drawing': {
-      state.noteActivity()
-      const drawing = state.drawings.setClosed(String(msg.id), msg.closed === true)
-      if (drawing) broadcast(state, { type: 'drawing_closed', id: drawing.id, closed: drawing.closed })
+      review.noteActivity()
+      const drawing = review.drawings.setClosed(String(msg.id), msg.closed === true)
+      if (drawing) review.broadcast({ type: 'drawing_closed', id: drawing.id, closed: drawing.closed })
       break
     }
     case 'set_base': {
-      state.noteActivity()
+      review.noteActivity()
       const base = typeof msg.base === 'string' && msg.base.trim() ? msg.base.trim() : undefined
-      setBase(base).catch((err) => {
+      review.diff.setBase(base).catch((err) => {
         ws.send(JSON.stringify({ type: 'base_error', base: base ?? null, error: err instanceof Error ? err.message : String(err) }))
       })
       break
     }
     case 'permission_verdict': {
-      state.noteActivity()
+      review.noteActivity()
       void mcp.notification({
         method: 'notifications/claude/channel/permission' as any,
         params: {
@@ -397,21 +357,20 @@ export function getAgentDisplayName(clientName: string | undefined): string {
 
 function handleWebSocketConnection(
   ws: WebSocket,
-  state: WebState,
+  review: Review,
   mcp: McpServer,
   publishComment: PublishCommentFn,
-  setBase: SetBaseFn,
   pingMs: number
 ) {
-  state.clients.add(ws)
-  state.noteActivity()
+  review.clients.add(ws)
+  review.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: state.lastDiff, from: state.diffFrom, projectDir: state.projectDir, base: state.base ?? null, agentName, reviewer: state.reviewer, threads: state.threads.list(), earlier: state.threads.earlier(), drawings: state.drawings.list(), pickup: state.pickup, poll: state.poll, instance: state.instance, title: state.title, session: state.session }))
-  ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, state, mcp, publishComment, setBase, raw))
+  ws.send(JSON.stringify({ type: 'init', diff: review.diff.text, from: review.diff.from, projectDir: review.diff.projectDir, base: review.diff.base ?? null, agentName, reviewer: review.reviewer, threads: review.threads.list(), earlier: review.threads.earlier(), drawings: review.drawings.list(), pickup: review.pickup, poll: review.diff.poll, instance: review.instance, title: review.title, session: review.session }))
+  ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, review, mcp, publishComment, raw))
   const stopPinging = dropWhenSilent(ws, pingMs)
   ws.on('close', () => {
     stopPinging()
-    state.clients.delete(ws)
+    review.clients.delete(ws)
   })
 }
 
@@ -430,22 +389,21 @@ function dropWhenSilent(ws: WebSocket, everyMs: number): () => void {
 
 export function createHttpServer(
   uiDir: string,
-  state: WebState,
+  review: Review,
   mcp: McpServer,
   publishComment: PublishCommentFn,
-  setBase: SetBaseFn,
   pingMs = PING_MS
 ) {
-  const httpServer = createServer(handleHttpRequest(uiDir, state))
+  const httpServer = createServer(handleHttpRequest(uiDir, review))
   // The browser offers its token as a second subprotocol; only the plain one is echoed back.
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, handleProtocols: protocols => protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false })
   // Refused before the handshake completes, so a stranger never receives init.
   httpServer.on('upgrade', (req, socket, head) => {
-    if (checkAccess(req, state.token) === 'deny') {
+    if (checkAccess(req, review.token) === 'deny') {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
-    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, state, mcp, publishComment, setBase, pingMs))
+    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, review, mcp, publishComment, pingMs))
   })
   return httpServer
 }

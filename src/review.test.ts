@@ -4,10 +4,10 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { WebSocket } from 'ws'
 import { getCurrentDiff } from './diff.js'
-import { Review } from './review.js'
-import { until, type Message } from './test-util/session.js'
+import { Shelf } from './earlier.js'
+import { openPage, openReview } from './test-util/review.js'
+import { until } from './test-util/session.js'
 
 /** A review of a new project with a.ts in its only commit, v1. */
 async function newReview(t: TestContext) {
@@ -21,32 +21,20 @@ async function newReview(t: TestContext) {
   git('tag', 'v1')
 
   let activity = 0
-  const review = new Review({ projectDir: dir, session: null, noteActivity: () => { activity++ } })
+  const opening = { ...await getCurrentDiff(dir), projectDir: dir, base: undefined, reviewer: null, token: '', title: undefined }
+  const review = openReview({ ...opening, noteActivity: () => { activity++ } })
   t.after(async () => {
     review.close()
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   })
-  const first = await getCurrentDiff(dir)
-  const open = () => { review.open({ ...first, projectDir: dir, base: undefined, reviewer: null, token: '', title: undefined }) }
-  /** Open the review in a page, and return the messages it's sent, but for the pace of polling, which depends on the machine. */
-  const openPage = () => {
-    const sent: Message[] = []
-    const send = (data: string) => {
-      const message = JSON.parse(data) as Message
-      if (message.type !== 'poll') sent.push(message)
-    }
-    review.clients.add({ OPEN: 1, readyState: 1, send, removeAllListeners() {}, close() {} } as unknown as WebSocket)
-    return sent
-  }
-  open()
-  return { review, open, openPage, write, activity: () => activity }
+  return { review, opening, reopen: () => { review.open(opening) }, write, activity: () => activity }
 }
 
 test('two reviews in one process have nothing to do with each other', async t => {
   const [a, b] = [await newReview(t), await newReview(t)]
-  const [pageOfA, pageOfB] = [a.openPage(), b.openPage()]
-  a.review.follow()
-  b.review.follow()
+  const [pageOfA, pageOfB] = [openPage(a.review), openPage(b.review)]
+  a.review.diff.follow()
+  b.review.diff.follow()
 
   await a.write('1\n')
   await until('a has its edit', async () => pageOfA.length > 0)
@@ -64,11 +52,38 @@ test('two reviews in one process have nothing to do with each other', async t =>
 })
 
 test('a base still being compared when its review closes stays out of the next', async t => {
-  const { review, open, openPage } = await newReview(t)
-  const compared = review.setBase('v1')
+  const { review, reopen, write } = await newReview(t)
+  const place = t.mock.method(Shelf.prototype, 'place')
+  const compared = review.diff.setBase('v1')
   review.close()
-  open()
-  const page = openPage()
+  reopen()
+  const page = openPage(review)
   await compared
-  assert.deepEqual([review.base, page], [undefined, []])
+  assert.deepEqual([review.diff.base, page], [undefined, []])
+  // The next review's threads have nothing to do with this diff, even if it closes as late as when drawings are brought up to date.
+  await write('1\n')
+  t.mock.method(review.drawings, 'follow', async () => {
+    review.close()
+    reopen()
+    return {}
+  })
+  await review.diff.setBase('v1')
+  assert.equal(place.mock.callCount(), 0)
+  assert.deepEqual([review.diff.base, page], [undefined, []])
+})
+
+test('a review opened twice in a row shows only the second diff', async t => {
+  const [a, b] = [await newReview(t), await newReview(t)]
+  const first = a.review.diff
+  t.after(() => { first.close() })
+  first.follow()
+  a.review.open(b.opening)
+  a.review.diff.follow()
+  const page = openPage(a.review)
+  await a.write('from the first\n')
+  // Had the first gone on, this would have it look at once.
+  await first.refresh()
+  await b.write('from the second\n')
+  await until('the page has the edit', async () => page.length > 0)
+  assert.deepEqual(page.map(({ diff }) => diff.match(/^\+from.*$/m)?.[0]), ['+from the second'])
 })

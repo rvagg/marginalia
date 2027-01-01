@@ -14,13 +14,13 @@ import { basename, resolve } from 'node:path'
 import { z } from 'zod'
 import { anchorLines, keepChanges, readCode, type DrawingCode, type LinePoint, type ThreadPlace } from './code.js'
 import { CODEX_CLIENT, CodexWaker } from './codex.js'
-import type { DiffResult } from './diff.js'
-import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
+import { COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery } from './delivery.js'
-import type { DrawingBoard, DrawingReport } from './drawings.js'
+import type { DrawingReport } from './drawings.js'
 import { getAgentDisplayName } from './http.js'
+import type { Review } from './review.js'
 import type { Session } from './session.js'
-import type { Thread, ThreadLog, ThreadMessage } from './threads.js'
+import type { Thread, ThreadMessage } from './threads.js'
 
 const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
 const MAX_DRAWING_BYTES = 512 * 1024
@@ -33,35 +33,18 @@ const ONLY_THE_PAGE = { destructiveHint: false, openWorldHint: false }
 const MAX_LEFT = 10
 const MAX_QUOTE = 200
 
-export type BroadcastFn = (msg: Record<string, unknown>) => void
-
 interface McpOptions {
   session: Session
-  broadcast: BroadcastFn
+  review: Review
+  version: string
   getUrl: () => string
   /** The address for commands on this machine, if one works without a token. */
   getLocalUrl: () => string | undefined
-  getProjectDir: () => string
-  /** The page's diff, brought up to date with the files unless that's slow. */
-  refreshDiff: () => Promise<DiffResult>
-  /** A sentence on what the diff compares, which the user can change in the page. */
-  describeDiff: () => string
-  mailbox: CommentMailbox
-  /** Called with whether the agent has to be asked before it sees a comment. */
-  setAsk: (ask: boolean) => void
-  threads: ThreadLog
-  drawings: DrawingBoard
-  /** Whether a browser has the review open. */
-  hasPage: () => boolean
-  version: string
-  /** Why no review is running, for the agent to relay. */
-  notRunning: () => string
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }) => Promise<string>
-  setTitle: (title: string) => void
-  /** Called for each tool call but poll_comments, which a client may run on a loop. */
-  noteActivity: () => void
   stopServer: () => Promise<void>
   isRunning: () => boolean
+  /** Why no review is running, for the agent to relay. */
+  notRunning: () => string
 }
 
 // Tool argument schemas
@@ -153,8 +136,8 @@ drawing means the comment was made on a tab, and names the file you drew or show
 RECEIVING COMMENTS
 start and get_url say whether comments will reach you by themselves. If not, do what they say: run the command they give in the background, or tell the user to ask you to check. When asked to check, call poll_comments. When notified that ${COMMENTS_RESOURCE_URI} changed, read mcp://${COMMENTS_RESOURCE_URI}.`
 
-export function createMcpServer(opts: McpOptions) {
-  const { session, broadcast, getUrl, getLocalUrl, getProjectDir, refreshDiff, describeDiff, mailbox, setAsk, threads, drawings, hasPage, version, startServer, stopServer, setTitle, noteActivity, notRunning, isRunning } = opts
+export function createMcpServer({ session, review, version, getUrl, getLocalUrl, startServer, stopServer, isRunning, notRunning }: McpOptions) {
+  const { mailbox, threads, drawings } = review
 
   const mcp = new Server(
     { name: 'marginalia', version },
@@ -174,7 +157,7 @@ export function createMcpServer(opts: McpOptions) {
   // Tools
 
   let commentsSubscribed = false
-  const codex = new CodexWaker(mailbox, arrived => { if (!commentsSubscribed) setAsk(!arrived) })
+  const codex = new CodexWaker(mailbox, arrived => { if (!commentsSubscribed) review.setAsk(!arrived) })
 
   function isCodex(): boolean {
     return mcp.getClientVersion()?.name === CODEX_CLIENT
@@ -192,7 +175,7 @@ export function createMcpServer(opts: McpOptions) {
     })
     // That can take seconds, and the client may have subscribed or unsubscribed since it began.
     if (commentsSubscribed !== subscribed) return checkDelivery()
-    setAsk(ask)
+    review.setAsk(ask)
     return text
   }
 
@@ -395,9 +378,15 @@ export function createMcpServer(opts: McpOptions) {
     return { from: 'assistant', text, at: Date.now(), name: getAgentDisplayName(mcp.getClientVersion()?.name) }
   }
 
+  /** What to say when the review a call began with has closed since, so that nothing meant for it goes in the next. */
+  function describeClosed(): string {
+    return isRunning() ? 'error: marginalia was started again during this call, so it did nothing. Call it again if it still applies.' : notRunning()
+  }
+
   /** Shows a drawing, its HTML read from `file` unless given, and says how it came out. */
   async function present({ file, title, html, kept, thread_id }: { file: string, title: string, html?: string, kept?: DrawingCode['sources'], thread_id?: string }): Promise<string> {
     if (!isRunning()) return notRunning()
+    const { diff } = review
     const thread = thread_id === undefined ? undefined : threads.get(thread_id)
     if (thread_id !== undefined && !thread) return `error: this review has no thread ${thread_id}`
     try {
@@ -408,22 +397,24 @@ export function createMcpServer(opts: McpOptions) {
     if (Buffer.byteLength(html) > MAX_DRAWING_BYTES) return `error: the drawing is over ${MAX_DRAWING_BYTES / 1024} KB`
     let code: DrawingCode
     try {
-      code = await readCode(getProjectDir(), html, kept)
+      code = await readCode(diff.projectDir, html, kept)
     } catch (err) {
       return `error: ${err instanceof Error ? err.message : err}`
     }
+    if (diff.closed) return describeClosed()
     const drawing = drawings.show(file, title, html, code)
     if (Object.keys(code.excerpts).length) {
       // The page takes the changes in the code from its diff, which may not have an edit made just now.
-      keepChanges(code, await refreshDiff())
+      keepChanges(code, await diff.refresh())
       // Nor may the code, if the edit came after it was read.
-      drawings.update(await drawings.follow(getProjectDir(), [drawing.id]))
+      drawings.update(await drawings.follow(diff.projectDir, [drawing.id]))
+      if (diff.closed) return describeClosed()
     }
-    const drawn = hasPage() ? drawings.drawn(drawing.version, DRAWN_TIMEOUT_MS) : undefined
+    const drawn = review.hasPage() ? drawings.drawn(drawing.version, DRAWN_TIMEOUT_MS) : undefined
     // Opening over the diff, or over another drawing, would hide the thread the reviewer is reading.
-    broadcast({ type: 'drawing', drawing, open: !thread?.file && !thread?.drawing })
+    review.broadcast({ type: 'drawing', drawing, open: !thread?.file && !thread?.drawing })
     const linked = thread && threads.addDrawing(thread.id, { ...agentMessage(''), drawing: { id: drawing.id, title } })
-    if (linked) broadcast({ type: 'thread', thread: linked })
+    if (linked) review.broadcast({ type: 'thread', thread: linked })
     return describeDrawn(title, drawn && { report: await drawn })
   }
 
@@ -443,7 +434,7 @@ export function createMcpServer(opts: McpOptions) {
   })
 
   async function callTool(req: CallToolRequest): Promise<CallToolResult> {
-    if (req.params.name !== 'poll_comments') noteActivity()
+    if (req.params.name !== 'poll_comments') review.noteActivity()
     switch (req.params.name) {
       case 'start': {
         const parsed = parseArgs(StartArgs, req.params.arguments ?? {})
@@ -458,7 +449,7 @@ export function createMcpServer(opts: McpOptions) {
       case 'set_title': {
         const parsed = parseArgs(SetTitleArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        setTitle(parsed.data.title)
+        review.setTitle(parsed.data.title)
         return { content: [{ type: 'text', text: parsed.data.title ? `title set to "${parsed.data.title}"` : 'title cleared' }] }
       }
       case 'stop': {
@@ -480,8 +471,8 @@ export function createMcpServer(opts: McpOptions) {
           ? undefined
           : threads.add(thread_id, agentMessage(text))
         const returned = ephemeral ? threads.bringBack(thread_id) : undefined
-        if (returned) broadcast({ type: 'thread', thread: returned })
-        broadcast(thread ? { type: 'thread', thread } : { type: 'reply', thread_id, text, ephemeral })
+        if (returned) review.broadcast({ type: 'thread', thread: returned })
+        review.broadcast(thread ? { type: 'thread', thread } : { type: 'reply', thread_id, text, ephemeral })
         mailbox.acknowledgeThrough(thread_id, message_id)
         return { content: [{ type: 'text', text: `replied to ${thread_id} through message ${message_id}${ephemeral ? ' (ephemeral)' : ''}` }] }
       }
@@ -492,22 +483,25 @@ export function createMcpServer(opts: McpOptions) {
         const parsed = parseArgs(CommentArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
         const { text, ...lines } = parsed.data
+        const live = review.diff
         try {
           // The page looks for the lines in its diff, which may not have an edit made just now.
-          const { diff } = await refreshDiff()
-          const { inDiff, ...place } = await anchorLines(getProjectDir(), diff, lines)
+          const { diff } = await live.refresh()
+          const { inDiff, ...place } = await anchorLines(live.projectDir, diff, lines)
+          if (live.closed) return { content: [{ type: 'text', text: describeClosed() }] }
           const thread = threads.open(place, agentMessage(text))
-          broadcast({ type: 'thread', thread })
+          review.broadcast({ type: 'thread', thread })
           return { content: [{ type: 'text', text: describeThread(thread.id, place, inDiff) }] }
         } catch (err) {
-          return { content: [{ type: 'text', text: `error: ${err instanceof Error ? err.message : err}` }] }
+          // A diff that has closed is empty, so a line it deletes isn't found.
+          return { content: [{ type: 'text', text: live.closed ? describeClosed() : `error: ${err instanceof Error ? err.message : err}` }] }
         }
       }
       case 'get_url': {
         if (!isRunning()) {
           return { content: [{ type: 'text', text: notRunning() }] }
         }
-        return { content: [{ type: 'text', text: await withDelivery(`${getUrl()}\n\n${describeDiff()}`) }] }
+        return { content: [{ type: 'text', text: await withDelivery(`${getUrl()}\n\n${review.diff.describe()}`) }] }
       }
       case 'show_context': {
         const parsed = parseArgs(ShowContextArgs, req.params.arguments)
@@ -517,14 +511,14 @@ export function createMcpServer(opts: McpOptions) {
         const at = ref === undefined ? '' : ref === 'now' ? ' (snapshot)' : `@${ref}`
         const html = `<div data-code="${escapeXmlAttribute(file + part)}"${ref ? ` data-ref="${escapeXmlAttribute(ref)}"` : ''}>${escapeXmlText(label)}</div>`
         // Each part and version has its own tab, so that a thread's link stays with the lines it was about.
-        return { content: [{ type: 'text', text: await present({ file: resolve(getProjectDir(), file) + part + at, title: basename(file) + part + at, html, thread_id }) }] }
+        return { content: [{ type: 'text', text: await present({ file: resolve(review.diff.projectDir, file) + part + at, title: basename(file) + part + at, html, thread_id }) }] }
       }
       case 'drawing_guide':
         return { content: [{ type: 'text', text: await readFile(DRAWING_GUIDE, 'utf-8') }] }
       case 'draw': {
         const parsed = parseArgs(DrawArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        const file = resolve(getProjectDir(), parsed.data.file)
+        const file = resolve(review.diff.projectDir, parsed.data.file)
         // Correcting a note beside code that was kept must not replace that code with today's.
         return { content: [{ type: 'text', text: await present({ ...parsed.data, file, kept: drawings.of(file)?.code.sources }) }] }
       }
@@ -551,7 +545,7 @@ export function createMcpServer(opts: McpOptions) {
   })
 
   mcp.setNotificationHandler(PermissionRequestSchema, async ({ params }) => {
-    broadcast({
+    review.broadcast({
       type: 'permission',
       request_id: params.request_id,
       tool_name: params.tool_name,

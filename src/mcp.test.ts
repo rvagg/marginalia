@@ -8,15 +8,33 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { CallToolResultSchema, ResourceUpdatedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { CommentMailbox, COMMENTS_RESOURCE_URI } from './comments.js'
-import { DrawingBoard, type Drawing } from './drawings.js'
+import { COMMENTS_RESOURCE_URI } from './comments.js'
+import type { Drawing } from './drawings.js'
 import { createMcpServer } from './mcp.js'
+import type { Review } from './review.js'
 import type { Session } from './session.js'
 import { fakeCodex } from './test-util/fake-codex.js'
-import { until } from './test-util/session.js'
-import { ThreadLog } from './threads.js'
+import { openPage, openReview } from './test-util/review.js'
+import { until, type Message } from './test-util/session.js'
 
 const SESSION: Session = { dir: '.', base: undefined, claude: { sessionId: null, entrypoint: undefined, command: async () => undefined } }
+const URL = 'http://127.0.0.1:3456'
+
+/** The MCP server for a review that's running, unless told otherwise. */
+function serve(review: Review, options: Partial<Parameters<typeof createMcpServer>[0]> = {}) {
+  return createMcpServer({
+    session: SESSION,
+    review,
+    version: 'test',
+    getUrl: () => URL,
+    getLocalUrl: () => undefined,
+    startServer: async () => URL,
+    stopServer: async () => {},
+    isRunning: () => true,
+    notRunning: () => 'marginalia is not running',
+    ...options
+  })
+}
 
 const ChannelNotificationSchema = z.object({
   method: z.literal('notifications/claude/channel'),
@@ -27,30 +45,10 @@ const ChannelNotificationSchema = z.object({
 })
 
 test('comments resource notifies subscribers and replies acknowledge delivery', async () => {
-  const mailbox = new CommentMailbox()
-  const broadcasts: Array<Record<string, unknown>> = []
-  const asks: boolean[] = []
-  const { server, publishComment } = createMcpServer({
-    session: SESSION,
-    broadcast: message => { broadcasts.push(message) },
-    getUrl: () => 'http://127.0.0.1:3456',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => '.',
-    refreshDiff: async () => ({ diff: '', from: '' }),
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox,
-    setAsk: ask => { asks.push(ask) },
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: async () => 'http://127.0.0.1:3456',
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => {},
-    notRunning: () => 'marginalia is not running',
-    isRunning: () => true
-  })
+  const review = openReview()
+  const { mailbox } = review
+  const page = openPage(review)
+  const { server, publishComment } = serve(review)
   const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
 
@@ -72,9 +70,9 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
     assert.deepEqual(listed.resources.map(resource => resource.uri), [COMMENTS_RESOURCE_URI])
 
     // The page tells the reviewer to ask until the client subscribes.
-    assert.equal(asks.at(-1), true)
+    assert.equal(review.pickup.ask, true)
     await client.subscribeResource({ uri: COMMENTS_RESOURCE_URI })
-    assert.equal(asks.at(-1), false)
+    assert.equal(review.pickup.ask, false)
     publishComment('Please review this.', { type: 'general', thread_id: 't_1' })
     assert.equal(await update, COMMENTS_RESOURCE_URI)
     assert.equal(channelNotifications, 0)
@@ -96,7 +94,7 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
       arguments: { thread_id: 't_1', message_id: '1', text: 'Done.' }
     })
     assert.equal(mailbox.read(), '')
-    assert.deepEqual(broadcasts, [
+    assert.deepEqual(page, [
       { type: 'reply', thread_id: 't_1', text: 'Looking into this.', ephemeral: true },
       { type: 'reply', thread_id: 't_1', text: 'Done.', ephemeral: false }
     ])
@@ -108,28 +106,8 @@ test('comments resource notifies subscribers and replies acknowledge delivery', 
 
 test('poll_comments remains a draining fallback', async () => {
   let activity = 0
-  const mailbox = new CommentMailbox()
-  const { server, publishComment } = createMcpServer({
-    session: SESSION,
-    broadcast: () => {},
-    getUrl: () => '',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => '.',
-    refreshDiff: async () => ({ diff: '', from: '' }),
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox,
-    setAsk: () => {},
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: async () => '',
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => { activity++ },
-    notRunning: () => 'restarted at 14:02',
-    isRunning: () => false
-  })
+  const review = openReview({ noteActivity: () => { activity++ } })
+  const { server, publishComment } = serve(review, { notRunning: () => 'restarted at 14:02', isRunning: () => false })
   const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   let resolveChannel!: (params: z.infer<typeof ChannelNotificationSchema>['params']) => void
@@ -176,28 +154,9 @@ test('poll_comments remains a draining fallback', async () => {
 })
 
 test('once a command has waited, comments go to it and not to a channel as well', async () => {
-  const mailbox = new CommentMailbox()
-  const { server, publishComment } = createMcpServer({
-    session: SESSION,
-    broadcast: () => {},
-    getUrl: () => 'http://127.0.0.1:3456',
-    getLocalUrl: () => 'http://127.0.0.1:3456',
-    getProjectDir: () => '.',
-    refreshDiff: async () => ({ diff: '', from: '' }),
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox,
-    setAsk: () => {},
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: async () => '',
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => {},
-    notRunning: () => '',
-    isRunning: () => true
-  })
+  const review = openReview()
+  const { mailbox } = review
+  const { server, publishComment } = serve(review, { getLocalUrl: () => URL })
   const client = new Client({ name: 'claude-code', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   const channelled: string[] = []
@@ -230,27 +189,7 @@ test('a comment made before the handshake is signalled once, after it', { skip: 
   t.after(() => { process.env.PATH = PATH })
 
   for (const name of ['claude-code', 'codex-mcp-client']) {
-    const { server, publishComment } = createMcpServer({
-      session: SESSION,
-      broadcast: () => {},
-      getUrl: () => 'http://127.0.0.1:3456',
-      getLocalUrl: () => undefined,
-      getProjectDir: () => '.',
-      refreshDiff: async () => ({ diff: '', from: '' }),
-      describeDiff: () => 'The diff compares this with that.',
-      mailbox: new CommentMailbox(),
-      setAsk: () => {},
-      threads: new ThreadLog(),
-      drawings: new DrawingBoard(),
-      hasPage: () => false,
-      version: 'test',
-      startServer: async () => '',
-      stopServer: async () => {},
-      setTitle: () => {},
-      noteActivity: () => {},
-      notRunning: () => '',
-      isRunning: () => true
-    })
+    const { server, publishComment } = serve(openReview())
     const client = new Client({ name, version: '1.0.0' })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     const channelled: string[] = []
@@ -276,31 +215,12 @@ test('a comment made before the handshake is signalled once, after it', { skip: 
 })
 
 test('a final reply joins the thread record and an ephemeral one does not', async () => {
-  const threads = new ThreadLog()
+  const review = openReview()
+  const { threads } = review
   threads.open({ file: 'a.js' }, { from: 'user', text: 'Why?', at: 1 })
   threads.setResolved('t_1', true)
-  const broadcasts: Array<Record<string, unknown>> = []
-  const { server } = createMcpServer({
-    session: SESSION,
-    broadcast: message => { broadcasts.push(message) },
-    getUrl: () => 'http://127.0.0.1:3456',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => '.',
-    refreshDiff: async () => ({ diff: '', from: '' }),
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox: new CommentMailbox(),
-    setAsk: () => {},
-    threads,
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: async () => 'http://127.0.0.1:3456',
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => {},
-    notRunning: () => 'marginalia is not running',
-    isRunning: () => true
-  })
+  const page = openPage(review)
+  const { server } = serve(review)
   const client = new Client({ name: 'Claude Code', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -316,7 +236,7 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
     const { at, ...reply } = thread?.messages.at(-1) ?? { at: 0 }
     assert.equal(typeof at, 'number')
     assert.deepEqual(reply, { from: 'assistant', text: 'Because.', name: 'claude' })
-    assert.deepEqual(broadcasts, [
+    assert.deepEqual(page, [
       { type: 'reply', thread_id: 't_1', text: 'Checking.', ephemeral: true },
       { type: 'thread', thread }
     ])
@@ -329,34 +249,17 @@ test('a final reply joins the thread record and an ephemeral one does not', asyn
 test('comment starts a thread, which the reviewer answers and the agent replies to', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-comment-'))
   await writeFile(join(dir, 'a.js'), 'one\ntwo\nthree\nfour\n')
-  const threads = new ThreadLog()
-  const mailbox = new CommentMailbox()
-  const broadcasts: Array<Record<string, any>> = []
+  const diff = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,3 +1,4 @@\n one\n+two\n three\n four\n'
+  const review = openReview({ projectDir: dir })
+  const { mailbox, threads } = review
+  const page = openPage(review)
+  review.diff.refresh = async () => {
+    page.push({ type: 'refreshed' })
+    review.diff.text = diff
+    return { diff, from: '' }
+  }
   let running = false
-  const { server, publishComment } = createMcpServer({
-    session: SESSION,
-    broadcast: message => { broadcasts.push(message) },
-    getUrl: () => 'http://127.0.0.1:3456',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => dir,
-    refreshDiff: async () => {
-      broadcasts.push({ type: 'refreshed' })
-      return { diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,3 +1,4 @@\n one\n+two\n three\n four\n', from: '' }
-    },
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox,
-    setAsk: () => {},
-    threads,
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: async () => 'http://127.0.0.1:3456',
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => {},
-    notRunning: () => 'marginalia is not running',
-    isRunning: () => running
-  })
+  const { server, publishComment } = serve(review, { isRunning: () => running })
   const client = new Client({ name: 'Claude Code', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -371,9 +274,9 @@ test('comment starts a thread, which the reviewer answers and the agent replies 
     running = true
     assert.equal(await call('comment', { file: 'a.js', line: 2, text: 'Why two?' }), 'Started thread t_1 on a.js:\nright 2: two')
     // The page has the diff the line is in before the thread.
-    assert.deepEqual(broadcasts.map(({ type }) => type), ['refreshed', 'thread'])
+    assert.deepEqual(page.map(({ type }) => type), ['refreshed', 'thread'])
     const [thread] = threads.list()
-    assert.deepEqual(broadcasts[1]?.thread, thread)
+    assert.deepEqual(page[1]?.thread, thread)
     assert.deepEqual([thread?.file, thread?.side, thread?.resolved], ['a.js', 'right', false])
     assert.deepEqual(thread?.messages.map(({ from, text, name }) => [from, text, name]), [['assistant', 'Why two?', 'claude']])
     assert.equal(mailbox.read(), '')
@@ -396,30 +299,58 @@ test('comment starts a thread, which the reviewer answers and the agent replies 
   }
 })
 
+test('what a call was making for a review goes nowhere if it closes meanwhile', async t => {
+  const [dir, next] = await Promise.all(['one', 'two'].map(name => mkdtemp(join(tmpdir(), `marginalia-${name}-`)))) as [string, string]
+  t.after(() => Promise.all([dir, next].map(dir => rm(dir, { recursive: true, force: true }))))
+  await Promise.all([dir, next].map(dir => writeFile(join(dir, 'a.js'), 'one\ntwo\n')))
+  let running = true
+  const review = openReview({ projectDir: dir })
+  const { server } = serve(review, { isRunning: () => running })
+  const client = new Client({ name: 'Claude Code', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  t.after(() => Promise.all([client.close(), server.close()]))
+
+  const open = (projectDir: string) => {
+    review.close()
+    review.open({ projectDir, base: undefined, diff: '', from: '', reviewer: null, token: '', title: undefined })
+    return openPage(review)
+  }
+  let page: Message[] = []
+  const restart = () => { page = open(next) }
+  const stop = () => {
+    review.close()
+    running = false
+  }
+  const calls = [
+    ['comment', { line: 1, text: 'Why?' }, 'refresh'],
+    ['comment', { line: 1, side: 'left', text: 'Why?' }, 'refresh'],
+    ['show_context', {}, 'refresh'],
+    ['show_context', {}, 'read']
+  ] as const
+  for (const [close, why] of [[restart, /^error: marginalia was started again during this call/], [stop, /^marginalia is not running$/]] as const) {
+    for (const [name, args, during] of calls) {
+      running = true
+      page = open(dir)
+      const { diff, threads } = review
+      const asked = threads.open({ file: null }, { from: 'user', text: 'Show me', at: 1 })
+      // It closes while the call waits for the diff, or while it reads the code for a drawing.
+      if (during === 'refresh') diff.refresh = async () => { close(); return { diff: '', from: '' } }
+      else t.mock.method(threads, 'get', () => { close(); return asked }, { times: 1 })
+      const { content: [said] } = CallToolResultSchema.parse(await client.callTool({ name, arguments: { file: 'a.js', ...args, ...(name === 'show_context' && { thread_id: asked.id }) } }))
+      assert.match(said?.type === 'text' ? said.text : '', why)
+      assert.deepEqual(page, [], `${name} during ${during}`)
+      if (close === restart) assert.deepEqual([threads.list(), review.drawings.list()], [[], []], `${name} during ${during}`)
+    }
+  }
+})
+
 test('start passes a title, and set_title renames without a running review', async () => {
   const starts: unknown[] = []
-  const titles: string[] = []
-  const { server } = createMcpServer({
-    session: SESSION,
-    broadcast: () => {},
-    getUrl: () => '',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => '.',
-    refreshDiff: async () => ({ diff: '', from: '' }),
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox: new CommentMailbox(),
-    setAsk: () => {},
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: async (opts) => { starts.push(opts); return 'http://127.0.0.1:3456' },
-    stopServer: async () => {},
-    setTitle: title => { titles.push(title) },
-    noteActivity: () => {},
-    notRunning: () => 'not running',
-    isRunning: () => false
-  })
+  const review = openReview()
+  const page = openPage(review)
+  const { server } = serve(review, { startServer: async opts => { starts.push(opts); return URL }, isRunning: () => false })
   const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -429,7 +360,7 @@ test('start passes a title, and set_title renames without a running review', asy
     assert.deepEqual(starts, [{ title: 'Session titles' }])
     const renamed = CallToolResultSchema.parse(await client.callTool({ name: 'set_title', arguments: { title: 'Idle stop' } }))
     await client.callTool({ name: 'set_title', arguments: { title: '' } })
-    assert.deepEqual(titles, ['Idle stop', ''])
+    assert.deepEqual(page, [{ type: 'title', title: 'Idle stop' }, { type: 'title', title: '' }])
     assert.deepEqual(renamed.content, [{ type: 'text', text: 'title set to "Idle stop"' }])
     const long = CallToolResultSchema.parse(await client.callTool({ name: 'set_title', arguments: { title: 'x'.repeat(121) } }))
     assert.match(long.content[0]?.type === 'text' ? long.content[0].text : '', /^error:/)
@@ -441,8 +372,8 @@ test('start passes a title, and set_title renames without a running review', asy
 
 test('draw shows a file, reports what the page found and links it from the thread', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-draw-'))
-  const drawings = new DrawingBoard()
-  const threads = new ThreadLog()
+  const review = openReview({ projectDir: dir })
+  const { drawings, threads } = review
   threads.open({ file: 'a.js' }, { from: 'user', text: 'How?', at: 1 })
   threads.open({ file: null }, { from: 'user', text: 'Draw it all', at: 1 })
   const broadcasts: Array<Record<string, any>> = []
@@ -451,34 +382,17 @@ test('draw shows a file, reports what the page found and links it from the threa
   let running = true
   let duringRefresh: (() => Promise<void>) | undefined
   const DIFF = 'diff --git a/a.js b/a.js\nnew file mode 100644\n--- /dev/null\n+++ b/a.js\n@@ -0,0 +1,3 @@\n+one\n+two\n+three\n'
-  const { server } = createMcpServer({
-    session: SESSION,
-    broadcast: message => {
-      broadcasts.push(message)
-      if (message.type === 'drawing') drawings.report((message.drawing as Drawing).version, { width: 800, problems })
-    },
-    getUrl: () => 'http://127.0.0.1:3456',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => dir,
-    refreshDiff: async () => {
-      broadcasts.push({ type: 'refreshed' })
-      await duringRefresh?.()
-      return { diff: DIFF, from: '' }
-    },
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox: new CommentMailbox(),
-    setAsk: () => {},
-    threads,
-    drawings,
-    hasPage: () => page,
-    version: 'test',
-    startServer: async () => 'http://127.0.0.1:3456',
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => {},
-    notRunning: () => 'marginalia is not running',
-    isRunning: () => running
-  })
+  review.broadcast = message => {
+    if (message.type !== 'pickup') broadcasts.push(message)
+    if (message.type === 'drawing') drawings.report((message.drawing as Drawing).version, { width: 800, problems })
+  }
+  review.hasPage = () => page
+  review.diff.refresh = async () => {
+    broadcasts.push({ type: 'refreshed' })
+    await duringRefresh?.()
+    return { diff: DIFF, from: '' }
+  }
+  const { server } = serve(review, { isRunning: () => running })
   const client = new Client({ name: 'Claude Code', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -548,31 +462,11 @@ test('draw shows a file, reports what the page found and links it from the threa
 })
 
 test('the agent is reminded of the left threads it last wrote in, and of both ends of a long message', async () => {
-  const threads = new ThreadLog()
-  const mailbox = new CommentMailbox()
+  const review = openReview()
+  const { mailbox, threads } = review
   const starting = Promise.withResolvers<string>()
   let running = true
-  const { server } = createMcpServer({
-    session: SESSION,
-    broadcast: () => {},
-    getUrl: () => 'http://127.0.0.1:3456',
-    getLocalUrl: () => undefined,
-    getProjectDir: () => '.',
-    refreshDiff: async () => ({ diff: '', from: '' }),
-    describeDiff: () => 'The diff compares this with that.',
-    mailbox,
-    setAsk: () => {},
-    threads,
-    drawings: new DrawingBoard(),
-    hasPage: () => false,
-    version: 'test',
-    startServer: () => starting.promise,
-    stopServer: async () => {},
-    setTitle: () => {},
-    noteActivity: () => {},
-    notRunning: () => 'marginalia is not running',
-    isRunning: () => running
-  })
+  const { server } = serve(review, { startServer: () => starting.promise, isRunning: () => running })
   const client = new Client({ name: 'marginalia-test', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   const poll = async () => CallToolResultSchema.parse(await client.callTool({ name: 'poll_comments', arguments: {} }))

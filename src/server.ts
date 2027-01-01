@@ -55,7 +55,7 @@ const EXIT_LIMIT_MS = 5000
 
 function tryListen(port: number, host: string, attempt: number): Promise<{ close: () => Promise<void>; host: string; port: number }> {
   return new Promise((resolve, reject) => {
-    const server = createHttpServer(UI_DIR, review, mcp, publishComment, base => review.setBase(base))
+    const server = createHttpServer(UI_DIR, review, mcp, publishComment)
     const close = closeWithin(server, CLOSE_GRACE_MS)
 
     function onError(err: NodeJS.ErrnoException) {
@@ -134,7 +134,7 @@ async function startReview(opts: StartOptions): Promise<string> {
   serverUrl = browserUrls(result.host, result.port, review.token, networkInterfaces())
   localUrl = loopbackUrl(result.host, result.port)
 
-  review.follow()
+  review.diff.follow()
   if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => { void stopIdle(idleStopMs) })
 
   // The token stays out of the client's logs.
@@ -148,7 +148,7 @@ async function startReview(opts: StartOptions): Promise<string> {
 // The page hears why before its connection closes; the agent hears it from its next tool call.
 async function stopIdle(afterMs: number): Promise<void> {
   const why = `after ${formatDuration(afterMs)} without activity`
-  process.stderr.write(`marginalia: stopping the review of ${review.projectDir} ${why}\n`)
+  process.stderr.write(`marginalia: stopping the review of ${review.diff.projectDir} ${why}\n`)
   await stopServer(why)
 }
 
@@ -159,7 +159,7 @@ export async function stopServer(why?: string): Promise<void> {
     // Tools see the review as stopped from here, not once the last connection has closed.
     const close = closeHttp
     closeHttp = null
-    idle.stopped = { dir: review.projectDir, at: Date.now(), ...(why && { why }) }
+    idle.stopped = { dir: review.diff.projectDir, at: Date.now(), ...(why && { why }) }
     review.close(why)
     await close()
   }
@@ -171,24 +171,14 @@ export async function stopServer(why?: string): Promise<void> {
 
 const { server: mcp, publishComment, checkDelivery } = createMcpServer({
   session,
-  broadcast: msg => { review.broadcast(msg) },
+  review,
+  version,
   getUrl: () => serverUrl,
   getLocalUrl: () => localUrl,
-  getProjectDir: () => review.projectDir,
-  refreshDiff: () => review.refreshDiff(),
-  describeDiff: () => review.describeDiff(),
-  mailbox: review.mailbox,
-  setAsk: review.setAsk,
-  threads: review.threads,
-  drawings: review.drawings,
-  hasPage: () => review.clients.size > 0,
-  version,
   startServer,
   stopServer,
-  setTitle: title => { review.setTitle(title) },
-  noteActivity: review.noteActivity,
-  notRunning: () => describeIdle(idle, Date.now()),
-  isRunning: () => closeHttp !== null
+  isRunning: () => closeHttp !== null,
+  notRunning: () => describeIdle(idle, Date.now())
 })
 
 // Start
