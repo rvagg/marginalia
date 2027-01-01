@@ -41,6 +41,9 @@ async function say(agent: Session['agent'], box: Locator, text: string) {
 const answer = (agent: Session['agent'], { meta }: Record<string, any>, text: string, ephemeral = false) =>
   agent.call('reply', { thread_id: meta.thread_id, message_id: meta.message_id, text, ephemeral })
 
+/** What the page copied. Windows puts its own line endings on the clipboard. */
+const copied = (page: Page) => page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\r\n', '\n'))
+
 /** Wait until the status is well. A slow machine says how often it looks too. */
 const isWatching = (page: Page) => page.locator('#status:not(.mg-status-alert)').getByText('watching').waitFor()
 
@@ -369,7 +372,7 @@ describe('the page', { skip, concurrency: 4 }, () => {
     assert.equal(await box.locator('textarea').evaluate((el: HTMLTextAreaElement) => el.readOnly), true)
     await page.locator('#unsent').click()
     await shows(page.locator('#unsent'), 'Copied')
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'a.ts, line R2:\n\nDid you get this?')
+    assert.equal(await copied(page), 'a.ts, line R2:\n\nDid you get this?')
     link.passes = () => true
     link.restore()
     await box.waitFor({ state: 'detached' })
@@ -577,7 +580,7 @@ describe('the page', { skip, concurrency: 4 }, () => {
     await shows(page.locator('.mg-tree-file').filter({ hasText: 'longer.ts' }).locator('.mg-tree-comments'), '1')
     await file('longer.ts').getByRole('button', { name: 'Copy file path' }).click()
     await file('longer.ts').locator('.mg-copied').waitFor()
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'longer.ts')
+    assert.equal(await copied(page), 'longer.ts')
   })
 
   test('leaving asks first while there is something unsent', async t => {
