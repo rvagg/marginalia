@@ -29,7 +29,17 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/poller.ts` polls only while browser clients exist and prevents overlapping Git work.
 - `src/refs.ts` searches branches, tags and recent commits for the base picker.
 - `src/reviewer.ts` finds the name that heads the reviewer's comments.
-- `ui/app.js` is the uncompiled browser application.
+- `ui/app.js` is the browser application, uncompiled: it makes each part of the page, joins them up, and passes on what the server sends. A part is given the others it uses, or callbacks where two need each other.
+- `ui/connection.js` keeps the page connected to the server, and `ui/outbox.js` keeps each comment until the server has it.
+- `ui/diff-view.js` shows the diff of one worktree, as `src/live-diff.ts` holds it, and keeps the reviewer's place in it. `ui/draw-diff.js` turns any diff into rows, for drawings too, `ui/file-header.js` adds to each file's header, and `ui/hidden-lines.js` keeps the lines that were opened.
+- `ui/threads.js` holds the threads and where each one goes; `ui/thread-card.js` draws them.
+- `ui/comment-box.js` makes the boxes for new comments, and carries those in the diff over to the next one.
+- `ui/tab-comments.js` holds the comments on a drawing and on the code in it.
+- `ui/comments-panel.js` is the Comments panel, and `ui/earlier.js` the threads that commits put away, at its foot.
+- `ui/general-comment.js` and `ui/permission-bar.js` are the bars at the foot of the page.
+- `ui/file-tree.js` builds the file tree and shows it; `src/file-tree.test.ts` tests what it builds.
+- `ui/targets.js` names the lines a comment is on.
+- `ui/markdown.js`, `ui/dom.js` and `ui/icons.js` are what several parts share, and `ui/theme.js` switches between light and dark.
 - `ui/base-picker.js` is the popover that picks what to review against.
 - `ui/anchor.js` places comments on their line across re-renders, using patch-style context matching; `src/anchor.test.ts` tests it.
 - `ui/panels.js` sizes the file tree and Comments panel, and handles dragging their edges and that of a tab's comments; `src/panels.test.ts` tests the layout.
@@ -215,6 +225,7 @@ Requirements: Node.js 24 or newer. TypeScript uses strict ESM with `NodeNext` re
 
 ```bash
 npm install
+npx playwright-core install --only-shell chromium
 npm run build
 npm test
 ```
@@ -222,6 +233,7 @@ npm test
 - Source and tests live together under `src/`; generated `dist/` output is gitignored.
 - `npm test` builds, then runs all compiled `node:test` files. A test fails after a minute. One that could hang cleans up in `t.after()`, which runs even then; otherwise what it left open keeps the run going. `src/test-util/` holds helpers that only tests use, such as a git that hangs.
 - `src/scenarios.test.ts` runs marginalia as an agent does, as a process of its own, with WebSockets for the pages. Anything new that an agent or a page would notice gets a scenario there. `openSession` in `src/test-util/session.ts` does the setup without your own settings or git config, and fails a test that leaves marginalia running or a temporary file behind.
+- `src/page.test.ts` runs the real page in a headless browser, which the second command above installs once. Without the browser these tests are skipped, except in CI. `browse` in `src/test-util/browser.ts` opens a session's page, and fails a test whose page throws. Anything new that a reviewer would notice gets a test there.
 - Add tests for observable protocol or mailbox behavior. Cover subscribed and unsubscribed delivery separately when changing comment flow.
 - Verify UI changes in a browser against the live server. A passing TypeScript build does not verify rendering or interaction.
 - Do not edit generated `dist/` files.
