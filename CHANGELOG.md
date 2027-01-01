@@ -1,3 +1,9 @@
+## [0.25.1](https://github.com/rvagg/marginalia/compare/v0.25.0...v0.25.1) (2027-01-01)
+
+### Bug Fixes
+
+* keep a cut emoji from losing a comment ([#136](https://github.com/rvagg/marginalia/issues/136)) ([a3e5f20](https://github.com/rvagg/marginalia/commit/a3e5f20c9363741a62f1614bb61f813820ef4ec3))
+
 ## [0.25.0](https://github.com/rvagg/marginalia/compare/v0.24.0...v0.25.0) (2027-01-01)
 
 ### Features
