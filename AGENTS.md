@@ -9,7 +9,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 ```
 
 - `src/server.ts` wires lifecycle, the HTTP server and MCP stdio transport to the session's review.
-- `src/review.ts` holds a review: its diff, threads, drawings and waiting comments, and the pages showing it. `src/mcp.ts` and `src/http.ts` are given the review, and it knows nothing of them. A process can hold several, so nothing about a review goes in a module's own variables.
+- `src/review.ts` holds a review: a diff for each of its folders, its threads, drawings and waiting comments, and the pages showing it. `src/mcp.ts` and `src/http.ts` are given the review, and it knows nothing of them. A process can hold several, so nothing about a review goes in a module's own variables.
 - `src/live-diff.ts` holds the diff of one worktree against a base, and keeps it up to date. What follows from a new diff, which is the code in drawings and where threads belong, is brought up to date there too, so that a page gets it all from the same moment.
 - `src/session.ts` describes the agent's session: its folder and base and, from Claude Code, its ID and how it was launched. Other code takes these from there, as `src/source.test.ts` checks. If it looked at `process` for itself, it would be wrong in a process that serves several sessions.
 - `src/mcp.ts` defines MCP tools, the pending-comments resource, subscriptions, Claude channel compatibility, and permission relay.
@@ -31,9 +31,11 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/reviewer.ts` finds the name that heads the reviewer's comments.
 - `ui/app.js` is the browser application, uncompiled: it makes each part of the page, joins them up, and passes on what the server sends. A part is given the others it uses, or callbacks where two need each other.
 - `ui/connection.js` keeps the page connected to the server, and `ui/outbox.js` keeps each comment until the server has it.
+- `ui/views.js` is the tab bar over the diffs and drawings, and knows which is on show. `ui/worktrees.js` keeps what the page has for each folder: its diff, the boxes for comments on it and its base.
+- `ui/where.js` is the line under the tabs, which says where what's on show is from.
 - `ui/diff-view.js` shows the diff of one worktree, as `src/live-diff.ts` holds it, and keeps the reviewer's place in it. `ui/draw-diff.js` turns any diff into rows, for drawings too, `ui/file-header.js` adds to each file's header, and `ui/hidden-lines.js` keeps the lines that were opened.
 - `ui/threads.js` holds the threads and where each one goes; `ui/thread-card.js` draws them.
-- `ui/comment-box.js` makes the boxes for new comments, and carries those in the diff over to the next one.
+- `ui/comment-box.js` makes the boxes for new comments on a folder, and carries those in its diff over to the next one.
 - `ui/tab-comments.js` holds the comments on a drawing and on the code in it.
 - `ui/comments-panel.js` is the Comments panel, and `ui/earlier.js` the threads that commits put away, at its foot.
 - `ui/general-comment.js` and `ui/permission-bar.js` are the bars at the foot of the page.
@@ -56,6 +58,18 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `ui/diff2html-theme.css` contains all overrides of diff2html, including the necessary `!important` rules.
 
 ## Contracts that must remain true
+
+### Folders
+
+A review can have several folders open, such as the worktrees an agent works in, each with a tab for its diff. The top of its repository, as git gives it, is a folder's name everywhere: threads, drawings, comments, the messages about a diff and the requests for its blobs and bases carry it as `dir`. Paths and line numbers mean something only along with that, as two worktrees have the same files.
+
+`start` opens the first folder, and after that adds others. It refuses one that's already open, and `port` or `host` once the review is running, so only `stop` ever clears threads and drawings. The title, threads, Comments panel and address belong to the whole review. The diff, base, polling, and which threads a commit puts away belong to a folder.
+
+With one folder open, the agent and the reviewer see nothing of this. With several, a comment tells the agent its `dir`, which for a general one is the folder that what was on show is from, and its card in the Comments panel names it. `comment`, `show_context` and `draw` then need to know the folder too. `findDiff` in `src/mcp.ts` takes it from `dir`, an absolute `file`, or the thread being answered and the drawing that's drawn again, and asks for it if those differ or there's none. A file drawn for two folders is two drawings. A waiting comment always keeps its folder, and says it if there are several by the time it's delivered. Don't guess: the same line in the wrong worktree looks right.
+
+On the page the current folder is the one that what's on show is from, a diff or a drawing. The line under the tabs, the file tree and a general comment are about it. That line gives the folder, the branch checked out there, and the base of a diff or the file of a drawing; it's there with a single folder too, and the header has only what belongs to the whole review. The page never changes folder by itself: a new one waits in its tab with a dot, and another folder's tab gets one when its diff changes, or has while the page was disconnected.
+
+If a review stops and another starts without one of the folders, what was being written there moves to the Comments panel, and is sent as a general comment that quotes the lines. That holds even if the folder is opened again, as the lines may have moved by then.
 
 ### Comment delivery
 
@@ -97,7 +111,7 @@ When operating through Marginalia:
 
 `comment` opens a thread on a line or range of any file in the project. It takes the names that a reviewer's comment arrives with, `line`, `side`, `start_line` and `start_side`, where `left` is only for a line the diff deletes. `anchorLines` in `src/code.ts` anchors it as the page would, so the page places, keeps and marks it outdated like any other thread. The diff is refreshed first, so the page has the lines before the thread. The tool returns the text of the lines, because an agent may miscount them.
 
-Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only the reviewer resolves it. On the page it opens hidden lines as any comment does, but it never scrolls, opens the panel or changes what's on show, as the agent may start several while the reviewer reads. If a drawing covers the diff, the Diff tab gets the dot that marks something unseen.
+Such a thread doesn't enter the mailbox; the reviewer's answers to it do. Only the reviewer resolves it. On the page it opens hidden lines as any comment does, but it never scrolls, opens the panel or changes what's on show, as the agent may start several while the reviewer reads. If that folder's diff isn't on show, its tab gets the dot that marks something unseen.
 
 ### Threads and commits
 
@@ -130,7 +144,7 @@ The page knows a file by its new path, never by the label diff2html draws, which
 
 ### Hidden lines
 
-The page opens hidden lines as GitHub does: 21 at a time from a hunk's header row, or a whole file up to 5,000 lines, past which it shows 40 lines around each hunk. It fetches the file's new version from `GET /api/blob/<id>`, which serves only the blob IDs named in the current diff, so the lines always belong to the diff on screen. An opened line becomes a context line in the diff text itself. Comments, anchors and ranges then need no special case, and nor should new code add one: read lines from the drawn diff. A file whose content isn't what the diff shows, as with a `textconv` filter, can't be opened.
+The page opens hidden lines as GitHub does: 21 at a time from a hunk's header row, or a whole file up to 5,000 lines, past which it shows 40 lines around each hunk. It fetches the file's new version from `GET /api/blob/<id>?dir=`, which serves only the blob IDs named in that folder's current diff, so the lines always belong to the diff on screen. An opened line becomes a context line in the diff text itself. Comments, anchors and ranges then need no special case, and nor should new code add one: read lines from the drawn diff. A file whose content isn't what the diff shows, as with a `textconv` filter, can't be opened.
 
 Opened lines are page state: they follow edits to the file, and a reload closes them. The lines of a comment or an unsent draft stay open regardless, with three lines around them as on GitHub, so a thread is marked outdated only when its line has changed. When a thread's line isn't in the diff, or only nearly matches a line there, the page fetches the file once to search it; until then the thread keeps its original anchor.
 
@@ -160,11 +174,13 @@ A frame loads once for each version. Theme changes and switching tabs leave it a
 
 ### Base picker
 
-The page searches with `GET /api/bases?q=`, one request at a time, and holds only the results: up to 50 each of branches, tags and commits from the last 1,000, newest first. A query that names a commit in any way git understands comes first, so Enter takes what was typed. A search of commit messages, such as `:/text`, becomes the hash of the commit it finds, there and in `start`: the base is looked up again for every diff, and the next commit could match too. The picker closes when the diff against the chosen base arrives, and shows the error if it can't be used. `init` and `diff` messages carry `from`, the commit the diff starts at; the header shows it beside the base.
+The page searches with `GET /api/bases?dir=&q=`, one request at a time, and holds only the results: up to 50 each of branches, tags and commits from the last 1,000, newest first. A query that names a commit in any way git understands comes first, so Enter takes what was typed. A search of commit messages, such as `:/text`, becomes the hash of the commit it finds, there and in `start`: the base is looked up again for every diff, and the next commit could match too. The picker closes when the diff against the chosen base arrives, and shows the error if it can't be used. Each folder in `init`, and each `diff` message, carries `from`, the commit the diff starts at, which the page shows beside the base, and `branch`. A new branch on the same commit gives a `diff` message too, with the same diff.
 
 ### UI boundaries
 
 The browser code is vanilla JavaScript and is served directly. UI changes do not require a TypeScript build, and static assets use `Cache-Control: no-cache`.
+
+Until the page has a review to show, it says in the middle what is stopping it and what to do: an old link, a server it can't reach, or an `init` it can't use, as when an update changed `ui/` under a running server. After that the header says it.
 
 The page loads only from its own server. diff2html, marked and highlight.js are exact-pinned dependencies, served under `/vendor/` from the list in `src/vendor.ts`. highlight.js's code arrives inside diff2html's UI bundle, which exposes it only as a `Diff2HtmlUI` instance's `hljs`; comment code blocks use that copy, and highlight.js's own package supplies just the stylesheets. A Content-Security-Policy limits scripts, connections and images to the server, so comment Markdown can't make outbound requests; images in comments render as links. A comment's text is capped at 64 KB, on the page and the server.
 
@@ -190,7 +206,7 @@ The reviewer's comments are headed with their GitHub username, as `gh` has it in
 
 `src/idle-stop.ts` waits out the idle stop. Activity is whatever shows the user or agent is still working: a submission, resolve, permission decision, base change, opening of hidden lines, or closing or reopening of a drawing from the page, a page connecting, a changed diff, or any tool call but `poll_comments`, which a client may run on a loop. The heartbeat ping and a waiting command aren't activity, so an open tab alone doesn't keep a review alive. When it fires, the page gets a `stopped` message with the reason before its socket closes, and `src/idle.ts` records the reason for the agent's next tool call; `poll_comments` gives it once the mailbox is empty. marginalia doesn't push a channel message, which would wake the agent for a turn nobody asked for.
 
-`start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A restart keeps the running review until the new diff succeeds. Starts and stops take turns, in the order they were asked for, so that none overlaps another and loses track of its server. One that the client cancels before its turn is skipped; a start already under way carries on. Only the process's exit doesn't wait, as a start can take minutes.
+`start` and `get_url` report browser addresses, built from the bound address: a loopback bind as itself, a specific address with `?t=<token>`, and a wildcard as `127.0.0.1` plus each LAN address with the token. The process must exit when its parent closes stdin. Every exit it can observe writes its reason to stderr synchronously, which lands in the client's MCP log; SIGKILL and an out-of-memory kill can't be logged. Signals are logged then re-raised, so the process still dies by the signal. Tools called without a running review return why (`src/idle.ts`: a failed start, a stopped review, or a fresh process), so an agent can explain a vanished server; marginalia never restarts a review on its own. A folder that can't be added leaves the review as it was. Starts and stops take turns, in the order they were asked for, so that none overlaps another and loses track of its server. One that the client cancels before its turn is skipped; a start already under way carries on. Only the process's exit doesn't wait, as a start can take minutes.
 
 Every wait has a limit, except a command waiting for comments. Run commands only through `run` in `src/commands.ts`, which `src/source.test.ts` checks too. It gives a command no input, and kills it and whatever it started after 10 seconds, or 2 minutes for each git command in a diff. On Windows it kills only the command itself. The failure is then a `CommandTimeout`. Code that takes a failure as an answer, such as no commits yet, must pass that one on. When there may be a command for each of many files, put them through a `newQueue`, which runs a few at a time. The server pings each page every 30 seconds and drops it after three without an answer: a computer that sleeps never closes its connection, which would keep the diff polling. A review that stops gives its connections a second to finish, then cuts them off, and the process exits within 5 seconds of its agent. An exit or a signal first kills running commands and removes temporary folders.
 
@@ -204,12 +220,12 @@ Every wait has a limit, except a command waiting for comments. Run commands only
 
 The server exposes:
 
-- `start`: start review for a directory.
+- `start`: start a review of a directory, or add one to the review.
 - `set_title`: rename the session's review in the browser; an empty title clears it.
 - `stop`: stop HTTP and diff polling.
 - `reply`: reply to a browser thread; `ephemeral: true` is transient.
 - `comment`: start a thread on a line or range, in the diff or not.
-- `get_url`: return the browser URLs, and what the diff compares, which the reviewer can change.
+- `get_url`: return the browser URLs, and what each diff compares, which the reviewer can change.
 - `show_context`: show a project file, or part of it, in a tab beside the diff, as it is or at a ref.
 - `drawing_guide`: return how to write a drawing; it works without a review.
 - `draw`: show an HTML file as a drawing, linked from a thread if one is given, and return what looks wrong with it.

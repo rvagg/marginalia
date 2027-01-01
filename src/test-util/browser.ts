@@ -95,7 +95,7 @@ export async function browse(t: TestContext, browser: Browser, session: Session,
   await page.goto(session.url())
   await page.locator('#loading-state').waitFor({ state: 'hidden' })
 
-  const file = (path: string) => page.locator(`.d2h-file-wrapper[data-path="${path}"]`)
+  const file = (path: string) => page.locator(`.mg-current .d2h-file-wrapper[data-path="${path}"]`)
   const line = (path: string, text: string) => lineIn(file(path), text)
   return {
     page, file, line,
@@ -107,7 +107,7 @@ export async function browse(t: TestContext, browser: Browser, session: Session,
     /** Open the box for a comment on a line, and return it. */
     async startComment(path: string, text: string): Promise<Locator> {
       await line(path, text).locator('.d2h-code-linenumber').click()
-      return page.locator('#diff-container .comment-input-row')
+      return page.locator('.mg-current .comment-input-row')
     }
   }
 }

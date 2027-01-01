@@ -55,20 +55,20 @@ test('threads reach every tab, survive a reload and resolve without telling the 
   try {
     const a = await connect()
     const b = await connect()
-    assert.deepEqual(a.init.poll, { everyMs: 500, error: null })
+    assert.deepEqual(a.init.folders[0].poll, { everyMs: 500, error: null })
     const anchor = { line: 3, text: 'x', before: [], after: [] }
-    a.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 3, side: 'right', text: 'Why?', anchor }))
+    a.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'a.js', line: 3, side: 'right', text: 'Why?', anchor }))
     const [seenByA, seenByB] = await Promise.all([a.next('thread'), b.next('thread')])
     assert.deepEqual(seenByA, seenByB)
     assert.equal(seenByA.thread.id, 't_1')
     assert.deepEqual(seenByA.thread.anchor, anchor)
-    assert.deepEqual(published, [{ type: 'inline', file: 'a.js', thread_id: 't_1', line: '3', side: 'right', code: 'x' }])
+    assert.deepEqual(published, [{ type: 'inline', dir: '.', file: 'a.js', thread_id: 't_1', line: '3', side: 'right', code: 'x' }])
 
     const start = { side: 'left', anchor: { line: 1, text: 'w', before: [], after: [] } }
-    a.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 3, side: 'right', start_line: 1, start_side: 'left', text: 'These?', anchor, start, code: 'w\nx' }))
+    a.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'a.js', line: 3, side: 'right', start_line: 1, start_side: 'left', text: 'These?', anchor, start, code: 'w\nx' }))
     const range = await a.next('thread')
     assert.deepEqual([range.thread.start, range.thread.code], [start, 'w\nx'])
-    assert.deepEqual(published[1], { type: 'inline', file: 'a.js', thread_id: 't_2', line: '3', side: 'right', start_line: '1', start_side: 'left', code: 'w\nx' })
+    assert.deepEqual(published[1], { type: 'inline', dir: '.', file: 'a.js', thread_id: 't_2', line: '3', side: 'right', start_line: '1', start_side: 'left', code: 'w\nx' })
     await b.next('thread')
 
     b.ws.send(JSON.stringify({ type: 'resolve', thread_id: 't_1', resolved: true }))
@@ -76,7 +76,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal(published.length, 2)
 
     // A malformed anchor can't reach other tabs' markup; the comment goes to the file.
-    a.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 3, side: 'right', text: 'Odd', anchor: { line: '<img src=x>', text: 'x', before: [], after: [] } }))
+    a.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'a.js', line: 3, side: 'right', text: 'Odd', anchor: { line: '<img src=x>', text: 'x', before: [], after: [] } }))
     const odd = await a.next('thread')
     await b.next('thread')
     assert.deepEqual([odd.thread.anchor, odd.thread.side], [undefined, undefined])
@@ -90,7 +90,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal(reloaded.init.reviewer, 'octocat')
     assert.deepEqual(reloaded.init.pickup, { ask: false, unseen: ['t_1'] })
 
-    const general = JSON.stringify({ type: 'general', text: 'Overall?', client_id: 'c1' })
+    const general = JSON.stringify({ type: 'general', dir: '.', text: 'Overall?', client_id: 'c1' })
     a.ws.send(general)
     assert.deepEqual(await a.next('ack'), { type: 'ack', client_id: 'c1' })
     a.ws.send(general)
@@ -101,7 +101,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.deepEqual(await a.next('ack'), { type: 'ack', client_id: 'c2', error: "this thread isn't in the current review" })
     assert.equal(published.length, 4)
 
-    a.ws.send(JSON.stringify({ type: 'general', text: 'x'.repeat(64 * 1024 + 1), client_id: 'c3' }))
+    a.ws.send(JSON.stringify({ type: 'general', dir: '.', text: 'x'.repeat(64 * 1024 + 1), client_id: 'c3' }))
     assert.deepEqual(await a.next('ack'), { type: 'ack', client_id: 'c3', error: 'the comment is over 64 KB' })
     assert.equal(published.length, 4)
 
@@ -112,36 +112,36 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     assert.equal(activity, beforePing)
     const c = await connect()
     assert.equal(activity, beforePing + 1)
-    c.ws.send(JSON.stringify({ type: 'general', text: 'Still here', client_id: 'c4' }))
+    c.ws.send(JSON.stringify({ type: 'general', dir: '.', text: 'Still here', client_id: 'c4' }))
     await c.next('ack')
     assert.equal(activity, beforePing + 2)
 
-    const drawing = review.drawings.show('/tmp/path.html', 'Path', '<p>Hi</p>')
+    const drawing = review.drawings.show('.', '/tmp/path.html', 'Path', '<p>Hi</p>')
     const d = await connect()
     assert.deepEqual(d.init.drawings, [drawing])
-    d.ws.send(JSON.stringify({ type: 'general', text: 'Move this', drawing: drawing.id }))
+    d.ws.send(JSON.stringify({ type: 'general', dir: '.', text: 'Move this', drawing: drawing.id }))
     assert.deepEqual((await d.next('thread')).thread.drawing, { id: drawing.id, title: 'Path' })
     const onDrawing: Record<string, string> | undefined = published.at(-1)
     assert.equal(onDrawing?.drawing, '/tmp/path.html')
     const called = { line: 7, text: 'call()', before: [], after: [] }
-    d.ws.send(JSON.stringify({ type: 'comment', file: 'src/other.ts', line: 7, side: 'right', anchor: called, text: 'Why here?', drawing: drawing.id }))
+    d.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'src/other.ts', line: 7, side: 'right', anchor: called, text: 'Why here?', drawing: drawing.id }))
     const onCode = (await d.next('thread')).thread
     assert.deepEqual([onCode.file, onCode.anchor], ['src/other.ts', called])
     const { thread_id, ...meta }: Record<string, string> = published.at(-1) ?? {}
     assert.equal(thread_id, onCode.id)
-    assert.deepEqual(meta, { type: 'inline', file: 'src/other.ts', line: '7', side: 'right', code: 'call()', drawing: '/tmp/path.html' })
+    assert.deepEqual(meta, { type: 'inline', dir: '.', file: 'src/other.ts', line: '7', side: 'right', code: 'call()', drawing: '/tmp/path.html' })
 
     const commit = 'c0ffee'.repeat(7).slice(0, 40)
-    d.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 7, side: 'left', anchor: called, text: 'And then?', drawing: drawing.id, commit }))
+    d.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'a.js', line: 7, side: 'left', anchor: called, text: 'And then?', drawing: drawing.id, commit }))
     assert.equal((await d.next('thread')).thread.commit, commit)
     const onCommit: Record<string, string> = published.at(-1) ?? {}
     assert.deepEqual([onCommit.side, onCommit.base], ['left', commit])
-    d.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 7, side: 'right', anchor: called, text: 'Before?', drawing: drawing.id, commit: '--all', kept: true, kept_at: 1700000000000 }))
+    d.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'a.js', line: 7, side: 'right', anchor: called, text: 'Before?', drawing: drawing.id, commit: '--all', kept: true, kept_at: 1700000000000 }))
     const keptThread = (await d.next('thread')).thread
     assert.deepEqual([keptThread.commit, keptThread.keptAt], [undefined, 1700000000000])
     const onKept: Record<string, string> = published.at(-1) ?? {}
     assert.deepEqual([onKept.kept, onKept.base], ['true', undefined])
-    d.ws.send(JSON.stringify({ type: 'comment', file: 'a.js', line: 7, side: 'left', anchor: called, text: 'Why drop it?', drawing: drawing.id, base: commit, kept: true, kept_at: 1700000000000 }))
+    d.ws.send(JSON.stringify({ type: 'comment', dir: '.', file: 'a.js', line: 7, side: 'left', anchor: called, text: 'Why drop it?', drawing: drawing.id, base: commit, kept: true, kept_at: 1700000000000 }))
     assert.equal((await d.next('thread')).thread.commit, undefined)
     const onKeptDeletion: Record<string, string> = published.at(-1) ?? {}
     assert.deepEqual([onKeptDeletion.side, onKeptDeletion.kept, onKeptDeletion.base], ['left', 'true', commit])

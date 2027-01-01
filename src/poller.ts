@@ -1,8 +1,8 @@
 import type { DiffResult } from './diff.js'
 import type { CodeChanges } from './drawings.js'
 
-/** A diff, and the code in drawings that changed along with it. */
-export type ReviewDiff = DiffResult & { code?: CodeChanges }
+/** A diff, the branch checked out then, and the code in drawings that changed along with the diff. */
+export type ReviewDiff = DiffResult & { branch?: string | null, code?: CodeChanges }
 
 /** How the reviewer sees polling: its current pace, and the last poll's error if it failed. */
 export interface PollStatus {

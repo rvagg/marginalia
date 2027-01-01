@@ -16,6 +16,7 @@ import { codeQuote, isFixed, lineLabel, lineName, plainLineLabel } from './targe
  * @param {() => boolean} options.isMinimized
  * @param {(thread: object) => boolean} options.isUnseen whether it has a comment the agent shows no sign of having
  * @param {(thread: object) => boolean} options.isPutAway
+ * @param {(thread: object) => string | null} options.folderOf names its folder, when the review has several
  * @param {object} options.actions what the reviewer can do to a thread
  * @param {(thread: object) => void} options.actions.redraw shows a change to it in every view
  * @param {(thread: object) => void} options.actions.resolve resolves it, or unresolves it
@@ -24,7 +25,7 @@ import { codeQuote, isFixed, lineLabel, lineName, plainLineLabel } from './targe
  * @param {(thread: object) => void} options.actions.replyToEarlier
  * @param {(thread: object) => void} options.actions.cancelReply
  */
-export function createThreadCards({ outbox, names, isMinimized, isUnseen, isPutAway, actions }) {
+export function createThreadCards({ outbox, names, isMinimized, isUnseen, isPutAway, folderOf, actions }) {
   function authorName(m) {
     return m.from === 'user' ? names.reviewer : (m.name ?? names.agent)
   }
@@ -56,6 +57,7 @@ export function createThreadCards({ outbox, names, isMinimized, isUnseen, isPutA
       '<div class="mg-thread-header">' +
         `<button type="button" class="mg-icon-btn mg-chevron" data-action="collapse" aria-expanded="${!collapsed}" title="${collapsed ? 'Expand' : 'Collapse'}">${ICON_CHEVRON}</button>` +
         `<span class="mg-thread-title">${titleOf(thread, view)}</span>` +
+        (view !== 'inline' ? folderLabel(thread) : '') +
         (thread.where === 'outdated' ? '<span class="mg-label mg-label-outdated" title="The line changed or left the diff">Outdated</span>' : '') +
         (view === 'panel' && thread.where === 'gone' && !isFixed(thread.target) ? '<span class="mg-label" title="The file is not in the diff">Not in diff</span>' : '') +
         (thread.resolved ? '<span class="mg-label">Resolved</span>' : '') +
@@ -81,6 +83,11 @@ export function createThreadCards({ outbox, names, isMinimized, isUnseen, isPutA
     on('minimize', () => actions.toggle(thread))
     addReply(card.querySelector('.mg-thread-reply'), thread, view)
     return card
+  }
+
+  function folderLabel(thread) {
+    const name = folderOf(thread)
+    return name === null ? '' : `<span class="mg-label" title="${escapeHtml(thread.dir)}">${escapeHtml(name)}</span>`
   }
 
   function titleOf({ file, target, drawing, where }, view) {

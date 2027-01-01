@@ -6,15 +6,15 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 import { cleanUp, CommandTimeout } from './commands.js'
-import { getCurrentDiff, readNewVersion } from './diff.js'
+import { currentBranch, getCurrentDiff, readNewVersion } from './diff.js'
 import { useHangingGit } from './test-util/hanging-git.js'
 
 const execFile = promisify(execFileCb)
 
-async function withRepo(fn: (dir: string) => Promise<void>): Promise<void> {
+async function withRepo(fn: (dir: string) => Promise<void>, options: string[] = []): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-test-'))
   try {
-    await execFile('git', ['init'], { cwd: dir })
+    await execFile('git', ['init', ...options], { cwd: dir })
     await execFile('git', ['config', 'user.email', 'test@example.com'], { cwd: dir })
     await execFile('git', ['config', 'user.name', 'Marginalia Test'], { cwd: dir })
     await fn(dir)
@@ -50,6 +50,25 @@ test('getCurrentDiff works in a repo with no commits', async () => {
 
     assert.match(diff, /diff --git a\/src\/new\.txt b\/src\/new\.txt/)
     assert.match(diff, /new file mode/)
+  })
+})
+
+test('getCurrentDiff works before the first commit whichever hash a repository uses', async () => {
+  for (const format of ['sha1', 'sha256']) {
+    await withRepo(async dir => {
+      await writeFile(join(dir, 'new.txt'), 'new\n')
+      assert.match((await getCurrentDiff(dir)).diff, /^\+new$/m)
+    }, [`--object-format=${format}`])
+  }
+})
+
+test('currentBranch names a branch before its first commit, and nothing on a detached HEAD', async () => {
+  await withRepo(async dir => {
+    await execFile('git', ['switch', '-c', 'feature/one'], { cwd: dir })
+    assert.equal(await currentBranch(dir), 'feature/one')
+    await execFile('git', ['commit', '--allow-empty', '-m', 'initial'], { cwd: dir })
+    await execFile('git', ['switch', '--detach'], { cwd: dir })
+    assert.equal(await currentBranch(dir), null)
   })
 })
 

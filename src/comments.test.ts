@@ -141,3 +141,15 @@ test('only the newest live wait gets a comment, and stopping ends them all', () 
   assert.deepEqual(got.slice(1), ['first: stopped'])
   assert.equal(mailbox.waiting, false)
 })
+
+test('a comment says its folder if there are several by the time it is delivered', () => {
+  let several = false
+  const mailbox = new CommentMailbox(() => several)
+  mailbox.add({ content: 'Here', meta: { dir: '/one', thread_id: 't_1' } })
+  const answers: string[] = []
+  mailbox.wait(0, text => { answers.push(text) })
+  assert.doesNotMatch(mailbox.read() + answers, /dir=/)
+  several = true
+  mailbox.wait(0, text => { answers.push(text) })
+  for (const text of [answers[1], mailbox.read(), mailbox.drain()]) assert.match(text!, / dir="\/one" /)
+})

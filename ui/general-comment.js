@@ -4,8 +4,9 @@ import { showSendState } from './outbox.js'
  * The bar under everything else, for a comment on nothing in particular.
  * @param {HTMLElement} bar
  * @param {ReturnType<typeof import('./outbox.js').createOutbox>} outbox
+ * @param {() => string | undefined} currentDir the folder that what's on show is from, once that's known
  */
-export function createGeneralComment(bar, outbox) {
+export function createGeneralComment(bar, outbox, currentDir) {
   const input = bar.querySelector('input')
   const button = bar.querySelector('button')
   let pending = null
@@ -13,7 +14,8 @@ export function createGeneralComment(bar, outbox) {
   function submit() {
     const text = input.value.trim()
     if (!text) return
-    pending = outbox.submitFrom(pending, text, (t) => ({ type: 'general', text: t }), 'General comment', (entry) => {
+    const dir = currentDir()
+    pending = outbox.submitFrom(pending, text, (t) => ({ type: 'general', dir: dir ?? currentDir(), text: t }), 'General comment', (entry) => {
       if (entry.id !== pending) return
       if (entry.state === 'sent') {
         pending = null

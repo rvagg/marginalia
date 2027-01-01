@@ -19,6 +19,16 @@ export function iconButton(className, icon, title, onClick) {
   return btn
 }
 
+/** A button with an icon and a name, which goes in its span. */
+export function nameButton(className, icon, onClick) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = className
+  btn.innerHTML = `${icon}<span></span>`
+  btn.addEventListener('click', onClick)
+  return btn
+}
+
 export function copyToClipboard(text) {
   if (navigator.clipboard && window.isSecureContext) {
     return navigator.clipboard.writeText(text)

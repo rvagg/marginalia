@@ -6,14 +6,15 @@ import { readFileSync, writeSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { createMcpServer } from './mcp.js'
 import { createHttpServer } from './http.js'
-import { getCurrentDiff, repositoryRoot } from './diff.js'
+import { currentBranch, getCurrentDiff, repositoryRoot } from './diff.js'
 import { settleBase } from './refs.js'
+import type { FirstDiff } from './live-diff.js'
 import { Review } from './review.js'
 import { findReviewer } from './reviewer.js'
-import { describeSession } from './session.js'
+import { describeSession, fromSession } from './session.js'
 import { cleanUp } from './commands.js'
 import { closeWithin, takeTurns, watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
@@ -33,7 +34,6 @@ const IDLE_STOP = process.env.MARGINALIA_IDLE_STOP || undefined
 const session = describeSession()
 
 const review = new Review({
-  projectDir: session.dir,
   session: session.claude.sessionId,
   noteActivity: () => { idleWatch?.touch() }
 })
@@ -85,16 +85,17 @@ function tryListen(port: number, host: string, attempt: number): Promise<{ close
 type StartOptions = { dir?: string; base?: string; port?: number; host?: string; title?: string }
 
 /**
- * Start a review, unless the signal is aborted before its turn. After that it
+ * Start a review, or add a folder to the one that's running, and say so for the
+ * agent. If the signal is aborted before its turn it does nothing. After that it
  * carries on, so an agent whose client gave up on a slow repository can still
  * ask for its URL.
  */
 export function startServer(opts: StartOptions = {}, signal?: AbortSignal): Promise<string> {
   return inTurn(async () => {
     try {
-      const url = await startReview(opts)
+      const report = await openFolder(opts)
       delete idle.failedStart
-      return url
+      return report
     } catch (err) {
       idle.failedStart = { error: err instanceof Error ? err.message : String(err), at: Date.now() }
       throw err
@@ -102,12 +103,24 @@ export function startServer(opts: StartOptions = {}, signal?: AbortSignal): Prom
   }, signal)
 }
 
-/** A folder as seen from the session's. path.join would drop `link/..` without following the link. */
-function fromSession(dir = '.'): string {
-  return isAbsolute(dir) ? dir : `${session.dir}/${dir}`
+async function openFolder(opts: StartOptions): Promise<string> {
+  const dir = fromSession(session, opts.dir)
+  const projectDir = await repositoryRoot(dir)
+  if (!closeHttp) return startReview(dir, projectDir, opts)
+  // Only a stop clears a review, so that it's never by mistake.
+  if (review.diffs.has(projectDir)) return describeOpen(projectDir, opts.title)
+  if (opts.port !== undefined || opts.host !== undefined) {
+    throw new Error(`a folder is added to the review that's running, so leave out port and host. It's at ${serverUrl}`)
+  }
+  const { first, slow } = await takeFirstDiff(dir, projectDir, opts.base)
+  review.add(first).follow()
+  // It may have taken longer than the review can be idle.
+  idleWatch?.touch()
+  if (opts.title !== undefined) review.setTitle(opts.title)
+  return `added ${projectDir} to the review, in a tab of its own, at ${serverUrl}${slow}`
 }
 
-async function startReview(opts: StartOptions): Promise<string> {
+async function startReview(dir: string, projectDir: string, opts: StartOptions): Promise<string> {
   if (FIXED_TOKEN !== undefined && !isValidToken(FIXED_TOKEN)) {
     throw new Error('MARGINALIA_TOKEN must be at least 16 characters of A-Z, a-z, 0-9, _ or -')
   }
@@ -116,46 +129,51 @@ async function startReview(opts: StartOptions): Promise<string> {
     throw new Error('MARGINALIA_IDLE_STOP must be a whole number and a unit, such as 30m, 12h or 2d')
   }
 
-  const dir = fromSession(opts.dir)
-  const port = opts.port ?? DEFAULT_PORT
-  const host = opts.host ?? DEFAULT_HOST
-  const asked = opts.base ?? session.base
-  const base = asked && await settleBase(dir, asked)
-
-  // A running review stays up until the new one's diff succeeds.
-  const diffStartedAt = Date.now()
   const reviewer = findReviewer(dir)
-  const taken = await getCurrentDiff(dir, base)
-  const diffSeconds = (Date.now() - diffStartedAt) / 1000
-  const projectDir = await repositoryRoot(dir)
-  const opening = {
-    ...taken, projectDir, base, title: opts.title,
+  const { first, slow } = await takeFirstDiff(dir, projectDir, opts.base)
+  const diff = review.open({
+    ...first, title: opts.title,
     reviewer: await reviewer,
     token: FIXED_TOKEN ?? randomBytes(18).toString('base64url')
-  }
-  await closeReview()
-  review.open(opening)
+  })
 
-  const result = await tryListen(port, host, 1)
+  const result = await tryListen(opts.port ?? DEFAULT_PORT, opts.host ?? DEFAULT_HOST, 1)
   closeHttp = result.close
   serverUrl = browserUrls(result.host, result.port, review.token, networkInterfaces())
   localUrl = loopbackUrl(result.host, result.port)
 
-  review.diff.follow()
+  diff.follow()
   if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => stopIdle(idleStopMs), { inTurn })
 
   // The token stays out of the client's logs.
   process.stderr.write(`marginalia: listening on ${result.host}:${result.port}\n`)
-  process.stderr.write(`marginalia: watching ${projectDir}${base ? ` against ${base}` : ''}, first diff took ${diffSeconds.toFixed(1)}s\n`)
+  return `marginalia started at ${serverUrl}${slow}`
+}
 
-  // A slow repository explains a slow start, and slower live updates.
-  return diffSeconds >= 2 ? `${serverUrl}\n(the diff took ${diffSeconds.toFixed(1)}s; live updates will be paced to match)` : serverUrl
+/** Takes the first diff of a folder. `slow` tells the agent if that took long, as it explains a slow start and slower live updates. */
+async function takeFirstDiff(dir: string, projectDir: string, asked = session.base): Promise<{ first: FirstDiff, slow: string }> {
+  const base = asked && await settleBase(dir, asked)
+  const startedAt = Date.now()
+  const [taken, branch] = await Promise.all([getCurrentDiff(dir, base), currentBranch(dir)])
+  const seconds = (Date.now() - startedAt) / 1000
+  process.stderr.write(`marginalia: watching ${projectDir}${base ? ` against ${base}` : ''}, first diff took ${seconds.toFixed(1)}s\n`)
+  return {
+    first: { ...taken, projectDir, base, branch },
+    slow: seconds >= 2 ? `\n(the diff took ${seconds.toFixed(1)}s; live updates will be paced to match)` : ''
+  }
+}
+
+/** Why a start did nothing, and what the agent can do about it. */
+function describeOpen(projectDir: string, title: string | undefined): string {
+  return `${projectDir} is already open, at ${serverUrl}\n\n${review.diffs.get(projectDir)!.describe()}\n\n` +
+    "Nothing was changed. The user can pick another base above the diff on the page, and keep their threads. To begin afresh, call stop and then start: that clears every thread and drawing, and closes every folder." +
+    (title !== undefined && title !== review.title ? ` To change the title, call set_title.` : '')
 }
 
 // The page hears why before its connection closes; the agent hears it from its next tool call.
 async function stopIdle(afterMs: number): Promise<void> {
   const why = `after ${formatDuration(afterMs)} without activity`
-  process.stderr.write(`marginalia: stopping the review of ${review.diff.projectDir} ${why}\n`)
+  process.stderr.write(`marginalia: stopping the review of ${review.folders} ${why}\n`)
   await closeReview(why)
 }
 
@@ -175,7 +193,7 @@ async function closeReview(why?: string): Promise<void> {
     // Tools see the review as stopped from here, not once the last connection has closed.
     const close = closeHttp
     closeHttp = null
-    idle.stopped = { dir: review.diff.projectDir, at: Date.now(), ...(why && { why }) }
+    idle.stopped = { dir: review.folders, at: Date.now(), ...(why && { why }) }
     review.close(why)
     await close()
   }

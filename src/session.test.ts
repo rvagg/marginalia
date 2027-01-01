@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { test } from 'node:test'
+import { fromHome } from './session.js'
 
 test('Claude Code is found through a shell between it and marginalia', { skip: process.platform === 'win32' }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-session-of-'))
@@ -21,4 +22,11 @@ execFileSync('sh', ['-c', '"$0" "$1"; exit $?', process.execPath, ${JSON.stringi
   const args = [claude, '--dangerously-load-development-channels', 'server:marginalia']
   const child = spawn(process.execPath, args, { argv0: 'claude', stdio: ['ignore', 'pipe', 'inherit'] })
   assert.equal((await text(child.stdout)).trim(), ['claude', ...args].join(' '))
+})
+
+test("a folder in the user's home is written from there", () => {
+  const home = join(tmpdir(), 'ada')
+  for (const [path, written] of [['', '~'], ['git/app', join('~', 'git/app')], ['..dots', join('~', '..dots')], ['../adam', join(tmpdir(), 'adam')]]) {
+    assert.equal(fromHome(join(home, path!), home), written)
+  }
 })

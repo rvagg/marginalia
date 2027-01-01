@@ -41,7 +41,9 @@ export interface UnseenComment {
   at: number
 }
 
+/** A review's comments until the agent has them. Each keeps its folder, as `dir`, and says so if there are several by the time it's delivered. */
 export class CommentMailbox {
+  readonly #hasSeveralFolders: () => boolean
   /** Called when a comment arrives, is seen or leaves. */
   onChange: () => void = () => {}
   #comments: Array<PendingComment & { at: number }> = []
@@ -55,6 +57,16 @@ export class CommentMailbox {
   #seen = 0
   // The comments in the newest answer to a wait: those after one number, through another.
   #given = { after: 0, through: 0 }
+
+  constructor(hasSeveralFolders = () => true) {
+    this.#hasSeveralFolders = hasSeveralFolders
+  }
+
+  /** Comments as the agent gets them. */
+  #outgoing(comments: PendingComment[]): PendingComment[] {
+    if (this.#hasSeveralFolders()) return comments
+    return comments.map(({ content, meta: { dir: _, ...meta } }) => ({ content, meta }))
+  }
 
   /** Whether a command is waiting for comments. */
   get waiting(): boolean {
@@ -89,7 +101,7 @@ export class CommentMailbox {
   takeUnsignalled(): PendingComment[] {
     const after = Math.max(this.#signalled, this.#seen)
     this.#signalled = this.#nextMessageId
-    return this.#comments.filter(comment => numberOf(comment) > after)
+    return this.#outgoing(this.#comments.filter(comment => numberOf(comment) > after))
   }
 
   /**
@@ -120,7 +132,7 @@ export class CommentMailbox {
     if (!first || !last) return false
     const repeated = numberOf(first) <= (this.#lastChannelled ?? 0)
     this.#given = { after, through: numberOf(last) }
-    done(formatComments(fresh) + (repeated ? '\n\nSome of this may have reached you already as a channel message. Answer each message_id once.' : ''), numberOf(last))
+    done(formatComments(this.#outgoing(fresh)) + (repeated ? '\n\nSome of this may have reached you already as a channel message. Answer each message_id once.' : ''), numberOf(last))
     return true
   }
 
@@ -131,14 +143,14 @@ export class CommentMailbox {
 
   read(): string {
     this.#see(this.#nextMessageId)
-    return formatComments(this.#comments)
+    return formatComments(this.#outgoing(this.#comments))
   }
 
   drain(): string {
     const comments = this.#comments
     this.#comments = []
     this.onChange()
-    return formatComments(comments)
+    return formatComments(this.#outgoing(comments))
   }
 
   acknowledgeThrough(threadId: string, messageId: number): void {

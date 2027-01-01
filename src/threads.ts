@@ -18,6 +18,8 @@ export interface Commit {
 
 export interface Thread {
   id: string
+  /** The folder whose diff it goes with. A general comment goes with the one that was on show. */
+  dir: string
   /** Null for a general comment. */
   file: string | null
   side?: string
@@ -39,7 +41,7 @@ export interface Thread {
   messages: ThreadMessage[]
 }
 
-export type NewThread = Pick<Thread, 'file' | 'side' | 'anchor' | 'commit' | 'keptAt' | 'start' | 'code' | 'drawing'>
+export type NewThread = Pick<Thread, 'dir' | 'file' | 'side' | 'anchor' | 'commit' | 'keptAt' | 'start' | 'code' | 'drawing'>
 
 /** The threads put away with one commit, by ID. */
 export interface EarlierThreads extends Commit {
@@ -117,6 +119,11 @@ export class ThreadLog {
 
   all(): Thread[] {
     return [...this.#threads.values()]
+  }
+
+  /** Those that go with a folder's diff, put away or not. */
+  in(dir: string): Thread[] {
+    return this.all().filter(thread => thread.dir === dir)
   }
 
   /** The commits that threads were put away with, latest first. */

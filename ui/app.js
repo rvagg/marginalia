@@ -2,31 +2,30 @@
 // the server sends.
 
 import { createBasePicker } from './base-picker.js'
-import { createCommentBoxes } from './comment-box.js'
 import { createCommentsPanel } from './comments-panel.js'
 import { createConnection } from './connection.js'
-import { createDiffView } from './diff-view.js'
-import { escapeHtml } from './dom.js'
 import { drawCode } from './draw-diff.js'
 import { createDrawings } from './drawings.js'
 import { createEarlier } from './earlier.js'
 import { createFileTree } from './file-tree.js'
 import { createGeneralComment } from './general-comment.js'
-import { ICON_COMMENT, ICON_DRAWING, ICON_FILE_DIFF, ICON_SEARCH, ICON_X } from './icons.js'
+import { ICON_COMMENT, ICON_SEARCH, ICON_X } from './icons.js'
 import { createOutbox } from './outbox.js'
 import { createPanels, createTabPanel } from './panels.js'
 import { createPermissionBar } from './permission-bar.js'
 import { createTabComments } from './tab-comments.js'
 import { createTheme } from './theme.js'
 import { createThreads } from './threads.js'
+import { createViews } from './views.js'
+import { createWhere } from './where.js'
+import { createWorktrees } from './worktrees.js'
 
 const byId = (id) => document.getElementById(id)
-const diffContainer = byId('diff-container')
 const commentsPanel = byId('comments-panel')
 const tabCommentButton = byId('tab-comment')
 const tabCommentLists = byId('tab-comments')
-const baseButton = byId('base')
 const statusEl = byId('status')
+const loadingNote = byId('loading-state')
 
 // --- Parts ---
 
@@ -34,67 +33,76 @@ createTheme(byId('theme-toggle'), { light: byId('hljs-light'), dark: byId('hljs-
 
 const connection = createConnection({
   onMessage: handleMessage,
-  onOpen: () => drawings.tellComments(),
+  onOpen() {
+    setStatus('connecting...')
+    showLoading('Connecting...')
+    drawings.tellComments()
+  },
   onLost() {
     drawings.tellComments()
     basePicker.fail('Disconnected: choose again once the page has reconnected.')
     outbox.lose()
   },
-  setStatus
+  onTrouble: showTrouble
 })
 const { send, fetchApi } = connection
 
 const outbox = createOutbox({
   connection,
   copyButton: byId('unsent'),
-  onSent: (id) => boxes.forgetSent(id)
+  onSent(id) { for (const { boxes } of worktrees.all()) boxes.forgetSent(id) }
+})
+
+const views = createViews({
+  bar: byId('view-tabs'),
+  onShow(id) {
+    const drawing = drawings.shown()
+    worktrees.setCurrent(drawing?.dir ?? id)
+    showWhere()
+    tabComments.show(drawing?.id)
+    threads.redrawReplies()
+  }
 })
 
 const drawings = createDrawings({
-  tabs: byId('view-tabs'),
-  diff: diffContainer,
+  views,
   frames: byId('drawings'),
   closedButton: byId('closed-drawings'),
   closedList: byId('closed-list'),
-  icons: { diff: ICON_FILE_DIFF, drawing: ICON_DRAWING, close: ICON_X },
   send,
-  openFile: (file, line) => { void diff.showLine(file, line) },
+  openFile: (dir, file, line) => { void worktrees.get(dir).diff.showLine(file, line) },
   changesIn: (source) => tabComments.changesIn(source),
   drawCode,
   comment: (drawing, source, lines, block) => tabComments.openOnCode(drawing, source, lines, block),
   commentsOn: (drawing, source) => [...threads.onCode(source), ...tabComments.draftsOn(drawing, source)],
   toggleThread: (id) => threads.toggle(id),
-  isWriting: () => document.activeElement.matches('#stage textarea') || drawings.isWriting(),
-  onShow(id) {
-    tabComments.show(id)
-    threads.redrawReplies()
-  }
+  isWriting,
+  onScroll: () => showEdge()
 })
 
-const diff = createDiffView({
-  container: diffContainer,
-  loadingState: byId('loading-state'),
-  emptyState: byId('empty-state'),
+const worktrees = createWorktrees({
+  host: byId('diffs'),
+  views,
+  outbox,
   fetchApi,
-  comments: {
-    all: () => [...threads.all(), ...boxes.inDiff()],
-    lift: () => boxes.lift(),
-    place(drafts) {
-      threads.placeAll()
-      boxes.place(drafts)
-    },
-    openOnLines: (path, rows) => boxes.openOnLines(path, rows),
-    openOnFile: (path, firstRow) => boxes.openOnFile(path, firstRow)
-  },
-  onDraw(paths) {
-    tabComments.placeDrafts()
-    drawings.setFiles(paths)
+  threadsIn: (dir) => threads.in(dir),
+  placeThreads: (dir) => threads.placeIn(dir),
+  onDraw(dir, paths) {
+    loadingNote.classList.add('hidden')
+    tabComments.placeDrafts(dir)
+    drawings.setFiles(dir, paths)
   },
   onFile: (path) => tree.setActive(path),
-  uncover: () => drawings.show(null)
+  onCurrent(worktree) {
+    showPageTitle()
+    // Until then the status is about the connection.
+    if (connection.isReady()) showPoll(worktree.poll)
+    basePicker.restart(worktree.base)
+    tree.render()
+    tree.setActive(worktree.diff.fileInView())
+  }
 })
-
-const boxes = createCommentBoxes({ container: diffContainer, diff, outbox })
+const currentDir = () => worktrees.current()?.dir
 
 tabCommentButton.insertAdjacentHTML('afterbegin', ICON_COMMENT)
 createTabPanel(tabCommentLists)
@@ -102,9 +110,8 @@ const tabComments = createTabComments({
   button: tabCommentButton,
   lists: tabCommentLists,
   cards: byId('tab-cards'),
-  diff,
-  drawings,
-  boxes
+  worktrees,
+  drawings
 })
 
 const earlier = createEarlier({
@@ -117,8 +124,8 @@ const earlier = createEarlier({
 const threads = createThreads({
   outbox,
   send,
-  diff,
-  drawings,
+  views,
+  worktrees,
   tabComments,
   earlier,
   onChange() {
@@ -134,31 +141,34 @@ const panel = createCommentsPanel({
   panel: commentsPanel,
   toggle: byId('comments-toggle'),
   minimizeToggle: byId('minimize-toggle'),
-  stage: diffContainer,
+  stage: byId('stage'),
   threads,
-  boxes,
   earlier
 })
 
 const tree = createFileTree({
   panel: byId('file-tree'),
   toggle: byId('tree-toggle'),
-  files: diff.files,
-  countThreads: threads.countByFile,
-  goTo: diff.goToFile,
-  layOut: createPanels({ tree: byId('file-tree'), comments: commentsPanel, onDrag: diff.skipHiddenFiles })
+  files: () => worktrees.current()?.diff.files() ?? [],
+  countThreads: () => threads.countByFile(currentDir()),
+  goTo: (path) => worktrees.current().diff.goToFile(path),
+  layOut: createPanels({
+    tree: byId('file-tree'),
+    comments: commentsPanel,
+    onDrag(dragging) { for (const { diff } of worktrees.all()) diff.skipHiddenFiles(dragging) }
+  })
 })
 
 const basePicker = createBasePicker({
   popover: byId('base-picker'),
-  button: baseButton,
+  button: byId('base'),
   search: async (query) => {
-    const res = await fetchApi('/api/bases?q=' + encodeURIComponent(query))
+    const res = await fetchApi(`/api/bases?${new URLSearchParams({ dir: currentDir(), q: query })}`)
     if (!res.ok) throw new Error(res.statusText)
     return res.json()
   },
   choose: (base) => {
-    if (connection.isReady()) send({ type: 'set_base', base })
+    if (connection.isReady()) send({ type: 'set_base', dir: currentDir(), base })
     else basePicker.fail('Disconnected: choose again once the page has reconnected.')
   }
 })
@@ -169,7 +179,11 @@ const permission = createPermissionBar(byId('permission-bar'), (requestId, behav
   send({ type: 'permission_verdict', request_id: requestId, behavior })
 })
 
-const generalComment = createGeneralComment(byId('chat-toggle'), outbox)
+const generalComment = createGeneralComment(byId('chat-toggle'), outbox, currentDir)
+
+function isWriting() {
+  return document.activeElement.matches('#stage textarea') || drawings.isWriting()
+}
 
 // A thread says which drawing answered it.
 document.addEventListener('click', (e) => {
@@ -182,7 +196,7 @@ document.addEventListener('click', (e) => {
 // Leaving would lose what the server doesn't have yet, Copy unsent included.
 window.addEventListener('beforeunload', (e) => {
   const drafts = [...document.querySelectorAll('.comment-input-row textarea, .thread-reply-input')]
-  const unsaved = !outbox.isEmpty() || generalComment.hasText() || boxes.hasHeldText() ||
+  const unsaved = !outbox.isEmpty() || generalComment.hasText() || worktrees.all().some(({ boxes }) => boxes.hasHeldText()) ||
     drafts.some((t) => t.value.trim()) || threads.all().some((thread) => thread.reply?.text.trim())
   if (unsaved) e.preventDefault()
 })
@@ -195,26 +209,41 @@ function setStatus(text, alert = false) {
   statusEl.classList.toggle('mg-status-alert', alert)
 }
 
+// What's in the middle of the page until there's a diff to put there.
+function showLoading(text, stuck = false) {
+  loadingNote.querySelector('p').textContent = text
+  loadingNote.classList.toggle('mg-stuck', stuck)
+}
+
+function showTrouble(status, advice) {
+  setStatus(status, true)
+  showLoading(advice, true)
+}
+
 // A slow repository is polled less often, and a failing diff leaves the view stale: say so.
 function showPoll(poll) {
-  if (!poll) return
   if (poll.error) setStatus('diff failed: ' + poll.error, true)
   else setStatus(poll.everyMs >= 1000 ? `watching, every ${Math.round(poll.everyMs / 1000)}s` : 'watching')
 }
 
-// `from` is the commit the diff starts at.
-function showBase(base, from) {
-  baseButton.querySelector('.mg-base-name').textContent = base ?? 'HEAD'
-  // A base given as a hash already says where the diff starts, if it starts there.
-  baseButton.querySelector('.mg-base-from').textContent = base && !from.startsWith(base) ? from.slice(0, 7) : ''
-  baseButton.title = base ? `The diff starts at ${from}, the merge-base of ${base} and HEAD` : `The diff starts at HEAD, ${from}`
-  basePicker.show(base)
+const where = createWhere(byId('where'))
+function showWhere() {
+  where.show(worktrees.current(), drawings.shown())
+  showEdge()
 }
 
+function showEdge() {
+  const drawing = drawings.shown()
+  where.setScrolled((drawing ? drawing.scroll ?? 0 : worktrees.current().container.scrollTop) > 0)
+}
+// Scrolling doesn't bubble.
+byId('diffs').addEventListener('scroll', showEdge, { capture: true, passive: true })
+
 // The agent's title and the client's session ID tell one session's review
-// from another's; the tab falls back to the project's directory name.
-let projectDir = ''
-function showSession(title, session) {
+// from another's; the browser's tab falls back to the folder's name.
+let title = null
+function showSession(newTitle, session) {
+  title = newTitle
   const titleEl = byId('session-title')
   const idEl = byId('session-id')
   titleEl.textContent = title || ''
@@ -226,7 +255,11 @@ function showSession(title, session) {
     idEl.classList.toggle('hidden', !session)
   }
   byId('session-sep').classList.toggle('hidden', titleEl.classList.contains('hidden') && idEl.classList.contains('hidden'))
-  const name = title || projectDir.split(/[\\/]/).filter(Boolean).pop()
+  showPageTitle()
+}
+
+function showPageTitle() {
+  const name = title || currentDir()?.split(/[\\/]/).filter(Boolean).pop()
   document.title = name ? name + ' \u00b7 marginalia' : 'marginalia'
 }
 
@@ -242,58 +275,91 @@ function showPickup({ ask = false, unseen = [] } = {}) {
 let instance = null
 
 function handleMessage(msg) {
-  switch (msg.type) {
-    case 'init': {
-      const restarted = instance !== null && msg.instance !== instance
-      diff.retry()
-      instance = msg.instance
-      if (restarted) {
-        threads.forget()
-        panel.addBoxes(tabComments.release())
-        drawings.clear()
-      }
-      byId('project-dir').innerHTML = `<bdi>${escapeHtml(msg.projectDir)}</bdi>`
-      projectDir = msg.projectDir
-      showSession(msg.title, msg.session)
-      showBase(msg.base ?? null, msg.from)
-      threads.setNames(typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent', msg.reviewer || 'you')
-      showPickup(msg.pickup)
-      // First, so that the diff opens the lines they're on.
-      threads.load(msg.threads ?? [], msg.earlier ?? [])
-      void diff.show(msg.diff)
-      drawings.load(msg.drawings ?? [])
-      showPoll(msg.poll)
-      connection.setReady()
-      outbox.resend(restarted)
-      break
+  if (msg.type === 'init') {
+    try {
+      openReview(msg)
+    } catch (err) {
+      // Most likely an update changed the page's files while its server was running.
+      console.error(err)
+      showTrouble(`can't open the review: ${err.message}`, "This page can't show the review. If marginalia was updated while the agent was running, restart the agent's session and ask it for the URL.")
     }
+  } else if (connection.isReady() || msg.type === 'stopped') {
+    applyMessage(msg)
+  }
+}
+
+function openReview(msg) {
+  const restarted = instance !== null && msg.instance !== instance
+  const opening = msg.instance !== instance
+  const before = new Set(worktrees.all().map(({ dir }) => dir))
+  instance = msg.instance
+  if (restarted) {
+    threads.forget()
+    panel.addBoxes(tabComments.release())
+    drawings.clear()
+  }
+  panel.addBoxes(worktrees.set(msg.folders))
+  showSession(msg.title, msg.session)
+  showWhere()
+  basePicker.show(worktrees.current().base)
+  threads.setNames(typeof msg.agentName === 'string' && msg.agentName ? msg.agentName : 'agent', msg.reviewer || 'you')
+  showPickup(msg.pickup)
+  // First, so that the diffs open the lines they're on.
+  threads.load(msg.threads ?? [], msg.earlier ?? [])
+  for (const folder of msg.folders) {
+    const { diff } = worktrees.get(folder.dir)
+    // What happened to a covered one while the page was away.
+    if (!opening && folder.dir !== views.lastDiff() && !(before.has(folder.dir) && diff.isLatest(folder.diff))) views.mark(folder.dir)
+    diff.retry()
+    void diff.show(folder.diff)
+  }
+  showPoll(worktrees.current().poll)
+  drawings.load(msg.drawings ?? [])
+  connection.setReady()
+  outbox.resend(restarted)
+}
+
+function applyMessage(msg) {
+  switch (msg.type) {
     case 'ack':
       outbox.acknowledge(msg.client_id, msg.error)
       break
+    case 'folder':
+      worktrees.add(msg)
+      void worktrees.get(msg.dir).diff.show(msg.diff)
+      views.mark(msg.dir)
+      break
     case 'poll':
-      showPoll(msg)
+      worktrees.get(msg.dir).poll = msg
+      if (msg.dir === currentDir()) showPoll(msg)
       break
     case 'pickup':
       showPickup(msg)
       break
     case 'diff': {
-      const isNew = !diff.isLatest(msg.diff)
-      showBase(msg.base ?? null, msg.from)
-      drawings.setCode(msg.code ?? {}, isNew)
+      const worktree = worktrees.get(msg.dir)
+      const isNew = !worktree.diff.isLatest(msg.diff)
+      worktree.base = msg.base ?? null
+      worktree.from = msg.from
+      worktree.branch = msg.branch
+      if (worktree === worktrees.current()) {
+        showWhere()
+        basePicker.show(worktree.base)
+      }
+      drawings.setCode(msg.dir, msg.code ?? {}, isNew)
       if (isNew) {
-        void diff.show(msg.diff)
+        void worktree.diff.show(msg.diff)
+        // The last one is where the reviewer will be back from a drawing.
+        if (msg.dir !== views.lastDiff()) views.mark(msg.dir)
         permission.dismiss()
       } else {
-        tabComments.placeDrafts()
+        tabComments.placeDrafts(msg.dir)
       }
       break
     }
-    case 'threads': {
-      const view = diff.captureView()
-      threads.load(msg.threads, msg.earlier)
-      diff.restoreView(view)
+    case 'threads':
+      worktrees.holdPlaces(() => threads.load(msg.threads, msg.earlier))
       break
-    }
     case 'stopped':
       connection.setStopped(typeof msg.why === 'string' ? msg.why : null)
       break
@@ -301,7 +367,7 @@ function handleMessage(msg) {
       showSession(msg.title)
       break
     case 'base_error':
-      basePicker.fail(msg.error, msg.base)
+      if (msg.dir === currentDir()) basePicker.fail(msg.error, msg.base)
       break
     case 'permission_dismiss':
       permission.dismiss()
@@ -325,7 +391,7 @@ function handleMessage(msg) {
       break
     case 'drawing':
       drawings.draw(msg.drawing, msg.open)
-      tabComments.placeDrafts()
+      tabComments.placeDrafts(msg.drawing.dir)
       break
     case 'drawing_closed':
       drawings.setClosed(msg.id, msg.closed)

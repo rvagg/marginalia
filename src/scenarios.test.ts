@@ -42,7 +42,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     await write('a.ts', 'one\n2\nthree\n')
     await start({ title: 'Count' })
     const page = await openPage()
-    const { diff, projectDir, title, reviewer, agentName, base, threads, drawings } = page.init
+    const { diff, dir: projectDir, title, reviewer, agentName, base, threads, drawings } = page.init
     assert.match(diff, /^-two\n\+2$/m)
     assert.equal(await realpath(projectDir), dir)
     assert.deepEqual({ title, reviewer, agentName, base, threads, drawings },
@@ -60,7 +60,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     await mkdir(join(dir, 'packages/b'), { recursive: true })
     await write('packages/b/file.ts', 'one\n')
     await start({ dir: join(dir, 'packages/b') })
-    const { init: { projectDir, diff } } = await openPage()
+    const { init: { dir: projectDir, diff } } = await openPage()
     assert.equal(await realpath(projectDir), dir)
     assert.match(diff, /^\+\+\+ b\/packages\/b\/file\.ts$/m)
     assert.match(await agent.call('comment', { file: 'packages/b/file.ts', line: 1, text: 'Why?' }), /^Started thread t_1 on packages\/b\/file\.ts:\nright 1: one$/)
@@ -68,11 +68,11 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
   })
 
   test("a review is of the session's folder and base unless start names others", async t => {
-    const { git, home, start, openPage, dir } = await openSession(t, { env: { MARGINALIA_BASE: 'v1', CLAUDE_CODE_SESSION_ID: 'abc-123' } })
+    const { agent, git, home, start, openPage, dir } = await openSession(t, { env: { MARGINALIA_BASE: 'v1', CLAUDE_CODE_SESSION_ID: 'abc-123' } })
     git('tag', 'v1')
     git('init', '-q', join(home, 'other'))
     const opened = async () => {
-      const { projectDir, base, session } = (await openPage()).init
+      const { dir: projectDir, base, session } = (await openPage()).init
       return [await realpath(projectDir), base, session]
     }
     await start()
@@ -80,20 +80,25 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     await writeFile(join(home, 'other/b.ts'), 'b\n')
     git('-C', '../other', 'add', '.')
     git('-C', '../other', 'commit', '-q', '-m', 'add b')
+    await agent.call('stop')
     await start({ dir: '../other', base: 'HEAD' })
     assert.deepEqual(await opened(), [join(home, 'other'), 'HEAD', 'abc-123'])
   })
 
   // Windows takes `link/..` for the folder the link is in.
-  test('a folder given to start is found by following its links', { skip: process.platform === 'win32' }, async t => {
-    const { git, home, dir, start, openPage } = await openSession(t)
+  test('a folder the agent names is found by following its links', { skip: process.platform === 'win32' }, async t => {
+    const { agent, git, home, dir, start, openPage } = await openSession(t)
     const other = join(home, 'other')
     git('init', '-q', other)
     await mkdir(join(other, 'sub'))
+    await writeFile(join(other, 'a.ts'), 'theirs\n')
     await symlink(join(other, 'sub'), join(dir, 'link'))
     for (const path of ['link/..', join(dir, 'link') + '/..']) {
+      await start()
       await start({ dir: path })
-      assert.equal(await realpath((await openPage()).init.projectDir), other, path)
+      assert.equal((await openPage()).init.folders[1].dir, other, path)
+      assert.match(await agent.call('comment', { dir: path, file: 'a.ts', line: 1, text: 'Why?' }), /\nright 1: theirs$/, path)
+      await agent.call('stop')
     }
   })
 
@@ -120,17 +125,19 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
   })
 
   test('a review started against a commit message search keeps the commit it finds', async t => {
-    const { git, start, openPage } = await openSession(t)
+    const { git, home, start, openPage } = await openSession(t)
     await start({ base: ':/add' })
     const { instance, base } = (await openPage()).init
     assert.equal(base, git('rev-parse', '--short', 'HEAD'))
 
-    // A start that fails leaves the review that's running alone.
-    assert.match(await start({ base: ':/nothing' }), /^failed to start: .*base ":\/nothing" is not a commit/)
-    assert.equal((await openPage()).init.instance, instance)
+    // A folder that can't be added leaves the review as it was.
+    git('init', '-q', join(home, 'other'))
+    assert.match(await start({ dir: '../other', base: ':/nothing' }), /^failed to start: .*base ":\/nothing" is not a commit/)
+    const { init } = await openPage()
+    assert.deepEqual([init.instance, init.folders.length], [instance, 1])
   })
 
-  test('starting again opens a fresh review, which keeps only the title', async t => {
+  test('starting after a stop opens a fresh review, which keeps only the title', async t => {
     const session = await openSession(t)
     const { agent, home, start, openPage } = session
     await start({ title: 'Count', base: 'HEAD' })
@@ -142,10 +149,11 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     const other = join(home, 'other')
     session.git('init', '-q', other)
     await writeFile(join(other, 'b.ts'), 'b\n')
-    await start({ dir: other })
+    await agent.call('stop')
     await first.closed
+    await start({ dir: other })
     const second = await openPage()
-    const { projectDir, diff, title, base, threads, drawings, instance } = second.init
+    const { dir: projectDir, diff, title, base, threads, drawings, instance } = second.init
     assert.equal(await realpath(projectDir), other)
     assert.match(diff, /^\+\+\+ b\/b\.ts$/m)
     assert.deepEqual({ title, base, threads, drawings }, { title: 'Count', base: null, threads: [], drawings: [] })
@@ -155,6 +163,131 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     // The page may send its text again, and an id from before names nothing.
     await second.submit({ type: 'general', text: 'Nice.' }, 'c1')
     assert.equal((await second.next('thread')).thread.id, 't_2')
+  })
+
+  test('a folder that is already open is left as it is, and the agent is told how to begin afresh', async t => {
+    const session = await openSession(t)
+    const { dir, start } = session
+    const { page } = await reviewing(session)
+    await page.submit({ type: 'general', text: 'Nice.' })
+    await mkdir(join(dir, 'sub'))
+    for (const args of [{}, { dir: 'sub', base: 'HEAD', title: 'Again', port: 1 }]) {
+      const report = await start(args)
+      assert.ok(report.includes(`is already open, at ${session.url()}\n`), report)
+      assert.match(report, /The diff compares the files in .+project.*call stop and then start/s)
+      assert.equal(report.includes('call set_title'), 'title' in args)
+    }
+    const { init } = await session.openPage()
+    assert.deepEqual([init.instance, init.threads.length, init.title, init.base], [page.init.instance, 1, '', null])
+  })
+
+  test('another worktree joins the review, with its own diff, base, threads and code', async t => {
+    const session = await openSession(t)
+    const { agent, git, home, start, write, get } = session
+    const { page } = await reviewing(session)
+    await page.submit(onLine2('Here?'))
+    assert.equal((await agent.next(CHANNEL)).meta.dir, undefined)
+
+    const tree = join(home, 'tree')
+    git('worktree', 'add', '-q', '-b', 'other', tree)
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\n3\n')
+    assert.match(await start({ dir: tree, port: 1 }), /^failed to start: .*leave out port and host/)
+    const report = await start({ dir: '../tree' })
+    assert.ok(report.startsWith('added ') && report.includes(`in a tab of its own, at ${session.url()}\n`), report)
+    const added = await page.next('folder')
+    assert.equal(await realpath(added.dir), tree)
+    assert.match(await pending(agent), / dir="[^"]*project" .*>\nHere\?/)
+    assert.match(added.diff, /^-three\n\+3$/m)
+    const { init } = await session.openPage()
+    assert.deepEqual(init.folders.map(({ dir }: Message) => dir), [page.init.dir, added.dir])
+    assert.equal(init.threads.length, 1)
+    assert.match(await agent.call('get_url'), /in .*project, .*\n.*in .*tree, /)
+
+    // Each message says which folder it's about.
+    const diffWith = async (text: string) => {
+      for (;;) {
+        const message = await page.next('diff')
+        if (message.diff.includes(text)) return message
+      }
+    }
+    await writeFile(join(tree, 'b.ts'), 'b\n')
+    const edited = await diffWith('b.ts')
+    assert.equal(edited.dir, added.dir)
+    page.send({ type: 'set_base', dir: added.dir, base: 'nowhere' })
+    assert.equal((await page.next('base_error')).dir, added.dir)
+    page.send({ type: 'set_base', dir: added.dir, base: 'main' })
+    assert.deepEqual(await page.next('diff').then(({ dir, base }) => [dir, base]), [added.dir, 'main'])
+    page.send({ type: 'set_base', dir: added.dir, base: '' })
+    assert.deepEqual(await page.next('diff').then(({ dir, base }) => [dir, base]), [added.dir, null])
+    const [, blob] = /^index \w+\.\.(\w+).*\n.*a\.ts$/m.exec(edited.diff)!
+    const at = `?dir=${encodeURIComponent(added.dir)}`
+    assert.deepEqual([(await get(`/api/blob/${blob}`)).status, (await get(`/api/blob/${blob}${at}`)).status], [404, 200])
+
+    await page.submit({ ...onLine2('And there?'), dir: added.dir })
+    assert.equal((await agent.next(CHANNEL)).meta.dir, added.dir)
+    await page.submit({ type: 'general', text: 'Overall?' })
+    assert.equal((await agent.next(CHANNEL)).meta.dir, page.init.dir)
+    assert.equal((await page.submit({ type: 'general', dir: home, text: 'Lost?' })).error, "this folder isn't in the current review")
+
+    // A commit takes only the threads of its own folder.
+    for (const thread_id of ['t_1', 't_2', 't_3']) await agent.call('reply', { thread_id, message_id: thread_id.slice(2), text: 'Yes' })
+    // An answer that the reviewer may not have read keeps its thread, and the first edit may be in a diff already begun.
+    for (const text of ['c', 'd']) {
+      await writeFile(join(tree, 'b.ts'), `${text}\n`)
+      await diffWith(`+${text}\n`)
+    }
+    git('-C', tree, 'commit', '-q', '-a', '-m', 'change three')
+    const { threads, earlier } = await page.next('threads')
+    assert.deepEqual([threads.map(({ id }: Message) => id), earlier[0].threads], [['t_1', 't_3'], ['t_2']])
+    await write('a.ts', 'one\n2\n3\n')
+    assert.equal((await diffWith('+2\n+3\n')).dir, page.init.dir)
+  })
+
+  test('an agent says which folder it means, unless its call does already', async t => {
+    const session = await openSession(t)
+    const { agent, git, home, start } = session
+    const { page } = await reviewing(session)
+    const tree = join(home, 'tree')
+    git('worktree', 'add', '-q', '-b', 'other', tree)
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\nIII\n')
+    await start({ dir: tree })
+    const { dir } = await page.next('folder')
+
+    const on3 = { file: 'a.ts', line: 3, text: 'Why?' }
+    assert.match(await agent.call('comment', on3), /^error: several folders are open, so say which one with dir: .*project and .*tree$/)
+    assert.match(await agent.call('comment', { ...on3, dir: home }), /^error: .* isn't open, only .*call start with it as dir$/)
+    assert.match(await agent.call('comment', { ...on3, dir: '../tree' }), /right 3: III$/)
+    assert.match(await agent.call('comment', { ...on3, file: join(tree, 'a.ts') }), /^Started thread t_2 on a\.ts:\nright 3: III$/)
+    assert.match(await agent.call('comment', { ...on3, dir: 'sub' }), /^error: .*sub isn't open/)
+    for (const id of ['t_1', 't_2']) assert.deepEqual(await page.next('thread').then(({ thread }) => [thread.id, thread.dir]), [id, dir])
+
+    await page.submit({ type: 'thread_reply', thread_id: 't_2', text: 'Because' })
+    assert.equal((await agent.next(CHANNEL)).meta.dir, dir)
+
+    // A thread knows its folder, and so does a drawing that's drawn again.
+    assert.match(await agent.call('show_context', { file: 'a.ts' }), /^error: several folders/)
+    const drawn = agent.call('show_context', { file: 'a.ts', thread_id: 't_1' })
+    const { drawing } = await page.next('drawing')
+    page.send({ type: 'drawing_report', version: drawing.version, width: 800, problems: [] })
+    await drawn
+    assert.deepEqual([drawing.dir, drawing.code.sources['a.ts'].text], [dir, 'one\ntwo\nIII\n'])
+    const file = join(home, 'sketch.html')
+    await writeFile(file, '<div data-code="a.ts"></div>')
+    for (const args of [{ dir: '../tree' }, {}]) {
+      const redrawn = agent.call('draw', { file, title: 'Sketch', ...args })
+      const { drawing } = await page.next('drawing')
+      page.send({ type: 'drawing_report', version: drawing.version, width: 800, problems: [] })
+      await redrawn
+      assert.equal(drawing.dir, dir)
+    }
+    await page.submit({ type: 'general', text: 'Draw it' })
+    const { meta: { thread_id } } = await agent.next(CHANNEL)
+    assert.match(await agent.call('draw', { file, title: 'Sketch', thread_id }), /^error: several folders/)
+
+    // Its code follows that folder's edits.
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\nthird\n')
+    const edited = await page.next('diff')
+    assert.deepEqual([edited.dir, Object.keys(edited.code).length], [dir, 2])
   })
 
   test('a page opened later starts from the diff and the code as they are by then', async t => {
@@ -295,6 +428,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
 
     for (const state of ['old', 'hanging'] as const) {
       codex.become(state)
+      await agent.call('stop')
       assert.match(await start(), /Comments won't reach you by themselves: marginalia couldn't wake/, state)
       assert.equal((await openPage()).init.pickup.ask, true, state)
     }

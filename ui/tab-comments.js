@@ -3,6 +3,7 @@
 // sight, as the tab's frame shows copies of them.
 
 import { createAnchor } from './anchor.js'
+import { boxOf } from './comment-box.js'
 import { fileLines, fileRows, findRows, textOf } from './expand.js'
 import { filePaths } from './file-paths.js'
 import { isFixed } from './targets.js'
@@ -12,14 +13,15 @@ import { isFixed } from './targets.js'
  * @param {HTMLElement} options.button opens a box on the drawing on show; hidden while the diff is
  * @param {HTMLElement} options.lists holds each drawing's list
  * @param {HTMLElement} options.cards holds what goes under lines of code
- * @param {ReturnType<typeof import('./diff-view.js').createDiffView>} options.diff
+ * @param {ReturnType<typeof import('./worktrees.js').createWorktrees>} options.worktrees
  * @param {ReturnType<typeof import('./drawings.js').createDrawings>} options.drawings
- * @param {ReturnType<typeof import('./comment-box.js').createCommentBoxes>} options.boxes
  */
-export function createTabComments({ button, lists, cards, diff, drawings, boxes }) {
+export function createTabComments({ button, lists, cards, worktrees, drawings }) {
   button.addEventListener('click', commentOnTab)
   new MutationObserver(() => drawings.tellComments()).observe(cards, { subtree: true, childList: true, characterData: true, attributes: true })
   let drafts = 0
+
+  const boxFor = (drawing, on) => worktrees.get(drawing.dir).boxes.createBox({ drawing, ...on })
 
   function listOf(id) {
     const found = [...lists.children].find((list) => list.dataset.drawing === id)
@@ -37,7 +39,7 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
     const list = listOf(drawing.id)
     const open = list.querySelector('.comment-input-row:not([data-draft]) textarea')
     if (open) return open.focus()
-    const box = boxes.createBox({ drawing })
+    const box = boxFor(drawing)
     list.append(box.el)
     box.el.scrollIntoView({ block: 'end' })
     box.focus()
@@ -55,8 +57,8 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
   }
 
   // A file's part of the diff, for a kept copy as it was then.
-  function changesIn({ file, live, changes = null }) {
-    return live ? diff.changesTo(file) : changes
+  function changesIn({ dir, file, live, changes = null }) {
+    return live ? worktrees.get(dir).diff.changesTo(file) : changes
   }
 
   // The path a comment on a kept copy carries: for a deleted line, the one it was deleted from.
@@ -93,9 +95,9 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
   }
 
   // Whether a comment is on a line of this version of a file.
-  function isAbout({ file, target }, version) {
-    return Boolean(target) && target.commit === version.commit && target.keptAt === version.keptAt &&
-      (isFixed(target) ? file === pathIn(version, target) : diff.shownPath(file) === version.file)
+  function isAbout({ dir, file, target }, version) {
+    return Boolean(target) && dir === version.dir && target.commit === version.commit && target.keptAt === version.keptAt &&
+      (isFixed(target) ? file === pathIn(version, target) : worktrees.get(dir).diff.shownPath(file) === version.file)
   }
 
   // Finds the row a comment goes under in a version of a file, if it's on that version.
@@ -112,12 +114,13 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
 
   // Under their lines or, if those have gone, under the drawing.
   function codeDrafts() {
-    return [...cards.children, ...lists.querySelectorAll('[data-draft]')].map((el) => boxes.get(el)).filter(Boolean)
+    return [...cards.children, ...lists.querySelectorAll('[data-draft]')].map(boxOf).filter(Boolean)
   }
 
   // Keeps each open box by its line as the code in its tab changes.
-  function placeDrafts() {
+  function placeDrafts(dir) {
     for (const box of codeDrafts()) {
+      if (box.dir !== dir) continue
       const { el, target, drawing } = box
       const versions = Object.values(drawing.code.sources).filter((source) => isAbout(box, source))
       if (versions.length && !isFixed(target) && !target.kept) {
@@ -132,7 +135,7 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
   }
 
   return {
-    /** Shows the comments on a drawing, or none for the diff. */
+    /** Shows the comments on a drawing, or none for a diff. */
     show(id) {
       button.classList.toggle('hidden', !id)
       for (const list of lists.children) list.classList.toggle('hidden', list.dataset.drawing !== id)
@@ -158,8 +161,11 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
       return drawing !== null && comment.target !== null && drawings.hasRow(drawing.id, rowFinder(comment))
     },
 
-    /** Goes to a comment's line in a drawing that has it. */
-    showLine: (comment) => drawings.showRow(rowFinder(comment)),
+    /** Goes to the drawing a comment is on, or to its line in one that shows that. */
+    goTo(comment) {
+      if (comment.drawing) drawings.open(comment.drawing.id)
+      else drawings.showRow(rowFinder(comment))
+    },
 
     /** Opens a box on lines of a drawing's code, or finds the one already open, and returns its id. */
     openOnCode(drawing, source, lines, block) {
@@ -169,26 +175,27 @@ export function createTabComments({ button, lists, cards, diff, drawings, boxes 
       const isOn = (other) => ['side', 'commit', 'keptAt', 'kept'].every((key) => other[key] === target[key]) && other.anchor.line === target.anchor.line
       const open = codeDrafts().find((box) => box.drawing === drawing && box.file === file && isOn(box.target))
       if (open) return open.el.dataset.draft
-      const box = boxes.createBox({ file, target, drawing })
+      const box = boxFor(drawing, { file, target })
       box.block = block
       box.el.dataset.draft = `d_${++drafts}`
       cards.append(box.el)
-      placeDrafts()
+      placeDrafts(drawing.dir)
       return box.el.dataset.draft
     },
 
+    /** Keeps the boxes on a folder's code by their lines, once that or its diff has changed. */
     placeDrafts,
 
     /** The boxes open on a version of a file, for a drawing that shows it. */
     draftsOn(drawing, source) {
-      return [...cards.children].map((el) => boxes.get(el))
+      return [...cards.children].map(boxOf)
         .filter((box) => box?.drawing?.id === drawing.id && isAbout(box, source))
         .map((box) => ({ id: box.el.dataset.draft, lines: box.changed ? null : linesOf(box, source), card: box.el, block: box.block }))
     },
 
     /** Gives up the boxes left open, as their drawings have gone. */
     release() {
-      const left = [...lists.querySelectorAll('.comment-input-row'), ...cards.querySelectorAll('.comment-input-row')].map((el) => boxes.get(el))
+      const left = [...lists.querySelectorAll('.comment-input-row'), ...cards.querySelectorAll('.comment-input-row')].map(boxOf)
       for (const box of left) box.leaveDrawing()
       lists.replaceChildren()
       return left.map(({ el }) => el)

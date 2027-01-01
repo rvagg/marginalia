@@ -1,5 +1,6 @@
 // The panel that lists every conversation, whether or not the diff has a place for it.
 
+import { boxOf } from './comment-box.js'
 import { ICON_DISCUSSION, ICON_FOLD, ICON_X } from './icons.js'
 
 /**
@@ -9,10 +10,9 @@ import { ICON_DISCUSSION, ICON_FOLD, ICON_X } from './icons.js'
  * @param {HTMLElement} options.minimizeToggle turns the threads in the diff into bubbles
  * @param {HTMLElement} options.stage what the panel can slide over
  * @param {ReturnType<typeof import('./threads.js').createThreads>} options.threads
- * @param {ReturnType<typeof import('./comment-box.js').createCommentBoxes>} options.boxes
  * @param {ReturnType<typeof import('./earlier.js').createEarlier>} options.earlier
  */
-export function createCommentsPanel({ panel, toggle, minimizeToggle, stage, threads, boxes, earlier }) {
+export function createCommentsPanel({ panel, toggle, minimizeToggle, stage, threads, earlier }) {
   const list = panel.querySelector('#comments-list')
   const closeButton = panel.querySelector('#comments-close')
   const segments = panel.querySelectorAll('.mg-segment')
@@ -44,7 +44,7 @@ export function createCommentsPanel({ panel, toggle, minimizeToggle, stage, thre
       ? active.closest('[data-thread-id]')?.dataset.threadId
       : null
     cards.clear()
-    for (const el of [...list.children]) if (!boxes.get(el)) el.remove()
+    for (const el of [...list.children]) if (!boxOf(el)) el.remove()
     // Boxes left from a review that restarted stay last. Moving one would lose the caret.
     const box = list.firstElementChild
     for (const thread of shown) {

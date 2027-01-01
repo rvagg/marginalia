@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { isAbsolute, join, relative } from 'node:path'
 import { run } from './commands.js'
 
 const CLAUDE_COMMAND = /^(?:\S*\/)?claude(?:\.exe)?(?=\s|$)/
@@ -30,6 +32,17 @@ export interface ClaudeSession {
   entrypoint: string | undefined
   /** Its command line, or undefined if that can't be read. */
   command: () => Promise<string | undefined>
+}
+
+/** A folder as seen from the session's. path.join would drop `link/..` without following the link. */
+export function fromSession(session: Session, dir = '.'): string {
+  return isAbsolute(dir) ? dir : `${session.dir}/${dir}`
+}
+
+/** A folder as its user would write it, with `~` for their home. */
+export function fromHome(dir: string, home = homedir()): string {
+  const path = relative(home, dir)
+  return /^\.\.(?![^\\/])/.test(path) || isAbsolute(path) ? dir : join('~', path)
 }
 
 /** Describe the session that started this process. */

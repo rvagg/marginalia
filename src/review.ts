@@ -7,8 +7,6 @@ import { watchPickup, type Pickup } from './pickup.js'
 import { ThreadLog } from './threads.js'
 
 interface ReviewOptions {
-  /** The folder it's of until it's opened on one. */
-  projectDir: string
   session: string | null
   noteActivity: () => void
 }
@@ -21,14 +19,14 @@ interface Opening extends FirstDiff {
 }
 
 /**
- * A session's review: its diff, threads, drawings and waiting comments, and
- * the pages showing it. Opening it again starts it afresh, but its threads,
+ * A session's review: a diff for each of its folders, its threads, drawings and
+ * waiting comments, and the pages showing it. Opening it again starts it afresh, but its threads,
  * drawings and comments are numbered on from the last, so that an id from
  * before names nothing.
  */
 export class Review implements DiffHost {
   readonly clients = new Set<WebSocket>()
-  readonly mailbox = new CommentMailbox()
+  readonly mailbox = new CommentMailbox(() => this.diffs.size > 1)
   readonly threads = new ThreadLog()
   readonly drawings = new DrawingBoard()
   /** The client_ids of handled submissions, so that one sent again is acknowledged but not repeated. */
@@ -39,8 +37,8 @@ export class Review implements DiffHost {
   readonly noteActivity: () => void
   /** Takes whether the agent has to be asked before it sees a comment. */
   readonly setAsk: (ask: boolean) => void
-  /** Empty until the review is opened. */
-  diff: LiveDiff
+  /** Each open folder's, by the top of its repository, in the order they were opened. Empty until the review is opened. */
+  readonly diffs = new Map<string, LiveDiff>()
   pickup: Pickup = { ask: false, unseen: [] }
   /** Grants browsers on other machines access; see access.ts. */
   token = ''
@@ -51,8 +49,7 @@ export class Review implements DiffHost {
   /** Heads the reviewer's comments, when this machine knows their name. */
   reviewer: string | null = null
 
-  constructor({ projectDir, session, noteActivity }: ReviewOptions) {
-    this.diff = new LiveDiff(this, { projectDir, base: undefined, diff: '', from: '' })
+  constructor({ session, noteActivity }: ReviewOptions) {
     this.session = session
     this.noteActivity = noteActivity
     this.setAsk = watchPickup(this.mailbox, pickup => {
@@ -61,23 +58,37 @@ export class Review implements DiffHost {
     }).setAsk
   }
 
-  open({ reviewer, token, title = this.title, ...diff }: Opening): void {
+  open({ reviewer, token, title = this.title, ...first }: Opening): LiveDiff {
     this.mailbox.clear()
     this.threads.clear()
     this.drawings.clear()
     this.received.clear()
     this.instance = randomBytes(9).toString('base64url')
-    // Two starts at once can open it twice in a row, and this one would go on sending its diff to the pages.
-    this.diff.close()
-    this.diff = new LiveDiff(this, diff)
+    // One that couldn't be served was never closed.
+    for (const diff of this.diffs.values()) diff.close()
+    this.diffs.clear()
     this.reviewer = reviewer
     this.token = token
     this.title = title
+    return this.add(first)
+  }
+
+  /** Open another folder beside those that are. */
+  add(first: FirstDiff): LiveDiff {
+    const diff = new LiveDiff(this, first)
+    this.diffs.set(diff.projectDir, diff)
+    this.broadcast({ type: 'folder', ...diff.record() })
+    return diff
+  }
+
+  /** The open folders, in words. */
+  get folders(): string {
+    return new Intl.ListFormat('en').format(this.diffs.keys())
   }
 
   /** Let go of every page and waiting command. The pages hear `why`, if given, before their connections close. */
   close(why?: string): void {
-    this.diff.close()
+    for (const diff of this.diffs.values()) diff.close()
     if (why) this.broadcast({ type: 'stopped', why })
     for (const ws of this.clients) {
       // A submission still arriving would reach the agent unacknowledged; the page keeps it as unsent.
@@ -85,7 +96,7 @@ export class Review implements DiffHost {
       ws.close()
     }
     this.clients.clear()
-    this.mailbox.endWaits(`The review of ${this.diff.projectDir} has stopped${why ? ' ' + why : ''}. Don't run this command again.`)
+    this.mailbox.endWaits(`The review of ${this.folders} has stopped${why ? ' ' + why : ''}. Don't run this command again.`)
   }
 
   hasPage(): boolean {

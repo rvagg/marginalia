@@ -1,7 +1,9 @@
-// The agent's drawings: a tab for each beside the diff's own, and the frame it
+// The agent's drawings: a tab for each beside the diffs' own, and the frame it
 // is shown in. The agent wrote what's in a frame, so its messages are only ever
 // treated as data.
 
+import { nameButton } from './dom.js'
+import { ICON_DRAWING } from './icons.js'
 import { hangFrom } from './popover.js'
 
 /** What tells a kept copy of a file from another: the time it was kept. */
@@ -24,15 +26,13 @@ export function keptTime(keptAt) {
 
 /**
  * @param {object} options
- * @param {HTMLElement} options.tabs names the views; hidden while the diff is the only one
- * @param {HTMLElement} options.diff
- * @param {HTMLElement} options.frames covers the diff while a drawing is on show
+ * @param {ReturnType<typeof import('./views.js').createViews>} options.views
+ * @param {HTMLElement} options.frames covers the diffs while a drawing is on show
  * @param {HTMLElement} options.closedButton opens closedList; hidden while no drawing is closed
  * @param {HTMLElement} options.closedList
- * @param {{ diff: string, drawing: string, close: string }} options.icons
  * @param {(msg: object) => void} options.send
- * @param {(file: string, line: number | null) => void} options.openFile
- * @param {(source: { file: string, text: string, live: boolean, changes?: string | null }) => string | null} options.changesIn
+ * @param {(dir: string, file: string, line: number | null) => void} options.openFile
+ * @param {(source: { dir: string, file: string, text: string, live: boolean, changes?: string | null }) => string | null} options.changesIn
  *   the file's part of the diff, for a copy as it was when kept; null if it has none
  * @param {(source: object, range: [number, number], changes: string | null) => string} options.drawCode
  *   turns some lines of a file into HTML
@@ -42,10 +42,10 @@ export function keptTime(keptAt) {
  * @param {(drawing: { id: string }, source: object) => TabComment[]} options.commentsOn the comments on a source's lines
  * @param {(id: string) => void} options.toggleThread opens or closes a thread that is minimized to a bubble
  * @param {() => boolean} options.isWriting whether a new tab in front would interrupt the reviewer
- * @param {(id: string | null) => void} options.onShow called with the drawing now on show, or null for the diff
+ * @param {() => void} options.onScroll called when a drawing has scrolled
  */
-export function createDrawings({ tabs, diff, frames, closedButton, closedList, icons, send, openFile, changesIn, drawCode, comment, commentsOn, toggleThread, isWriting, onShow }) {
-  // id -> { id, title, html, code, version, tab, name, close, frame, incoming, scroll, landing, drawn, writing }.
+export function createDrawings({ views, frames, closedButton, closedList, send, openFile, changesIn, drawCode, comment, commentsOn, toggleThread, isWriting, onScroll }) {
+  // id -> { id, dir, title, html, code, version, hasTab, frame, incoming, scroll, landing, drawn, writing }.
   // Only a drawing with a tab has a frame. incoming is the frame of a version
   // still being drawn, which then takes over from frame; landing is the line to
   // go to once it has. drawn holds its code's rows, to draw only what changes,
@@ -53,99 +53,50 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   const drawings = new Map()
   // The code and the comments each frame has.
   const framed = new WeakMap()
-  // Whether the page has yet to draw the diff that goes with the drawings' code.
-  let waiting = false
-  let shown = null
-  let files = []
+  // The folders with a diff that the page has yet to draw, though their drawings' code goes with it.
+  const waiting = new Set()
+  // A folder -> the paths in its diff.
+  const files = new Map()
 
-  const diffName = nameButton(icons.diff, () => show(null))
-  label(diffName, 'Diff')
-  diffName.ariaCurrent = 'page'
-  tabs.append(tab(diffName))
-  closedButton.insertAdjacentHTML('afterbegin', icons.drawing)
+  closedButton.insertAdjacentHTML('afterbegin', ICON_DRAWING)
   hangFrom(closedButton, closedList)
-
-  function button(className, onClick) {
-    const el = document.createElement('button')
-    el.type = 'button'
-    el.className = className
-    el.addEventListener('click', onClick)
-    return el
-  }
-
-  function nameButton(icon, onClick, className = 'mg-view-name') {
-    const el = button(className, onClick)
-    el.innerHTML = `${icon}<span></span>`
-    return el
-  }
-
-  function label(name, title) {
-    name.querySelector('span').textContent = title
-  }
-
-  function tab(...children) {
-    const el = document.createElement('div')
-    el.className = 'mg-view'
-    el.append(...children)
-    return el
-  }
-
-  function show(id) {
-    shown = drawings.get(id)?.tab ? id : null
-    // Covered, the diff keeps its layout but takes no focus or clicks.
-    diff.inert = shown !== null
-    diffName.ariaCurrent = shown === null ? 'page' : null
-    if (shown === null) diffName.classList.remove('mg-unseen')
-    for (const { id, tab, name, frame } of drawings.values()) {
-      if (!tab) continue
-      const current = id === shown
-      frame?.classList.toggle('mg-shown', current)
-      name.ariaCurrent = current ? 'page' : null
-      if (!current) continue
-      name.classList.remove('mg-unseen')
-      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
-    onShow(shown)
-  }
 
   function addTab(drawing) {
     const { id } = drawing
-    drawing.close = button('mg-icon-btn', () => {
-      send({ type: 'close_drawing', id, closed: true })
-      removeTab(drawing)
-      const barGone = tabs.classList.contains('hidden')
-      ;(barGone ? closedButton : diffName).focus()
+    drawing.hasTab = true
+    views.add(id, {
+      icon: ICON_DRAWING,
+      onSwitch: (shown) => drawing.frame?.classList.toggle('mg-shown', shown),
+      onClose() {
+        send({ type: 'close_drawing', id, closed: true })
+        removeTab(drawing)
+        if (!views.focus()) closedButton.focus()
+      }
     })
-    drawing.close.innerHTML = icons.close
-    drawing.name = nameButton(icons.drawing, () => show(id))
-    drawing.tab = tab(drawing.name, drawing.close)
-    tabs.append(drawing.tab)
-    countTabs()
+    listClosed()
   }
 
   function removeTab(drawing) {
     drawing.writing = null
-    for (const part of ['tab', 'frame', 'incoming']) {
+    for (const part of ['frame', 'incoming']) {
       drawing[part]?.remove()
       drawing[part] = null
     }
-    countTabs()
-    if (drawing.id === shown) show(null)
+    drawing.hasTab = false
+    listClosed()
+    views.remove(drawing.id)
   }
 
-  // Hides the bar once every tab is closed, and lists those that are, to open again.
-  function countTabs() {
-    const all = [...drawings.values()]
-    const closed = all.filter(({ tab }) => !tab)
-    tabs.classList.toggle('hidden', closed.length === all.length)
+  function listClosed() {
+    const closed = [...drawings.values()].filter(({ hasTab }) => !hasTab)
     closedButton.classList.toggle('hidden', closed.length === 0)
-    label(closedButton, closed.length)
+    closedButton.querySelector('span').textContent = closed.length
     closedList.replaceChildren(...closed.map(({ id, title }) => {
-      const row = nameButton(icons.drawing, () => {
+      const row = nameButton('mg-picker-row', ICON_DRAWING, () => {
         closedList.hidePopover()
         open(id)
-      }, 'mg-picker-row')
-      label(row, title)
+      })
+      row.querySelector('span').textContent = title
       return row
     }))
     if (closed.length === 0) closedList.hidePopover()
@@ -154,11 +105,11 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   function open(id) {
     const drawing = drawings.get(id)
     if (!drawing) return
-    if (!drawing.tab) {
+    if (!drawing.hasTab) {
       send({ type: 'close_drawing', id, closed: false })
       update(drawing)
     }
-    show(id)
+    views.show(id)
   }
 
   function render(drawing) {
@@ -178,23 +129,28 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     const drawing = drawings.get(version.id) ?? { scroll: 0 }
     const changed = drawing.version !== version.version
     Object.assign(drawing, version)
+    nameFolder(drawing)
     drawings.set(drawing.id, drawing)
     if (closed) {
-      if (drawing.tab) removeTab(drawing)
-      else countTabs()
+      if (drawing.hasTab) removeTab(drawing)
+      else listClosed()
       return false
     }
-    const added = !drawing.tab
+    const added = !drawing.hasTab
     if (added) addTab(drawing)
     if (!added && !changed) {
       tell(drawing)
       return false
     }
-    label(drawing.name, drawing.title)
-    drawing.close.title = drawing.close.ariaLabel = `Close ${drawing.title}`
+    views.setTitle(drawing.id, drawing.title)
     render(drawing)
-    if (drawing.id !== shown) drawing.name.classList.add('mg-unseen')
+    views.mark(drawing.id)
     return added
+  }
+
+  // Code says which folder it's from, as two can have a file of the same name.
+  function nameFolder({ dir, code }) {
+    for (const source of Object.values(code.sources)) source.dir = dir
   }
 
   // What the header says of code that doesn't follow the working tree.
@@ -246,7 +202,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   // it, together, so that a comment is never beside the wrong line.
   function tell(drawing) {
     const frames = [drawing.frame, drawing.incoming].filter((frame) => framed.has(frame))
-    if (!frames.length || waiting) return
+    if (!frames.length || waiting.has(drawing.dir)) return
     const code = codeOf(drawing)
     const comments = commentsIn(drawing)
     const offline = document.body.classList.contains('mg-offline')
@@ -262,8 +218,10 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
 
   const isDark = () => document.documentElement.dataset.theme === 'dark'
 
-  function tellFrames(msg) {
-    for (const { frame, incoming } of drawings.values()) {
+  // Tells every frame, or those with a folder's drawings.
+  function tellFrames(msg, dir) {
+    for (const { frame, incoming, dir: of } of drawings.values()) {
+      if (dir !== undefined && of !== dir) continue
       frame?.contentWindow.postMessage(msg, '*')
       incoming?.contentWindow.postMessage(msg, '*')
     }
@@ -302,7 +260,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
       case 'ready':
         if (!incoming) break
         framed.set(drawing.incoming, { code: codeOf(drawing), comments: null })
-        source.postMessage({ type: 'draw', html: drawing.html, code: framed.get(drawing.incoming).code, dark: isDark(), files, scroll: drawing.scroll }, '*')
+        source.postMessage({ type: 'draw', html: drawing.html, code: framed.get(drawing.incoming).code, dark: isDark(), files: files.get(drawing.dir) ?? [], scroll: drawing.scroll }, '*')
         tell(drawing)
         break
       case 'drawn': {
@@ -312,7 +270,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         drawing.frame?.remove()
         drawing.frame = drawing.incoming
         drawing.incoming = null
-        drawing.frame.className = drawing.id === shown ? 'mg-shown' : ''
+        drawing.frame.className = drawing.id === views.shown() ? 'mg-shown' : ''
         if (drawing.landing) drawing.frame.contentWindow.postMessage(drawing.landing, '*')
         drawing.landing = null
         if (resume) {
@@ -323,11 +281,13 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
         break
       }
       case 'scroll':
-        if (!incoming) drawing.scroll = Number(data.top) || 0
+        if (incoming) break
+        drawing.scroll = Number(data.top) || 0
+        onScroll()
         break
       case 'open':
-        show(null)
-        openFile(data.file, data.line)
+        views.show(drawing.dir)
+        openFile(drawing.dir, data.file, data.line)
         break
       case 'comment':
         if (Object.hasOwn(drawing.code.sources, data.source)) write(drawing, source, comment(drawing, drawing.code.sources[data.source], data.lines, data.block))
@@ -357,9 +317,8 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
   })
 
   return {
-    show,
-    /** The drawing on show, or null for the diff. */
-    shown: () => drawings.get(shown) ?? null,
+    /** The drawing on show, or null for a diff. */
+    shown: () => drawings.get(views.shown()) ?? null,
     /** Shows a drawing whose tab may be closed. */
     open,
     /**
@@ -368,6 +327,7 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
      *   the row in a source, if it has it
      */
     showRow(find) {
+      const shown = views.shown()
       const all = [...drawings.values()].sort((a, b) => (b.id === shown) - (a.id === shown))
       for (const drawing of all) {
         const found = rowIn(drawing, find)
@@ -381,27 +341,25 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
     },
     /** Whether a drawing shows a row, found as for `showRow`. */
     hasRow: (id, find) => Boolean(rowIn(drawings.get(id), find)),
-    /** Marks the diff's tab as having something new, if a drawing covers it. */
-    markDiff() {
-      if (shown !== null) diffName.classList.add('mg-unseen')
-    },
     /** Shows the comments on code as they are, after a change to any. */
     tellComments: tellAll,
     /** Whether the reviewer is typing a comment in the drawing on show. */
     isWriting() {
-      const { frame, writing } = drawings.get(shown) ?? {}
+      const { frame, writing } = drawings.get(views.shown()) ?? {}
       return Boolean(writing) && document.activeElement === frame
     },
     /** Takes the agent's new or changed drawing, and opens a new one if asked, unless the reviewer is writing. */
     draw(drawing, open) {
-      if (update(drawing) && open && !isWriting()) show(drawing.id)
+      if (update(drawing) && open && !isWriting()) views.show(drawing.id)
     },
-    /** Takes the code that changed along with the diff, to show once the page has drawn that diff if it is new. */
-    setCode(changes, newDiff) {
-      waiting ||= newDiff
+    /** Takes the code that changed along with a folder's diff, to show once the page has drawn that diff if it is new. */
+    setCode(dir, changes, newDiff) {
+      if (newDiff) waiting.add(dir)
       for (const [id, { version, code }] of Object.entries(changes)) {
         const drawing = drawings.get(id)
-        if (drawing?.version === version) drawing.code = code
+        if (drawing?.version !== version) continue
+        drawing.code = code
+        nameFolder(drawing)
       }
       tellAll()
     },
@@ -415,18 +373,18 @@ export function createDrawings({ tabs, diff, frames, closedButton, closedList, i
       const opening = drawings.size === 0
       for (const drawing of list) update(drawing)
       // A page that has just opened can't tell which the reviewer has seen.
-      if (opening) for (const { name } of drawings.values()) name?.classList.remove('mg-unseen')
+      if (opening) for (const id of drawings.keys()) views.unmark(id)
     },
     clear() {
-      for (const drawing of drawings.values()) if (drawing.tab) removeTab(drawing)
+      for (const drawing of drawings.values()) if (drawing.hasTab) removeTab(drawing)
       drawings.clear()
-      countTabs()
+      listClosed()
     },
-    /** The page has drawn a diff with these paths, which a drawing can link to and whose changes its code shows. */
-    setFiles(paths) {
-      files = paths
-      tellFrames({ type: 'files', files })
-      waiting = false
+    /** The page has drawn a folder's diff with these paths, which a drawing can link to and whose changes its code shows. */
+    setFiles(dir, paths) {
+      files.set(dir, paths)
+      tellFrames({ type: 'files', files: paths }, dir)
+      waiting.delete(dir)
       tellAll()
     }
   }
