@@ -13,6 +13,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { z } from 'zod'
 import { anchorLines, keepChanges, readCode, type DrawingCode, type LinePoint, type ThreadPlace } from './code.js'
+import { CODEX_CLIENT, CodexWaker } from './codex.js'
 import type { DiffResult } from './diff.js'
 import { CommentMailbox, COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery } from './delivery.js'
@@ -25,6 +26,9 @@ const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
 const MAX_DRAWING_BYTES = 512 * 1024
 // Long enough for a tab in the background, whose timers run slowly.
 const DRAWN_TIMEOUT_MS = 5000
+// Codex asks the user before each call of a tool that could destroy something or reach beyond the
+// machine, and MCP has it assume both of a tool that doesn't say.
+const ONLY_THE_PAGE = { destructiveHint: false, openWorldHint: false }
 // Of the threads left at a commit, how many the agent is told of, and how much it's reminded it said in each.
 const MAX_LEFT = 10
 const MAX_QUOTE = 200
@@ -170,15 +174,24 @@ export function createMcpServer(opts: McpOptions) {
   // Tools
 
   let commentsSubscribed = false
+  const codex = new CodexWaker(mailbox, arrived => { if (!commentsSubscribed) setAsk(!arrived) })
+
+  function isCodex(): boolean {
+    return mcp.getClientVersion()?.name === CODEX_CLIENT
+  }
 
   async function checkDelivery(): Promise<string> {
+    const subscribed = commentsSubscribed
     const { text, ask } = await describeDelivery({
       ...session,
       client: mcp.getClientVersion()?.name,
-      subscribed: commentsSubscribed,
+      subscribed,
       waiting: mailbox.waiting,
-      localUrl: getLocalUrl()
+      localUrl: getLocalUrl(),
+      codexWakes: () => codex.works()
     })
+    // That can take seconds, and the client may have subscribed or unsubscribed since it began.
+    if (commentsSubscribed !== subscribed) return checkDelivery()
     setAsk(ask)
     return text
   }
@@ -242,6 +255,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'set_title',
+        annotations: ONLY_THE_PAGE,
         description: "Rename this session's review, as shown in the page and its tab, when the user asks or the work changes course. An empty title clears it.",
         inputSchema: {
           type: 'object' as const,
@@ -261,6 +275,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'reply',
+        annotations: ONLY_THE_PAGE,
         description: 'Reply to a review comment thread and acknowledge delivered comments through message_id. Supports markdown. Set ephemeral:true for a temporary status message that gets replaced by the next reply.',
         inputSchema: {
           type: 'object' as const,
@@ -275,6 +290,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'comment',
+        annotations: ONLY_THE_PAGE,
         description: "Start a thread on a line of code, or a range, for the user to answer and resolve. For each point you'd make when they ask for a review, or to have something pointed out. To answer their own comment, use reply. The code can be any in the project, in the diff or not. Returns the lines it's on, so check they're the ones you meant.",
         inputSchema: {
           type: 'object' as const,
@@ -291,6 +307,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'get_url',
+        annotations: ONLY_THE_PAGE,
         description: 'Get the URLs of the running review, which commit its diff starts from, and whether comments will reach you by themselves. When the user needs a URL, give it exactly as written.',
         inputSchema: {
           type: 'object' as const,
@@ -299,6 +316,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'show_context',
+        annotations: ONLY_THE_PAGE,
         description: "Show the user one file from the project, or one part of it, in a tab beside the diff, drawn as the diff draws code. They can comment on its lines. It works whether or not the file is in the diff. The tab follows your edits by itself, unless you give a ref. For code from several places, or two versions side by side, use draw.",
         inputSchema: {
           type: 'object' as const,
@@ -315,6 +333,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'drawing_guide',
+        annotations: ONLY_THE_PAGE,
         description: 'How to write a drawing for the draw tool: its colours, ready-made styles and rules. Read it before your first drawing.',
         inputSchema: {
           type: 'object' as const,
@@ -323,6 +342,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'draw',
+        annotations: ONLY_THE_PAGE,
         description: 'Show the user a diagram, a table, or code from several places, in a tab beside the diff, from an HTML file you have written. Read drawing_guide before your first. Drawing the same file again updates its tab. Code in it follows your edits by itself, so draw again only to change the drawing, with its line numbers brought up to date. Returns what looks wrong in the browser, such as text that does not fit its box, or says that no browser was open to check it.',
         inputSchema: {
           type: 'object' as const,
@@ -336,6 +356,7 @@ export function createMcpServer(opts: McpOptions) {
       },
       {
         name: 'poll_comments',
+        annotations: ONLY_THE_PAGE,
         description: 'Check for pending review comments from the marginalia UI. Returns the comments, or "(no pending comments)". Use this when comments do not reach you by themselves.',
         inputSchema: {
           type: 'object' as const,
@@ -383,7 +404,15 @@ export function createMcpServer(opts: McpOptions) {
   }
 
   mcp.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
+    const thread = req.params._meta?.threadId
+    const introduced = codex.thread === undefined && isCodex() && typeof thread === 'string'
+    if (introduced) {
+      codex.thread = thread
+      if (isRunning()) void checkDelivery()
+    }
     const result = await callTool(req)
+    // A review that starts by itself may have had comments before marginalia knew who to wake.
+    if (introduced && isRunning() && !commentsSubscribed && !mailbox.waitedOn) void codex.wake()
     // Told here, the agent isn't woken for it. The result of a cancelled call isn't sent.
     const left = isRunning() && !signal.aborted ? threads.takeLeft() : []
     if (left.length) result.content.push({ type: 'text', text: describeLeft(left) })
@@ -514,7 +543,9 @@ export function createMcpServer(opts: McpOptions) {
     publishComment(content: string, meta: Record<string, string>): void {
       const comment = mailbox.add({ content, meta })
       if (!commentsSubscribed) {
-        if (!mailbox.waitedOn) deliver(mcp, comment.content, comment.meta)
+        if (mailbox.waitedOn) return
+        if (isCodex()) void codex.wake()
+        else deliver(mcp, comment.content, comment.meta)
         return
       }
       void mcp.sendResourceUpdated({ uri: COMMENTS_RESOURCE_URI }).catch(err => {

@@ -36,6 +36,7 @@ export type WaitDone = (text: string, last?: number) => void
 
 /** A comment the agent hasn't shown it has, the thread it's in, and when it was made. */
 export interface UnseenComment {
+  number: number
   thread: string
   at: number
 }
@@ -67,7 +68,7 @@ export class CommentMailbox {
   get unseen(): UnseenComment[] {
     return this.#comments
       .filter(comment => numberOf(comment) > this.#seen)
-      .map(({ meta, at }) => ({ thread: meta.thread_id ?? '', at }))
+      .map(comment => ({ number: numberOf(comment), thread: comment.meta.thread_id ?? '', at: comment.at }))
   }
 
   add(comment: PendingComment): PendingComment {

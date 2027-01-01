@@ -50,9 +50,12 @@ class Inbox extends EventEmitter {
 /** The agent's end of a session. Its messages are the notifications it was sent, by method. */
 export class Agent extends Inbox {
   readonly client: Client
+  /** What the client adds to every tool call. */
+  meta: Record<string, unknown> | undefined
 
-  constructor(name: string) {
+  constructor(name: string, meta?: Record<string, unknown>) {
     super()
+    this.meta = meta
     this.client = new Client({ name, version: '1' })
     this.client.fallbackNotificationHandler = async ({ method, params }) => { this.add({ ...params, type: method }) }
   }
@@ -60,7 +63,7 @@ export class Agent extends Inbox {
   /** Call a tool and return what it says. */
   async call(name: string, args: Record<string, unknown> = {}): Promise<string> {
     const { content } = CallToolResultSchema.parse(
-      await this.client.callTool({ name, arguments: args }, undefined, { timeout: PATIENCE_MS }))
+      await this.client.callTool({ name, arguments: args, _meta: this.meta }, undefined, { timeout: PATIENCE_MS }))
     return content.map(part => part.type === 'text' ? part.text : assert.fail(`${name} returned ${part.type}`)).join('\n\n')
   }
 }
@@ -95,6 +98,8 @@ export class Page extends Inbox {
 interface SessionOptions {
   /** The name the agent's client gives. */
   client?: string
+  /** What its client adds to every tool call. */
+  meta?: Record<string, unknown>
   /** Settings for marginalia. */
   env?: Record<string, string>
 }
@@ -104,7 +109,7 @@ interface SessionOptions {
  * test ends the agent closes, and marginalia has to exit and leave nothing in
  * the temporary folder. The project has one commit, by Ada.
  */
-export async function openSession(t: TestContext, { client = 'claude-code', env = {} }: SessionOptions = {}) {
+export async function openSession(t: TestContext, { client = 'claude-code', meta, env = {} }: SessionOptions = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'marginalia-session-')))
   const [dir, temp] = [join(home, 'project'), join(home, 'temp')]
   await Promise.all([mkdir(dir), mkdir(temp)])
@@ -143,7 +148,7 @@ export async function openSession(t: TestContext, { client = 'claude-code', env 
     assert.deepEqual(left, [])
   })
 
-  const agent = new Agent(client)
+  const agent = new Agent(client, meta)
   // Fails whatever the agent is waiting for, rather than leaving it to time out.
   void exited.then(() => agent.client.close())
   // The transport only reads one stream and writes another, so it serves this end too.

@@ -15,6 +15,7 @@ Browser <--WebSocket--> HTTP/MCP process <--stdio--> Agent client
 - `src/http.ts` serves `ui/`, exposes HTTP endpoints, and translates WebSocket review events.
 - `src/comments.ts` owns the mailbox, safe channel serialization, draining, and thread acknowledgement.
 - `src/delivery.ts` works out whether comments will wake the agent, and tells it what to do when they won't.
+- `src/codex.ts` wakes a Codex session, and tells whether that's possible.
 - `src/pickup.ts` tells the page which comments the agent shows no sign of having, and whether the reviewer has to ask it to look.
 - `src/code.ts` reads the lines of the project that a drawing asks for, and follows them through edits. It also finds the lines for a thread the agent starts.
 - `src/threads.ts` keeps the review's threads and numbers them.
@@ -52,7 +53,8 @@ Every browser comment enters `CommentMailbox` once. Live delivery then uses one 
 - A subscribed MCP client receives `notifications/resources/updated` for `marginalia://comments/pending`.
 - Without a subscription, Claude Code-compatible clients receive `notifications/claude/channel`.
 - Claude Code without channels runs `curl` on `GET /api/wait` in the background. The request is held until a comment arrives, and the command's ending wakes the agent, which answers and runs the next command the response gave it.
-- Clients without either mechanism call `poll_comments`.
+- Codex is sent a fixed message with `codex queue`, and then calls `poll_comments`.
+- Clients without any of these call `poll_comments`.
 
 Resource reads and waits are non-destructive. A wait's response names the command for the next, `/api/wait/<n>`, where n is the last comment it held, and that one returns only later comments. The agent's own request is thus the only proof of what it received: a response can be lost with a command that dies, and running the same command again returns it again. `/api/wait` alone returns whatever is unanswered. `poll_comments` and `GET /api/pending-comments` drain the mailbox. Every `reply`, ephemeral or final, acknowledges the thread's comments up to its `message_id` and removes them from the mailbox. Only a final reply joins the thread's record; the page shows an ephemeral one until the agent's next message.
 
@@ -60,7 +62,11 @@ The server can't always tell that delivery is broken, so the page shows it. Afte
 
 Do not send more than one live signal for a comment. Clients may support several and would receive duplicates; once a command has waited in a review, its comments go to no channel. A comment made before that went to a channel that may not work, so the wait returns it too and says it may be a repeat.
 
-Claude Code drops a channel message without an error when the session hasn't loaded marginalia as a channel, and its handshake is the same either way. `start` and `get_url` therefore judge by how the session was launched, and give the agent the command to wait with when channels look to be off: `CLAUDE_CODE_ENTRYPOINT` is `cli` only in a terminal, the one place channels work, and there the development flag has to be on the command line of the Claude Code process above this one. The flag isn't proof: an organisation's policy can still block channels. Any other client counts as live only once it subscribes; until then the agent tells the user to ask for each check, as Codex isn't woken by a background command. The command goes in the process list, so it never carries the token: a review bound to a single LAN address, which would need it, gets no command.
+Claude Code drops a channel message without an error when the session hasn't loaded marginalia as a channel, and its handshake is the same either way. `start` and `get_url` therefore judge by how the session was launched, and give the agent the command to wait with when channels look to be off: `CLAUDE_CODE_ENTRYPOINT` is `cli` only in a terminal, the one place channels work, and there the development flag has to be on the command line of the Claude Code process above this one. The flag isn't proof: an organisation's policy can still block channels. Any other client but Codex counts as live only once it subscribes; until then the agent tells the user to ask for each check. The command goes in the process list, so it never carries the token: a review bound to a single LAN address, which would need it, gets no command.
+
+Codex takes what `codex queue` sends as typed by its user, so the message only says that they commented. It must never carry an agent's words, nor the reviewer's, which would show in the process list. Codex fetches every waiting comment at once, so another message is sent only once the comment that the last one was for has been fetched, or if that one failed. A failure turns on the notice in the header until one gets through. `_meta.threadId` of a tool call names the session: Codex starts a marginalia for each of its threads, subagents' included. Comments made before the first call wait in the mailbox, and Codex is woken for them after it. An older Codex takes `queue --help` for a request for its general help and exits with 0, so look at what it prints.
+
+Codex asks its user before each call of a tool that doesn't say it's harmless, which would leave a session it has just woken at a prompt. So every tool that only reads or adds to the review says so in its `annotations`. `start` and `stop` don't.
 
 A browser comment, reply or general comment carries a `client_id`. The server handles each `client_id` once and acknowledges it with `ack`, including an `error` when refused, such as a reply to a thread outside the current review. The page keeps the text in its box until the ack. After a lost connection the outcome is unknown, so the box stays locked and any resend reuses its `client_id`; only a refusal or a restarted review frees the text. The page resends after a reconnect to the same review, named by `instance` in `init`, and otherwise offers the unsent text to copy; a new review receives it only when the reviewer submits it again.
 
