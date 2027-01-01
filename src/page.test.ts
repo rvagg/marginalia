@@ -819,6 +819,50 @@ describe('the page', { skip, concurrency: 4 }, () => {
     await shows(onShow, 'Ours')
   })
 
+  test('a drawing that goes by itself leaves the reviewer in its folder, where a general comment then goes', async t => {
+    const link = new Link()
+    const { agent, home, page, start, url, dir, tree, openPage, onShow, switchTo } = await reviewBesideWorktree(t, { link })
+    await start({ dir: tree })
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<p>Shapes</p>')
+    await agent.call('draw', { file: sketch, title: 'Sketch', dir: tree })
+    await shows(onShow, 'Sketch')
+    const input = page.locator('#general-input')
+    const sendIt = async () => {
+      await input.press('Enter')
+      const { content, meta } = await agent.next(CHANNEL)
+      return [content, await realpath(meta.dir)]
+    }
+
+    const other = await openPage()
+    const [{ id }] = other.init.drawings
+    await input.fill('Rename it')
+    other.send({ type: 'close_drawing', id, closed: true })
+    await shows(onShow, 'tree')
+    assert.deepEqual(await sendIt(), ['Rename it', tree])
+
+    const reopen = async () => {
+      await page.locator('#closed-drawings').click()
+      await page.locator('#closed-list').getByRole('button', { name: 'Sketch' }).click()
+      await shows(onShow, 'Sketch')
+    }
+    // The reviewer's own closing goes back to the diff they came from.
+    await switchTo('project')
+    await reopen()
+    await page.getByRole('button', { name: 'Close Sketch' }).click()
+    await shows(onShow, 'project')
+
+    await reopen()
+    await input.fill('And this')
+    await link.cut()
+    await agent.call('stop')
+    await start({ dir, port: Number(new URL(url()).port) })
+    await start({ dir: tree })
+    link.restore()
+    await shows(onShow, 'tree')
+    assert.deepEqual(await sendIt(), ['And this', tree])
+  })
+
   test('each folder keeps its own filter and closed directories in the file tree', async t => {
     const { page, start, dir, tree, switchTo } = await reviewBesideWorktree(t)
     for (const root of [dir, tree]) {
@@ -1016,5 +1060,17 @@ describe('the page', { skip, concurrency: 4 }, () => {
     await page.locator('.d2h-file-wrapper').waitFor()
     assert.equal(page.url(), `${url()}/`)
     assert.equal(await page.evaluate(() => localStorage.getItem('marginalia-token')), 'a-token-of-sixteen')
+  })
+
+  test('a mangled token is left out, even one kept from before', async t => {
+    const { page, url } = await review(t)
+    const token = () => page.evaluate(() => localStorage.getItem('marginalia-token'))
+    await page.goto(`${url()}/?t=bad%20token`)
+    await page.locator('.d2h-file-wrapper').waitFor()
+    assert.equal(await token(), null)
+    await page.evaluate(() => { localStorage.setItem('marginalia-token', 'bad token') })
+    await page.reload()
+    await page.locator('.d2h-file-wrapper').waitFor()
+    assert.equal(await token(), null)
   })
 })

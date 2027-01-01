@@ -68,8 +68,12 @@ export function createViews({ bar, onShow }) {
       showBar()
     },
 
-    /** Takes a view away. If it was on show, the last diff takes its place. */
-    remove(id) {
+    /**
+     * Takes a view away.
+     * @param {string} id
+     * @param {string} [next] the one to show if it was on show, by default the last diff
+     */
+    remove(id, next) {
       const view = views.get(id)
       if (!view) return
       view.tab.remove()
@@ -79,7 +83,7 @@ export function createViews({ bar, onShow }) {
       showBar()
       if (id !== shown) return
       shown = null
-      show(lastDiff)
+      show(next ?? lastDiff)
     },
 
     /** @param {string} [hint] what pointing at the name says */

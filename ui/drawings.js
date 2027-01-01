@@ -69,14 +69,15 @@ export function createDrawings({ views, frames, closedButton, closedList, send, 
       onSwitch: (shown) => drawing.frame?.classList.toggle('mg-shown', shown),
       onClose() {
         send({ type: 'close_drawing', id, closed: true })
-        removeTab(drawing)
+        removeTab(drawing, views.lastDiff())
         if (!views.focus()) closedButton.focus()
       }
     })
     listClosed()
   }
 
-  function removeTab(drawing) {
+  // Unless the reviewer closed it, they stay in its folder.
+  function removeTab(drawing, next = drawing.dir) {
     drawing.writing = null
     for (const part of ['frame', 'incoming']) {
       drawing[part]?.remove()
@@ -84,7 +85,7 @@ export function createDrawings({ views, frames, closedButton, closedList, send, 
     }
     drawing.hasTab = false
     listClosed()
-    views.remove(drawing.id)
+    views.remove(drawing.id, next)
   }
 
   function listClosed() {

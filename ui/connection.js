@@ -34,6 +34,8 @@ export function createConnection({ onMessage, onOpen, onLost, onTrouble }) {
     params.delete('t')
     history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '') + location.hash)
   }
+  // WebSocket throws if given other characters, as from a mangled link.
+  if (!/^[\w-]+$/.test(localStorage.getItem(TOKEN_KEY))) localStorage.removeItem(TOKEN_KEY)
 
   function connect() {
     const token = localStorage.getItem(TOKEN_KEY)
