@@ -7,10 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { WebSocket } from 'ws'
-import { CommentMailbox } from './comments.js'
-import { DrawingBoard } from './drawings.js'
-import { createHttpServer, getAgentDisplayName, type WebState } from './http.js'
-import { ThreadLog } from './threads.js'
+import { createHttpServer, getAgentDisplayName } from './http.js'
+import { openReview } from './test-util/review.js'
 
 test('agent display name uses the MCP client identity', () => {
   assert.equal(getAgentDisplayName('omp-coding-agent'), 'omp-coding-agent')
@@ -25,27 +23,11 @@ test('agent display name is bounded', () => {
 
 test('threads reach every tab, survive a reload and resolve without telling the agent', async () => {
   let activity = 0
-  const state: WebState = {
-    clients: new Set(),
-    lastDiff: '',
-    diffFrom: '',
-    projectDir: '.',
-    mailbox: new CommentMailbox(),
-    pickup: { ask: false, unseen: ['t_1'] },
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    token: 'secret',
-    poll: { everyMs: 500, error: null },
-    instance: 'i1',
-    title: 'Hardening',
-    session: '1019b442-4fc0-4b12-84f7-37ac7fd57da1',
-    reviewer: 'octocat',
-    noteActivity: () => { activity++ },
-    received: new Set()
-  }
+  const review = openReview({ token: 'secret', title: 'Hardening', session: '1019b442-4fc0-4b12-84f7-37ac7fd57da1', reviewer: 'octocat', noteActivity: () => { activity++ } })
+  review.pickup = { ask: false, unseen: ['t_1'] }
   const published: Array<Record<string, string>> = []
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
-  const http = createHttpServer('.', state, mcp, (_text, meta) => { published.push(meta) }, async () => {})
+  const http = createHttpServer('.', review, mcp, (_text, meta) => { published.push(meta) })
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   const sockets: WebSocket[] = []
@@ -102,7 +84,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
 
     const reloaded = await connect()
     assert.deepEqual(reloaded.init.threads.map((t: any) => [t.id, t.resolved, t.messages.length]), [['t_1', true, 1], ['t_2', false, 1], ['t_3', false, 1]])
-    assert.equal(reloaded.init.instance, 'i1')
+    assert.equal(reloaded.init.instance, a.init.instance)
     assert.equal(reloaded.init.title, 'Hardening')
     assert.equal(reloaded.init.session, '1019b442-4fc0-4b12-84f7-37ac7fd57da1')
     assert.equal(reloaded.init.reviewer, 'octocat')
@@ -134,7 +116,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     await c.next('ack')
     assert.equal(activity, beforePing + 2)
 
-    const drawing = state.drawings.show('/tmp/path.html', 'Path', '<p>Hi</p>')
+    const drawing = review.drawings.show('/tmp/path.html', 'Path', '<p>Hi</p>')
     const d = await connect()
     assert.deepEqual(d.init.drawings, [drawing])
     d.ws.send(JSON.stringify({ type: 'general', text: 'Move this', drawing: drawing.id }))
@@ -164,14 +146,14 @@ test('threads reach every tab, survive a reload and resolve without telling the 
     const onKeptDeletion: Record<string, string> = published.at(-1) ?? {}
     assert.deepEqual([onKeptDeletion.side, onKeptDeletion.kept, onKeptDeletion.base], ['left', 'true', commit])
 
-    const drawn = state.drawings.drawn(drawing.version, 5000)
+    const drawn = review.drawings.drawn(drawing.version, 5000)
     d.ws.send(JSON.stringify({ type: 'drawing_report', version: drawing.version, width: 800, problems: Array(50).fill('x'.repeat(1000)) }))
     assert.deepEqual(await drawn, { width: 800, problems: Array(12).fill('x'.repeat(300)) })
 
     for (const closed of [true, false]) {
       d.ws.send(JSON.stringify({ type: 'close_drawing', id: drawing.id, closed }))
       assert.deepEqual(await b.next('drawing_closed'), { type: 'drawing_closed', id: drawing.id, closed })
-      assert.equal(state.drawings.get(drawing.id)?.closed, closed)
+      assert.equal(review.drawings.get(drawing.id)?.closed, closed)
     }
   } finally {
     for (const ws of sockets) ws.close()
@@ -180,26 +162,9 @@ test('threads reach every tab, survive a reload and resolve without telling the 
 })
 
 test('strangers are refused before the WebSocket opens and the API runs', async () => {
-  const state: WebState = {
-    clients: new Set(),
-    lastDiff: '',
-    diffFrom: '',
-    projectDir: '.',
-    mailbox: new CommentMailbox(),
-    pickup: { ask: false, unseen: [] },
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    token: 'secret-token-1234',
-    poll: { everyMs: 500, error: null },
-    instance: 'i1',
-    title: '',
-    session: null,
-    reviewer: null,
-    noteActivity: () => {},
-    received: new Set()
-  }
+  const review = openReview({ token: 'secret-token-1234' })
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
-  const http = createHttpServer('.', state, mcp, () => {}, async () => {})
+  const http = createHttpServer('.', review, mcp, () => {})
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   const base = `http://127.0.0.1:${port}`
@@ -221,14 +186,14 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     assert.equal(await handshake(['marginalia', 'marginalia.wrong-token-12345'], lan), '403')
     assert.equal(await handshake(['marginalia', 'marginalia.secret-token-1234'], lan), '101 marginalia')
 
-    state.mailbox.add({ content: 'keep me', meta: { thread_id: 't_1' } })
+    review.mailbox.add({ content: 'keep me', meta: { thread_id: 't_1' } })
     const sameSite = await fetch(`${base}/api/pending-comments`, { headers: { 'sec-fetch-site': 'same-site' } })
     assert.equal(sameSite.status, 403)
-    assert.match(state.mailbox.read(), /keep me/)
+    assert.match(review.mailbox.read(), /keep me/)
     const drained = await fetch(`${base}/api/pending-comments`)
     assert.equal(drained.status, 200)
     assert.match(await drained.text(), /keep me/)
-    assert.equal(state.mailbox.read(), '')
+    assert.equal(review.mailbox.read(), '')
 
     assert.equal((await fetch(`${base}/api/access`)).status, 204)
     const lanStatus = (path: string, headers: Record<string, string> = {}) => new Promise<number>((resolve, reject) => {
@@ -242,7 +207,7 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     assert.equal(await lanStatus('/api/blob/' + 'a'.repeat(40), { authorization: 'Bearer secret-token-1234' }), 404)
 
     assert.equal(await lanStatus('/api/wait'), 403)
-    assert.equal(state.mailbox.waiting, false)
+    assert.equal(review.mailbox.waiting, false)
 
     assert.equal(await lanStatus('/api/bases?q=main'), 403)
     assert.equal(await lanStatus('/api/bases?q=main', { authorization: 'Bearer secret-token-1234' }), 200)
@@ -255,33 +220,16 @@ test('strangers are refused before the WebSocket opens and the API runs', async 
     assert.equal((await fetch(`${base}/vendor/package.json`)).status, 404)
     assert.equal((await fetch(`${base}/vendor/..%2Fpackage.json`)).status, 404)
   } finally {
-    for (const ws of state.clients) ws.close()
+    for (const ws of review.clients) ws.close()
     await new Promise<void>(resolve => http.close(() => resolve()))
   }
 })
 
 test('a waiting request is held until a comment arrives, forgotten if it is killed, and names the next', async () => {
-  const mailbox = new CommentMailbox()
-  const state: WebState = {
-    clients: new Set(),
-    lastDiff: '',
-    diffFrom: '',
-    projectDir: '.',
-    mailbox,
-    pickup: { ask: false, unseen: [] },
-    threads: new ThreadLog(),
-    drawings: new DrawingBoard(),
-    token: 'secret-token-1234',
-    poll: { everyMs: 500, error: null },
-    instance: 'i1',
-    title: '',
-    session: null,
-    reviewer: null,
-    noteActivity: () => { assert.fail('waiting is not activity') },
-    received: new Set()
-  }
+  const review = openReview({ token: 'secret-token-1234', noteActivity: () => { assert.fail('waiting is not activity') } })
+  const { mailbox } = review
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
-  const http = createHttpServer('.', state, mcp, () => {}, async () => {})
+  const http = createHttpServer('.', review, mcp, () => {})
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/api/wait`
   const until = async (check: () => boolean) => { while (!check()) await new Promise(resolve => setTimeout(resolve, 5)) }
@@ -312,8 +260,8 @@ test('a waiting request is held until a comment arrives, forgotten if it is kill
 })
 
 test('a drawing is served sealed off from the review page', async () => {
-  const state = { drawings: new DrawingBoard(), clients: new Set(), token: 'secret' } as unknown as WebState
-  const http = createHttpServer(fileURLToPath(new URL('../ui', import.meta.url)), state, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {}, async () => {})
+  const review = openReview({ token: 'secret' })
+  const http = createHttpServer(fileURLToPath(new URL('../ui', import.meta.url)), review, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {})
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   try {
     const { port } = http.address() as AddressInfo
@@ -329,9 +277,9 @@ test('a drawing is served sealed off from the review page', async () => {
 })
 
 test('a page that goes silent is dropped, but not one that answers late', async t => {
-  const state: WebState = { clients: new Set(), lastDiff: '', diffFrom: '', projectDir: '.', mailbox: new CommentMailbox(), pickup: { ask: false, unseen: [] }, threads: new ThreadLog(), drawings: new DrawingBoard(), token: '', poll: { everyMs: 500, error: null }, instance: 'i1', title: '', session: null, reviewer: null, noteActivity: () => {}, received: new Set() }
+  const review = openReview()
   const pingMs = 100
-  const http = createHttpServer('.', state, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {}, async () => {}, pingMs)
+  const http = createHttpServer('.', review, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {}, pingMs)
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   const late = new WebSocket(`ws://127.0.0.1:${port}`)
@@ -348,5 +296,5 @@ test('a page that goes silent is dropped, but not one that answers late', async 
   await once(silent, 'close')
   await delay(pingMs * 5)
   assert.equal(late.readyState, WebSocket.OPEN)
-  assert.equal(state.clients.size, 1)
+  assert.equal(review.clients.size, 1)
 })
