@@ -124,7 +124,10 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 // Always in the agent's context. Clients cut long instructions: Claude Code at
 // 4,096 characters, or 2,048 in older versions, and Codex asks that the first
 // 512 stand alone. What matters most therefore comes first.
-const INSTRUCTIONS = `Marginalia is a review page the user has open in a browser beside this session: a live diff they comment on, and tabs where you can show them code, tables and diagrams. When asked for marginalia, call start with a title, a few words naming this session's work, and only those other options the user named. Give the user the URLs it returns, exactly as written.
+const INSTRUCTIONS = `Marginalia is a review page the user has open in a browser beside this session: a live diff they comment on, and tabs where you can show them code, tables and diagrams. When asked for marginalia, call start with a title, a few words naming this session's work, and only those other options the user named, apart from dir below. Give the user the URLs it returns, exactly as written.
+
+WHICH FOLDER
+The user reviews your changes there, so the folder you make them in has to be open. start opens the folder this session started in, unless you give a dir. So if your changes are in another worktree, give that as dir. If a review is already running when you begin work in one, call start with it then, without being asked: it gets a tab of its own. Don't start a review for this if none is running.
 
 ANSWERING COMMENTS
 A comment arrives as a <channel source="marginalia"> message. Write your answer with the reply tool, using its thread_id and message_id, and don't repeat it in the terminal. If it takes any work, first send an ephemeral reply saying what you're doing, then do the work, then send a final reply saying what you found or changed. The diff follows your edits by itself.
@@ -260,11 +263,11 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
     tools: [
       {
         name: 'start',
-        description: 'Start the marginalia review server, or add another folder to the review that is running, as a tab. Give a title; set dir, base, port and host only when the user asked for them.',
+        description: 'Start the marginalia review server, or add another folder to the review that is running, as a tab. Give a title. Set dir for a folder the user named, or a worktree you are changing files in. Set base, port and host only when the user asked for them.',
         inputSchema: {
           type: 'object' as const,
           properties: {
-            dir: { type: 'string', description: 'Directory to watch for changes, such as another worktree. Defaults to the current working directory. One that is already open is left as it is.' },
+            dir: { type: 'string', description: 'Directory to watch for changes, such as another worktree. Defaults to the folder this session started in. One that is already open is left as it is.' },
             base: { type: 'string', description: 'Branch, tag or commit to review against, as in "against main". The diff starts at its merge-base with HEAD, like a pull request. Defaults to HEAD (or MARGINALIA_BASE env var).' },
             port: { type: 'number', description: 'Port number. Defaults to a random available port (or MARGINALIA_PORT env var).' },
             host: { type: 'string', description: 'Listen address. Defaults to 127.0.0.1 (or MARGINALIA_HOST env var).' },
@@ -286,7 +289,7 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
       },
       {
         name: 'stop',
-        description: 'Stop the marginalia review server.',
+        description: 'Stop the marginalia review server. This closes every folder and clears all threads and drawings.',
         inputSchema: {
           type: 'object' as const,
           properties: {}

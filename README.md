@@ -184,7 +184,7 @@ Your comments carry your GitHub username, if `gh` or your git settings have it. 
 
 > "add the ../myproject-fix worktree to marginalia"
 
-Each folder gets a tab with its own diff, file tree and base. The line under the tabs says which folder and branch you're looking at, for a drawing too. The Comments panel lists the comments on all of them, and the agent is told which folder each is about. A dot on a tab says that something changed there since you last looked.
+The agent is also told to add a worktree by itself when it starts changing files there during a review. Each folder gets a tab with its own diff, file tree and base. The line under the tabs says which folder and branch you're looking at, for a drawing too. The Comments panel lists the comments on all of them, and the agent is told which folder each is about. A dot on a tab says that something changed there since you last looked.
 
 Adding a folder leaves the rest as it was. To clear the review and begin again, ask the agent to stop marginalia and start it.
 
