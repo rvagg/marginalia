@@ -440,6 +440,28 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.deepEqual([drawings[0].closed, threads[0].drawing], [true, { id: drawing.id, title: 'Counting' }])
   })
 
+  // Half a character can make a client refuse the message it's in, and a comment that was polled is gone.
+  test('no emoji is cut in half on its way to the agent', async t => {
+    const session = await openSession(t, { client: 'codex' })
+    const { agent, home } = session
+    const { page } = await reviewing(session)
+    const long = (length: number) => `${'x'.repeat(length - 1)}\u{1f600}${'y'.repeat(length)}`
+    await page.submit({ ...onLine2('Too long?'), anchor: { line: 2, text: long(1000), before: ['one'], after: ['three'] } })
+    const comment = await agent.call('poll_comments')
+    assert.match(comment, /x{999}.\.\.\." message_id="1">\nToo long\?\n/)
+    assert.ok(comment.isWellFormed())
+
+    const file = join(home, 'drawing.html')
+    await writeFile(file, '<h1>Counting</h1>')
+    const drawn = agent.call('draw', { file, title: 'Counting' })
+    const { drawing } = await page.next('drawing')
+    // The frame cuts the labels it quotes, so a problem may arrive with half a character.
+    page.send({ type: 'drawing_report', version: drawing.version, width: 900, problems: [long(300), 'A \ud83d is cut off'] })
+    const report = await drawn
+    assert.match(report, /\n- x{299}.\n- A . is cut off$/)
+    assert.ok(report.isWellFormed())
+  })
+
   test('code shown to answer a comment is linked from its thread', async t => {
     const session = await openSession(t)
     const { page } = await reviewing(session)
