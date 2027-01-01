@@ -243,6 +243,11 @@ function sendThread(state: WebState, thread: Thread): void {
 export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
 export type SetBaseFn = (base: string | undefined) => Promise<void>
 
+// The start of a text for the agent. Half an emoji would make a strict client refuse the whole message.
+function cut(text: string, length: number): string {
+  return text.slice(0, length).toWellFormed()
+}
+
 // A reviewer's comment, reply or general comment. Returns why it was refused, if it was.
 function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<string, unknown>): string | undefined {
   if (Buffer.byteLength(String(msg.text)) > MAX_COMMENT_BYTES) return `the comment is over ${MAX_COMMENT_BYTES / 1024} KB`
@@ -277,7 +282,7 @@ function submit(state: WebState, publishComment: PublishCommentFn, msg: Record<s
           meta.start_line = String(start.anchor.line)
           meta.start_side = start.side
         }
-        meta.code = code.length > MAX_CODE_ATTR ? code.slice(0, MAX_CODE_ATTR) + '...' : code
+        meta.code = code.length > MAX_CODE_ATTR ? cut(code, MAX_CODE_ATTR) + '...' : code
       }
       publishComment(String(msg.text), meta)
       sendThread(state, thread)
@@ -352,7 +357,7 @@ function handleWebSocketMessage(
       const problems = Array.isArray(msg.problems) ? msg.problems : []
       state.drawings.report(Number(msg.version), {
         width: Number(msg.width),
-        problems: problems.slice(0, MAX_PROBLEMS).map(problem => String(problem).slice(0, MAX_PROBLEM_LENGTH))
+        problems: problems.slice(0, MAX_PROBLEMS).map(problem => cut(String(problem), MAX_PROBLEM_LENGTH))
       })
       break
     }
