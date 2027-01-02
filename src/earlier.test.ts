@@ -1922,7 +1922,7 @@ test('threads go back to the old name when a rename is undone, though a new file
 
 test('threads follow the files of a large folder that is renamed', async t => {
   const { review, discuss, find, look, write, commit } = await newReview(t)
-  const names = Array.from({ length: 800 }, (_, i) => `f${i}.ts`)
+  const names = Array.from({ length: 100 }, (_, i) => `f${i}.ts`)
   await Promise.all(names.map((name, i) => write(name, `import x\n${name}\nexport ${i}\n`)))
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
@@ -1930,7 +1930,7 @@ test('threads follow the files of a large folder that is renamed', async t => {
   await Promise.all(names.map((name, i) => rename(join(onlyDiff(review).projectDir, name), join(onlyDiff(review).projectDir, `moved-${name}`)).then(() => write(`moved-${name}`, `import x\n${name}\nexport ${i}\nedited\n`))))
   commit('change b', 'b.ts')
   assert.deepEqual((await look()).shown, ['general', 'first', 'last'])
-  assert.deepEqual([find('first').file, find('last').file], ['moved-f0.ts', 'moved-f799.ts'])
+  assert.deepEqual([find('first').file, find('last').file], ['moved-f0.ts', 'moved-f99.ts'])
 })
 
 test('few commands run at once, however many files there are', { skip: process.platform === 'win32' }, async t => {

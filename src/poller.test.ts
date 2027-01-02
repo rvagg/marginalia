@@ -183,6 +183,16 @@ test('a slow diff steps the pace, and jitter within a step reports nothing', asy
   assert.deepEqual(logs, ['marginalia: diff took 0.0s, polling every 0.0s\n'])
 })
 
+test('one slow diff among quick ones leaves the pace as it was', async () => {
+  const costs = [0, 1000, 0, 0]
+  let i = 0
+  const { poller, statuses, calls } = pacedPoller({ costMs: () => costs[i++] ?? 0 })
+  poller.start()
+  await waitFor(() => calls() >= 5)
+  poller.stop()
+  assert.deepEqual(statuses, [])
+})
+
 test('a slow diff is capped at the last step', async () => {
   const { poller, statuses, calls } = pacedPoller({ costMs: () => 1000 })
   poller.start()
