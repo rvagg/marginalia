@@ -86,6 +86,21 @@ test('a deleted folder still leads to the others, and a project that takes its p
   assert.deepEqual(await branches(await nextLook()), { main: 'main', three: 'three' })
 })
 
+test('a folder that two repositories list is offered for the one it belongs to', async t => {
+  const { home, git } = await makeRepository(t)
+  git('.', 'clone', '-q', 'main', 'second')
+  git('main', 'worktree', 'add', '-q', '-b', 'deleted', '../tree')
+  await rm(join(home, 'tree'), { recursive: true })
+  git('second', 'worktree', 'add', '-q', '-b', 'there', '../tree')
+  for (const repositories of [['main', 'second'], ['second', 'main']]) {
+    const diffs = new Map(repositories.map(dir => [join(home, dir), {} as LiveDiff]))
+    const found = await new Promise<Worktree[]>(resolve => {
+      t.after(watchWorktrees({ diffs, hasPage: () => false, setWorktrees: resolve }))
+    })
+    assert.deepEqual(found.map(({ branch }) => branch).sort(), ['main', 'main', 'there'])
+  }
+})
+
 test('changed files are counted one by one, without writing the index', async t => {
   const { home, git } = await makeRepository(t)
   const main = join(home, 'main')
@@ -103,5 +118,8 @@ test('changed files are counted one by one, without writing the index', async t 
   await writeFile(join(tree, 'a.ts'), 'A\n')
   await mkdir(join(tree, 'new'))
   for (const file of ['b.ts', 'c.ts']) await writeFile(join(tree, 'new', file), 'new\n')
+  assert.deepEqual(await count(), [0, 3])
+  // Git's status has two lines for this one.
+  git('tree', 'rm', '-q', '--cached', 'a.ts')
   assert.deepEqual(await count(), [0, 3])
 })

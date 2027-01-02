@@ -68,7 +68,8 @@ async function countIn(worktree: Worktree): Promise<number | null> {
   // Without the option, git may write the index to speed up the next status.
   const { stdout } = await run('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'],
     { cwd: worktree.dir, maxBuffer: MAX_DIFF_BYTES, timeout: COUNT_TIMEOUT_MS })
-  return stdout.split('\n').length - 1
+  // A file that was only taken out of the index is listed as deleted, and again as new.
+  return new Set(stdout.split('\n').filter(Boolean).map(line => line.slice('XY '.length))).size
 }
 
 /** Keep a review's list of worktrees up to date while a page is open. Returns what stops that. */
@@ -83,9 +84,12 @@ export function watchWorktrees(review: Pick<Review, 'diffs' | 'hasPage' | 'setWo
         const gitDir = gitDirs.get(dir) ?? await sharedGitDir(dir)
         if (gitDir !== null) gitDirs.set(dir, gitDir)
       }
-      const worktrees: Worktree[] = []
-      for (const gitDir of new Set(gitDirs.values())) worktrees.push(...await findWorktrees(gitDir))
-      if (!stopped) review.setWorktrees(worktrees)
+      const found: Worktree[] = []
+      for (const gitDir of new Set(gitDirs.values())) found.push(...await findWorktrees(gitDir))
+      // Two repositories list the same folder if one wasn't told that its worktree there was deleted.
+      const isListedOnce = ({ dir }: Worktree) => found.filter(other => other.dir === dir).length === 1
+      const there = await Promise.all(found.map(async worktree => isListedOnce(worktree) || await isStillThere(worktree)))
+      if (!stopped) review.setWorktrees(found.filter((_, i) => there[i]))
     } catch {
       // Git took too long, so the list stays as it was until the next look.
     }
