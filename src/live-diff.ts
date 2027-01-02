@@ -1,7 +1,8 @@
-import { getCurrentDiff, type DiffResult, type WorkingDiff } from './diff.js'
+import { currentBranch, getCurrentDiff, type DiffResult, type WorkingDiff } from './diff.js'
 import type { DrawingBoard } from './drawings.js'
 import { Shelf, type Placing } from './earlier.js'
 import { createDiffPoller, type DiffPoller, type PollStatus, type ReviewDiff } from './poller.js'
+import { fromHome } from './session.js'
 import type { ThreadLog } from './threads.js'
 
 const POLL_MS = 500
@@ -12,6 +13,19 @@ const DIFF_REFRESH_MS = 2000
 export interface FirstDiff extends WorkingDiff {
   projectDir: string
   base: string | undefined
+  branch?: string | null
+}
+
+/** What a page shows a diff from. */
+export interface DiffRecord {
+  dir: string
+  /** The folder as its user would write it. */
+  path: string
+  branch: string | null
+  diff: string
+  from: string
+  base: string | null
+  poll: PollStatus
 }
 
 /** The review a diff is in: what follows from the diff, and who sees it. */
@@ -34,8 +48,10 @@ export class LiveDiff {
   text: string
   /** The commit, or empty tree, it starts from. */
   from: string
+  /** The branch that's checked out, or null if there's none. */
+  branch: string | null
   poll: PollStatus = { everyMs: POLL_MS, error: null }
-  /** Whether the review has stopped, or started again with another diff. */
+  /** Whether the review has stopped. */
   closed = false
   readonly #host: DiffHost
   readonly #poller: DiffPoller
@@ -46,11 +62,12 @@ export class LiveDiff {
   #placingError: string | undefined
   #baseRequest = 0
 
-  constructor(host: DiffHost, { projectDir, base, diff, from, tree }: FirstDiff) {
+  constructor(host: DiffHost, { projectDir, base, branch = null, diff, from, tree }: FirstDiff) {
     this.projectDir = projectDir
     this.base = base
     this.text = diff
     this.from = from
+    this.branch = branch
     this.#host = host
     this.#shelf = new Shelf({ diff, from, tree, at: Date.now() })
     this.#poller = createDiffPoller({
@@ -59,19 +76,23 @@ export class LiveDiff {
       getBase: () => this.base,
       getCurrentDiff: (_dir, base) => this.#take(base),
       getLastDiff: () => ({ diff: this.text, from: this.from }),
-      hasMore: result => this.#placings.has(result),
+      hasMore: result => this.#placings.has(result) || result.branch !== this.branch,
       setLastDiff: result => {
         this.#keep(result)
         host.noteActivity()
       },
       hasClients: () => host.hasPage(),
-      broadcast: msg => { host.broadcast(msg) },
+      broadcast: msg => { this.#tell(msg) },
       log: msg => { process.stderr.write(msg) },
       onStatus: status => {
         this.poll = status
-        host.broadcast({ type: 'poll', ...status })
+        this.#tell({ type: 'poll', ...status })
       }
     })
+  }
+
+  #tell(msg: Record<string, unknown>): void {
+    this.#host.broadcast({ ...msg, dir: this.projectDir })
   }
 
   /** Keep up with the files while a page is open. */
@@ -95,7 +116,7 @@ export class LiveDiff {
     if (request !== this.#baseRequest) return
     this.base = base
     this.#keep(result)
-    this.#host.broadcast({ type: 'diff', ...result, base: base ?? null })
+    this.#tell({ type: 'diff', ...result, base: base ?? null })
     // Refresh the poll status, which may report the old base's failure.
     this.#poller.kick()
   }
@@ -106,6 +127,11 @@ export class LiveDiff {
     return { diff: this.text, from: this.from }
   }
 
+  /** What a page that opens now starts from. */
+  record(): DiffRecord {
+    return { dir: this.projectDir, path: fromHome(this.projectDir), branch: this.branch, diff: this.text, from: this.from, base: this.base ?? null, poll: this.poll }
+  }
+
   /** A sentence for the agent on what it compares, which the reviewer can change. */
   describe(): string {
     return `The diff compares the files in ${this.projectDir}, new ones included, with commit ${this.from.slice(0, 12)}, ${this.base ? `the merge-base of HEAD and ${this.base}` : 'the last commit'}.`
@@ -114,33 +140,34 @@ export class LiveDiff {
   async #take(base: string | undefined): Promise<ReviewDiff> {
     const { threads, drawings } = this.#host
     const at = Date.now()
-    const { diff, from, tree } = await getCurrentDiff(this.projectDir, base, this.#shelf.last)
+    const [{ diff, from, tree }, branch] = await Promise.all([getCurrentDiff(this.projectDir, base, this.#shelf.last), currentBranch(this.projectDir)])
     const now = { diff, from, tree, at }
-    if (diff === this.text && from === this.from && this.#shelf.confirm(now)) return { diff, from }
+    if (diff === this.text && from === this.from && this.#shelf.confirm(now)) return { diff, from, branch }
     // Drawings show code from the diff's files, so the page needs both from the same moment.
     const code = diff === this.text ? undefined : await drawings.follow(this.projectDir)
     // The review may have been opened again by now, with threads that this diff knows nothing of.
     if (this.closed) return { diff, from }
     // Last, so that no other diff is kept between this and its own.
-    const placing = await this.#shelf.place(this.projectDir, threads.all(), now).catch((err: Error) => {
+    const placing = await this.#shelf.place(this.projectDir, threads.in(this.projectDir), now).catch((err: Error) => {
       // The diff matters more, and the threads can wait for the next look.
       if (err.message !== this.#placingError) process.stderr.write(`marginalia: can't tell which threads were committed: ${err.message}\n`)
       this.#placingError = err.message
     })
     if (placing) this.#placingError = undefined
-    const result = { diff, from, ...(code && { code }) }
+    const result = { diff, from, branch, ...(code && { code }) }
     if (placing) this.#placings.set(result, placing)
     return result
   }
 
   #keep(result: ReviewDiff): void {
     const { threads, drawings } = this.#host
-    const { diff, from, code = {} } = result
+    const { diff, from, branch = null, code = {} } = result
     this.text = diff
     this.from = from
+    this.branch = branch
     drawings.update(code)
 
     const placing = this.#placings.get(result)
-    if (placing && this.#shelf.keep(placing, threads.all())) this.#host.broadcast({ type: 'threads', threads: threads.list(), earlier: threads.earlier() })
+    if (placing && this.#shelf.keep(placing, threads.in(this.projectDir))) this.#host.broadcast({ type: 'threads', threads: threads.list(), earlier: threads.earlier() })
   }
 }

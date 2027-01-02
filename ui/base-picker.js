@@ -26,6 +26,8 @@ export function createBasePicker({ popover, button, search, choose }) {
   let results = null
   let searching = null
   let active = 0
+  // Counts the folders it has picked for, to tell what was begun for an earlier one.
+  let subject = 0
 
   const query = () => filter.value.trim()
 
@@ -36,17 +38,17 @@ export function createBasePicker({ popover, button, search, choose }) {
   }
 
   async function searchUntilCurrent() {
+    let of
     do {
+      of = subject
       const searched = query()
-      try {
-        results = { query: searched, ...await search(searched) }
-      } catch {
-        results = null
-        error = "Can't search: the server didn't answer."
-      }
+      const found = await search(searched).catch(() => null)
+      if (of !== subject) continue
+      results = found && { query: searched, ...found }
+      if (!found) error = "Can't search: the server didn't answer."
       active = 0
       render()
-    } while (results && results.query !== query())
+    } while (of !== subject || (results && results.query !== query()))
   }
 
   // The query itself comes first when it names a commit, so Enter takes what was typed.
@@ -149,8 +151,9 @@ export function createBasePicker({ popover, button, search, choose }) {
     } else if (e.key === 'Enter') {
       e.preventDefault()
       // The rows may still be those of an earlier query.
+      const of = subject
       if (results?.query !== query()) await refresh()
-      pick(rows()[active])
+      if (of === subject) pick(rows()[active])
     }
   })
   // Keeps the focus, and so the keyboard, in the filter.
@@ -169,6 +172,13 @@ export function createBasePicker({ popover, button, search, choose }) {
   }
 
   return {
+    /** The page shows another folder's diff, against `base`. What was chosen for the last is no longer waited for. */
+    restart(base) {
+      subject++
+      chosen = null
+      current = base ?? HEAD.ref
+      popover.hidePopover()
+    },
     /** The page shows the diff against `base`, null for HEAD. */
     show(base) {
       current = base ?? HEAD.ref

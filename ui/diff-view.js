@@ -41,17 +41,15 @@ const EXPAND_STEPS = {
 /**
  * @param {object} options
  * @param {HTMLElement} options.container
- * @param {HTMLElement} options.loadingState
- * @param {HTMLElement} options.emptyState
- * @param {(path: string) => Promise<Response>} options.fetchApi
+ * @param {(id: string) => Promise<Response>} options.fetchBlob gets the new version of a file, by its blob ID
  * @param {DiffComments} options.comments
  * @param {(paths: string[]) => void} options.onDraw called with the files' paths, old ones
  *   included, once they're drawn and before their comments are
  * @param {(path: string | null) => void} options.onFile called with the file now at the top of the view
  * @param {() => void} options.uncover brings the diff to the front
  */
-export function createDiffView({ container, loadingState, emptyState, fetchApi, comments, onDraw, onFile, uncover }) {
-  const hiddenLines = createHiddenLines(fetchApi)
+export function createDiffView({ container, fetchBlob, comments, onDraw, onFile, uncover }) {
+  const hiddenLines = createHiddenLines(fetchBlob)
   // The diff the server last sent; a render still waiting on an earlier one gives way.
   let latestDiff = ''
   // path -> its part of the last diff that had any files.
@@ -65,6 +63,10 @@ export function createDiffView({ container, loadingState, emptyState, fetchApi, 
   // Old path -> new path.
   let renames = new Map()
 
+  const emptyState = document.createElement('p')
+  emptyState.className = 'mg-stage-note'
+  emptyState.textContent = 'No changes detected. Edit some files and they will appear here.'
+
   // --- Drawing ---
 
   // Opened lines stay open through an edit, so the file's new version comes first.
@@ -77,10 +79,7 @@ export function createDiffView({ container, loadingState, emptyState, fetchApi, 
 
   // Returns whether what the reader was looking at is still there.
   function renderDiff() {
-    loadingState.classList.add('hidden')
-    const isEmpty = latestDiff.trim() === ''
-    emptyState.classList.toggle('hidden', !isEmpty)
-    if (isEmpty) {
+    if (latestDiff.trim() === '') {
       const boxes = comments.lift()
       container.replaceChildren(emptyState)
       indexDiff([])
@@ -385,15 +384,12 @@ export function createDiffView({ container, loadingState, emptyState, fetchApi, 
   // a comment row there counts as the line above it.
   function topLineRow(top) {
     const { left, width } = container.getBoundingClientRect()
-    let row = null
-    // Under a drawing the diff is inert, which would hide it from the search.
+    // Covered, the diff is inert, which would hide it from the search.
     const { inert } = container
     container.inert = false
-    for (const el of document.elementsFromPoint(left + width / 2, top + 1)) {
-      row = el.closest('.d2h-diff-tbody > tr')
-      if (row) break
-    }
+    const found = document.elementsFromPoint(left + width / 2, top + 1)
     container.inert = inert
+    let row = found.filter((el) => container.contains(el)).map((el) => el.closest('.d2h-diff-tbody > tr')).find(Boolean)
     while (row && !row.querySelector('.d2h-code-linenumber')) row = row.previousElementSibling
     return row ?? null
   }
@@ -401,28 +397,31 @@ export function createDiffView({ container, loadingState, emptyState, fetchApi, 
   // The file at the top of the view is the one whose section holds it, or the
   // file last gone to until the view moves from where that left it: a short
   // file near the end can't reach the top.
+  let jump = null
+  function fileInView() {
+    if (jump?.top === container.scrollTop && diffIndex.has(jump.path)) return jump.path
+    jump = null
+    const top = container.getBoundingClientRect().top + 1
+    let current = null
+    for (const [file, entry] of diffIndex) {
+      if (entry.wrapper.getBoundingClientRect().top > top) break
+      current = file
+    }
+    return current ?? diffIndex.keys().next().value ?? null
+  }
+
   let scrollFrame = 0
-  let jumpTop = null
   container.addEventListener('scroll', () => {
-    if (scrollFrame) return
-    scrollFrame = requestAnimationFrame(() => {
+    scrollFrame ||= requestAnimationFrame(() => {
       scrollFrame = 0
-      if (container.scrollTop === jumpTop) return
-      jumpTop = null
-      const top = container.getBoundingClientRect().top + 1
-      let current = null
-      for (const [file, entry] of diffIndex) {
-        if (entry.wrapper.getBoundingClientRect().top > top) break
-        current = file
-      }
-      onFile(current ?? diffIndex.keys().next().value ?? null)
+      onFile(fileInView())
     })
   })
 
   function goToFile(path) {
     uncover()
     diffIndex.get(path)?.wrapper.scrollIntoView({ block: 'start', behavior: 'instant' })
-    jumpTop = container.scrollTop
+    jump = { path, top: container.scrollTop }
     onFile(path)
   }
 
@@ -449,6 +448,7 @@ export function createDiffView({ container, loadingState, emptyState, fetchApi, 
 
     captureView,
     restoreView,
+    fileInView,
     goToFile,
     /** Opens a file that was closed. A Viewed mark stays. */
     openFile: (file) => { diffIndex.get(shownPath(file))?.setCollapsed(false) },

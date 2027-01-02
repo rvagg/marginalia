@@ -8,26 +8,36 @@ import { showSendState } from './outbox.js'
 import { markCommenting } from './pick-lines.js'
 import { codeQuote, isFixed, lineLabel, lineName, plainLineLabel } from './targets.js'
 
+// A box's element -> the box.
+const boxes = new WeakMap()
+
+/** The box an element is, if it is one. */
+export const boxOf = (el) => boxes.get(el)
+
 /**
+ * The boxes for a folder of the review.
  * @param {object} options
+ * @param {string} options.dir
  * @param {HTMLElement} options.container the diff's
  * @param {ReturnType<typeof import('./diff-view.js').createDiffView>} options.diff
  * @param {ReturnType<typeof import('./outbox.js').createOutbox>} options.outbox
+ * @param {() => string} options.currentDir the folder that a general comment goes with
  */
-export function createCommentBoxes({ container, diff, outbox }) {
-  // A box's element -> the box.
-  const boxes = new WeakMap()
+export function createCommentBoxes({ dir, container, diff, outbox, currentDir }) {
+  // Whether the review went on without the folder. Opened again, it may have other lines by then.
+  let released = false
   // Drafts whose file left the diff, restored when it returns.
   let heldDrafts = []
 
-  const inDiff = () => [...container.querySelectorAll('.comment-input-row')].map((el) => boxes.get(el))
+  const inDiff = () => [...container.querySelectorAll('.comment-input-row')].map(boxOf)
 
   /**
    * Makes a box: for lines, for a file when there is no target, or for a
-   * drawing, maybe on a line of its code. One for a drawing is a block, not a row.
+   * drawing, maybe on a line of its code. It's a row of the diff, unless it is
+   * for a drawing or `apart` from the diff.
    */
-  function createBox({ file = null, target = null, drawing = null }) {
-    const { tr: el, gutter = null, cell } = drawing ? block() : commentRow('comment-input-row')
+  function createBox({ file = null, target = null, drawing = null, apart = drawing !== null }) {
+    const { tr: el, gutter = null, cell } = apart ? block() : commentRow('comment-input-row')
     const title = () => target ? `Add a comment on ${lineLabel(target)}` : file ? 'Comment on file' : `Comment on "${escapeHtml(drawing.title)}"`
     cell.innerHTML = `
       <div class="mg-thread mg-comment-form">
@@ -56,6 +66,7 @@ export function createCommentBoxes({ container, diff, outbox }) {
 
     const box = {
       el,
+      dir,
       file,
       target,
       drawing,
@@ -80,7 +91,7 @@ export function createCommentBoxes({ container, diff, outbox }) {
         cell.querySelector('.mg-thread-title').innerHTML = away
           ? `<span class="mg-thread-file">${escapeHtml(file)}</span><span>${lineName(target)}</span>` : title()
         cell.querySelector('.mg-thread-code')?.remove()
-        if (away) cell.querySelector('.mg-thread-header').insertAdjacentHTML('afterend', codeQuote(target))
+        if (away && target) cell.querySelector('.mg-thread-header').insertAdjacentHTML('afterend', codeQuote(target))
       },
       /** The review restarted without the drawing. On a line of code, the box keeps to that. */
       leaveDrawing() {
@@ -120,14 +131,19 @@ export function createCommentBoxes({ container, diff, outbox }) {
     }
 
     function compose(text) {
-      const on = box.drawing && { drawing: box.drawing.id }
+      const on = { dir: released ? currentDir() : dir, ...(box.drawing && { drawing: box.drawing.id }) }
       if (!file) return { type: 'general', text, ...on }
+      const quoted = target && `\n\n\`\`\`\n${target.code ?? target.anchor.text}\n\`\`\``
+      if (released) {
+        const where = `${file} in ${dir}` + (target ? `, ${plainLineLabel(target)} when this was written` : '')
+        return { type: 'general', text: `On ${where}:${quoted ?? ''}\n\n${text}`, ...on }
+      }
       const path = isFixed(target) ? file : diff.shownPath(file)
-      const onFile = (text) => ({ type: 'comment', file: path, line: 0, side: 'right', text })
+      const onFile = (text) => ({ type: 'comment', dir, file: path, line: 0, side: 'right', text })
       if (!target) return onFile(text)
       if (box.changed) {
         const where = target.start ? `former lines ${target.start.anchor.line} to ${target.anchor.line}` : `former line ${target.anchor.line}`
-        return onFile(`On ${where}:\n\n\`\`\`\n${target.code ?? target.anchor.text}\n\`\`\`\n\n${text}`)
+        return onFile(`On ${where}:${quoted}\n\n${text}`)
       }
       return {
         type: 'comment', file: target.side === 'left' && !isFixed(target) ? diff.oldPath(path) : path,
@@ -194,8 +210,6 @@ export function createCommentBoxes({ container, diff, outbox }) {
 
   return {
     createBox,
-    /** The box an element is, if it is one. */
-    get: (el) => boxes.get(el),
     /** The boxes in the diff, and the drafts waiting for their file to return to it. */
     inDiff: () => [...inDiff(), ...heldDrafts],
     hasHeldText: () => heldDrafts.some((draft) => draft.text.trim()),
@@ -251,6 +265,17 @@ export function createCommentBoxes({ container, diff, outbox }) {
         }
         box.restore(draft)
       }
+    },
+
+    /** Gives up the drafts, as the review no longer has the folder. Each is in a box of its own, which names its lines. */
+    release() {
+      released = true
+      return this.lift().filter(({ text }) => text.trim()).map((draft) => {
+        const box = createBox({ file: draft.file, target: draft.target, apart: true })
+        box.setAway(true)
+        box.restore(draft)
+        return box.el
+      })
     },
 
     /** A submission arrived. It may have been made from a draft now held. */

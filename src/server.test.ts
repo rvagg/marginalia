@@ -128,33 +128,36 @@ test('starts and stops take turns, in the order they were asked for', async t =>
   const { agent } = await openSession(t)
   const first = urlIn(await agent.call('start'))
   await openDeafPage(t, first)
-  const [second, third] = (await Promise.all([agent.call('start'), agent.call('start')])).map(urlIn) as [string, string]
-  assert.deepEqual(await answering([first, second, third]), [third])
-
-  await openDeafPage(t, third)
-  const [stopped, fourth] = await Promise.all([agent.call('stop'), agent.call('start').then(urlIn)])
+  const [stopped, started, refused] = await Promise.all([agent.call('stop'), agent.call('start'), agent.call('start')])
   assert.equal(stopped, 'marginalia stopped')
-  assert.ok((await agent.call('get_url')).includes(fourth))
-  assert.deepEqual(await answering([third, fourth]), [fourth])
+  const second = urlIn(started)
+  assert.ok(refused.includes(`is already open, at ${second}`), refused)
+  assert.ok((await agent.call('get_url')).includes(second))
+  assert.deepEqual(await answering([first, second]), [second])
 
-  const [fifth, ...stops] = await Promise.all([agent.call('start').then(urlIn), agent.call('stop'), agent.call('stop')])
+  await openDeafPage(t, second)
+  const [, third, ...stops] = await Promise.all([agent.call('stop'), agent.call('start').then(urlIn), agent.call('stop'), agent.call('stop')])
   assert.equal(stops[0], 'marginalia stopped')
   assert.match(stops[1]!, /^marginalia is not running: the review of .+ stopped just now/)
-  assert.deepEqual(await answering([fourth, fifth]), [])
+  assert.deepEqual(await answering([second, third]), [])
 })
 
 test('a start or stop cancelled before its turn leaves the review alone', async t => {
-  const { agent } = await openSession(t)
+  const { agent, git, home } = await openSession(t)
+  const other = join(home, 'other')
+  git('init', '-q', other)
   await openDeafPage(t, urlIn(await agent.call('start')))
-  const restarted = agent.call('start')
+  const restarted = [agent.call('stop'), agent.call('start')]
   const client = new AbortController()
-  const cancelled = ['start', 'stop'].map(name => assert.rejects(agent.client.callTool({ name }, undefined, { signal: client.signal })))
+  const cancelled = [{ name: 'start', arguments: { dir: other } }, { name: 'stop' }]
+    .map(call => assert.rejects(agent.client.callTool(call, undefined, { signal: client.signal })))
   client.abort()
   await Promise.all(cancelled)
   // Its turn comes after theirs, and it leaves the review as it is.
-  await agent.call('start', { base: 'nowhere' })
-  const url = urlIn(await restarted)
-  assert.ok((await agent.call('get_url')).includes(url))
+  await agent.call('start')
+  const url = urlIn((await Promise.all(restarted))[1]!)
+  const report = await agent.call('get_url')
+  assert.ok(report.includes(url) && !report.includes(other), report)
   assert.deepEqual(await answering([url]), [url])
 })
 
@@ -165,18 +168,19 @@ test('a start that fails lets the next one have its turn', async t => {
   assert.deepEqual(await answering([urlIn(started)]), [urlIn(started)])
 })
 
-test('a review that was idle until another start leaves the new one running', { skip: process.platform === 'win32' }, async t => {
+test('a review that was idle until another folder was added goes on', { skip: process.platform === 'win32' }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'marginalia-slow-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const git = hangingGit(dir)
-  const { agent } = await openSession(t, { env: { PATH: git.path, MARGINALIA_IDLE_STOP: '1s' } })
+  const { agent, home, ...session } = await openSession(t, { env: { PATH: git.path, MARGINALIA_IDLE_STOP: '1s' } })
+  session.git('init', '-q', join(home, 'other'))
   await agent.call('start')
   git.hangOn('add --all')
-  const restarted = agent.call('start')
+  const added = agent.call('start', { dir: '../other' })
   await git.hung()
   await delay(1200)
   git.hangOn('nothing now')
-  const url = urlIn(await restarted)
+  const url = urlIn(await added)
   assert.ok((await agent.call('get_url')).includes(url))
 })
 
@@ -203,7 +207,7 @@ async function reviewWithHangingGit(t: TestContext) {
   let log = ''
   for await (const chunk of child.stderr.iterator({ destroyOnReturn: false })) {
     log += chunk
-    if (log.includes('watching')) break
+    if (/listening on \S+\n/.test(log)) break
   }
   child.stderr.resume()
   const host = /listening on (\S+)/.exec(log)![1]!

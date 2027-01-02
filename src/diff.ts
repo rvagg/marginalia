@@ -12,14 +12,10 @@ const DIFF_TIMEOUT_MS = 2 * 60 * 1000
 // ui/expand.js; ui/file-paths.js reads renames and prefixed paths.
 const FORMAT_ARGS = ['--unified=3', '--inter-hunk-context=0', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/']
 
-let emptyTreeHash: string | null = null
-
+// Not the same in every repository: it depends on the hash that one uses.
 async function getEmptyTreeHash(opts: RunOptions): Promise<string> {
-  if (!emptyTreeHash) {
-    const { stdout } = await run('git', ['hash-object', '-t', 'tree', '/dev/null'], opts)
-    emptyTreeHash = stdout.trim()
-  }
-  return emptyTreeHash
+  const { stdout } = await run('git', ['hash-object', '-t', 'tree', '/dev/null'], opts)
+  return stdout.trim()
 }
 
 export interface DiffResult {
@@ -97,6 +93,17 @@ export async function readNewVersion(projectDir: string, diff: string, blobId: s
 export async function repositoryRoot(dir: string): Promise<string> {
   const { stdout } = await run('git', ['rev-parse', '--show-toplevel'], { cwd: dir })
   return stdout.replace(/\n$/, '')
+}
+
+/** The branch that's checked out, with or without commits, or null if HEAD is detached. */
+export async function currentBranch(projectDir: string): Promise<string | null> {
+  try {
+    const { stdout } = await run('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: projectDir, timeout: DIFF_TIMEOUT_MS })
+    return stdout.trim()
+  } catch (err) {
+    if (err instanceof CommandTimeout) throw err
+    return null
+  }
 }
 
 async function defaultBase(opts: RunOptions): Promise<string> {

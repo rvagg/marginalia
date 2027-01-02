@@ -180,6 +180,14 @@ The agent also gives the review a title, shown in the page header and the browse
 
 Your comments carry your GitHub username, if `gh` or your git settings have it. marginalia reads it from those and never goes online for it.
 
+### Several worktrees
+
+> "add the ../myproject-fix worktree to marginalia"
+
+The agent is also told to add a worktree by itself when it starts changing files there during a review. Each folder gets a tab with its own diff, file tree and base. The line under the tabs says which folder and branch you're looking at, for a drawing too. The Comments panel lists the comments on all of them, and the agent is told which folder each is about. A dot on a tab says that something changed there since you last looked.
+
+Adding a folder leaves the rest as it was. To clear the review and begin again, ask the agent to stop marginalia and start it.
+
 ### Reviews by the agent
 
 > "review my changes"
@@ -247,10 +255,11 @@ To assign fixed ports, set `MARGINALIA_PORT`. If the port is in use, marginalia 
 - Ephemeral status messages ("Looking into this...") that get replaced by real replies
 - "Viewed" toggle to collapse reviewed files (auto-expands if the file changes)
 - Copy file path button
+- Several worktrees in one review, with a tab for each
 - Diagrams, tables and charts from the agent in tabs beside the diff, linked to its files and to your threads
 - Permission relay for approving or denying Claude Code tool use from the browser
 - Live diff updates, polling every 500ms, or less often in a repository where a diff takes longer
-- Review against another branch, tag or commit: search for one from the header, or type anything git understands, such as `HEAD~3` ("start marginalia against main" works too). Like a pull request, the diff starts at the merge-base with HEAD, and the header shows which commit that is
+- Review against another branch, tag or commit: search for one above the diff, or type anything git understands, such as `HEAD~3` ("start marginalia against main" works too). Like a pull request, the diff starts at the merge-base with HEAD, and the page shows which commit that is
 - Usable on a phone
 
 ## License

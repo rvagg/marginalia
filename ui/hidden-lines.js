@@ -7,9 +7,9 @@ import { commentRanges, expandDiff, fileLines, fitsDiff, moveRanges, newBlobId, 
 const fileKey = (chunk) => chunk.slice(0, chunk.indexOf('\n'))
 
 /**
- * @param {(path: string) => Promise<Response>} fetchApi
+ * @param {(id: string) => Promise<Response>} fetchBlob
  */
-export function createHiddenLines(fetchApi) {
+export function createHiddenLines(fetchBlob) {
   // A file's `diff --git` line -> { file, id, lines, ranges, all }: its name on
   // the page, the blob ID and lines of its new version, the ranges opened step
   // by step, and whether the whole file was opened. A file has one once it is
@@ -30,7 +30,7 @@ export function createHiddenLines(fetchApi) {
     const id = newBlobId(chunk)
     if (!id) return null
     try {
-      const res = await fetchApi('/api/blob/' + id)
+      const res = await fetchBlob(id)
       const lines = res.ok ? fileLines((await res.json()).text) : null
       if (lines && fitsDiff(chunk, lines)) return lines
     } catch {}

@@ -82,7 +82,9 @@ export function createFileTree({ panel, toggle, files, countThreads, goTo, layOu
   const list = panel.querySelector('[role="tree"]')
   const filter = panel.querySelector('input')
   const wideLayout = window.matchMedia(`(min-width: ${TREE_BESIDE}px)`)
-  const collapsedDirs = new Set()
+  // What was typed in the filter and which directories were closed, by folder.
+  const states = new Map()
+  let state = { query: '', collapsed: new Set() }
   let activeFile = null
 
   const allRows = () => [...list.querySelectorAll('.mg-tree-row')]
@@ -92,7 +94,7 @@ export function createFileTree({ panel, toggle, files, countThreads, goTo, layOu
     panel.querySelector('.mg-counter').textContent = all.length
     const byPath = new Map(all.map((file) => [file.path, file]))
     if (!byPath.has(activeFile)) activeFile = all[0]?.path ?? null
-    const query = filter.value.trim().toLowerCase()
+    const query = state.query.trim().toLowerCase()
     const shown = query ? [...byPath.keys()].filter(path => path.toLowerCase().includes(query)) : byPath.keys()
     const counts = countThreads()
 
@@ -100,7 +102,7 @@ export function createFileTree({ panel, toggle, files, countThreads, goTo, layOu
     const walk = (nodes, depth) => {
       for (const node of nodes) {
         // A filter shows every match, whatever was collapsed.
-        const open = node.type === 'dir' && (Boolean(query) || !collapsedDirs.has(node.path))
+        const open = node.type === 'dir' && (Boolean(query) || !state.collapsed.has(node.path))
         const row = node.type === 'dir' ? dirRow(node, open) : fileRow(node, byPath.get(node.path), counts.get(node.path))
         row.setAttribute('role', 'treeitem')
         row.setAttribute('aria-level', depth + 1)
@@ -139,9 +141,9 @@ export function createFileTree({ panel, toggle, files, countThreads, goTo, layOu
     li.innerHTML = `<span class="mg-tree-chevron">${ICON_CHEVRON}</span>` +
       `<span class="mg-tree-icon">${open ? ICON_DIR_OPEN : ICON_DIR}</span><span class="mg-tree-name">${escapeHtml(name)}</span>`
     li.addEventListener('click', () => {
-      if (filter.value.trim()) return
-      if (collapsedDirs.has(path)) collapsedDirs.delete(path)
-      else collapsedDirs.add(path)
+      if (state.query.trim()) return
+      if (state.collapsed.has(path)) state.collapsed.delete(path)
+      else state.collapsed.add(path)
       render()
     })
     return li
@@ -194,9 +196,13 @@ export function createFileTree({ panel, toggle, files, countThreads, goTo, layOu
     else to?.focus()
   })
   toggle.addEventListener('click', () => setOpen(panel.classList.contains('hidden'), true))
-  filter.addEventListener('input', render)
+  const search = () => {
+    state.query = filter.value
+    render()
+  }
+  filter.addEventListener('input', search)
   filter.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { filter.value = ''; render() }
+    if (e.key === 'Escape') { filter.value = ''; search() }
   })
   // Wide, the tree shows unless hidden there before; narrow, it starts closed.
   const openOnWide = () => wideLayout.matches && localStorage.getItem('marginalia-tree') !== '0'
@@ -205,6 +211,13 @@ export function createFileTree({ panel, toggle, files, countThreads, goTo, layOu
 
   return {
     render,
+    /** Shows the files of a folder, filtered and closed as they were left there. */
+    show(folder) {
+      state = states.get(folder) ?? { query: '', collapsed: new Set() }
+      states.set(folder, state)
+      filter.value = state.query
+      render()
+    },
     /** Marks the file that is in view. */
     setActive(path) {
       if (path === activeFile) return

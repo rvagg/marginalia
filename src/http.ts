@@ -8,6 +8,7 @@ import { waitCommand } from './delivery.js'
 import { searchBases } from './refs.js'
 import { vendorFile } from './vendor.js'
 import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
+import type { LiveDiff } from './live-diff.js'
 import type { Review } from './review.js'
 import { isPutAway, type Thread } from './threads.js'
 
@@ -99,6 +100,12 @@ async function serveStatic(res: ServerResponse, filePath: string, policy = CONTE
   }
 }
 
+/** The diff a request names by its folder, or the first without one. */
+function diffOf(review: Review, url: URL): LiveDiff | undefined {
+  const dir = url.searchParams.get('dir')
+  return dir === null ? review.diffs.values().next().value : review.diffs.get(dir)
+}
+
 function handleHttpRequest(uiDir: string, review: Review) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', 'http://x')
@@ -133,17 +140,18 @@ function handleHttpRequest(uiDir: string, review: Review) {
       return
     }
 
-    if (url.pathname === '/api/diff') {
+    const diff = diffOf(review, url)
+    if (url.pathname === '/api/diff' && diff) {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ diff: review.diff.text, projectDir: review.diff.projectDir, base: review.diff.base ?? null }))
+      res.end(JSON.stringify({ diff: diff.text, projectDir: diff.projectDir, base: diff.base ?? null }))
       return
     }
 
     // The whole of a changed file, for the lines its diff leaves out.
-    if (url.pathname.startsWith('/api/blob/')) {
+    if (url.pathname.startsWith('/api/blob/') && diff) {
       review.noteActivity()
       try {
-        const text = await readNewVersion(review.diff.projectDir, review.diff.text, url.pathname.slice('/api/blob/'.length))
+        const text = await readNewVersion(diff.projectDir, diff.text, url.pathname.slice('/api/blob/'.length))
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ text }))
       } catch {
@@ -161,9 +169,9 @@ function handleHttpRequest(uiDir: string, review: Review) {
       return
     }
 
-    if (url.pathname === '/api/bases') {
+    if (url.pathname === '/api/bases' && diff) {
       try {
-        const found = await searchBases(review.diff.projectDir, url.searchParams.get('q')?.trim() ?? '')
+        const found = await searchBases(diff.projectDir, url.searchParams.get('q')?.trim() ?? '')
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify(found))
       } catch {
@@ -212,6 +220,18 @@ function cut(text: string, length: number): string {
 // A reviewer's comment, reply or general comment. Returns why it was refused, if it was.
 function submit(review: Review, publishComment: PublishCommentFn, msg: Record<string, unknown>): string | undefined {
   if (Buffer.byteLength(String(msg.text)) > MAX_COMMENT_BYTES) return `the comment is over ${MAX_COMMENT_BYTES / 1024} KB`
+  if (msg.type === 'thread_reply') {
+    const threadId = String(msg.thread_id)
+    const thread = review.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
+    if (!thread) return "this thread isn't in the current review"
+    publishComment(String(msg.text), { type: 'thread_reply', dir: thread.dir, thread_id: threadId })
+    sendThread(review, thread)
+    return
+  }
+
+  const dir = String(msg.dir)
+  const diff = review.diffs.get(dir)
+  if (!diff) return "this folder isn't in the current review"
   switch (msg.type) {
     case 'comment': {
       const end = Number(msg.line) === 0 ? undefined : linePoint(msg.side, msg.anchor)
@@ -220,12 +240,14 @@ function submit(review: Review, publishComment: PublishCommentFn, msg: Record<st
       const keptAt = msg.kept === true && Number.isSafeInteger(msg.kept_at) ? Number(msg.kept_at) : undefined
       const code = start && typeof msg.code === 'string' ? msg.code : end?.anchor.text
       const thread = review.threads.open({
+        dir,
         file: String(msg.file),
         ...(end && { side: end.side, anchor: end.anchor, ...(commit && { commit }), ...(keptAt && { keptAt }) }),
         ...(start && { start, code })
       }, { from: 'user', text: String(msg.text), at: Date.now() })
       const meta: Record<string, string> = {
         type: end ? 'inline' : 'file',
+        dir,
         file: String(msg.file),
         thread_id: thread.id
       }
@@ -235,7 +257,7 @@ function submit(review: Review, publishComment: PublishCommentFn, msg: Record<st
         meta.line = String(end.anchor.line)
         meta.side = end.side
         // Old-side lines number the file at this commit. A kept copy's stays the one it was compared with.
-        const base = commit ?? commitHash(msg.base) ?? (review.diff.base === undefined ? undefined : review.diff.from)
+        const base = commit ?? commitHash(msg.base) ?? (diff.base === undefined ? undefined : diff.from)
         if (base !== undefined) meta.base = base
         // Its line is numbered as in code a drawing kept, not as in the working tree.
         if (msg.kept === true) meta.kept = 'true'
@@ -249,20 +271,12 @@ function submit(review: Review, publishComment: PublishCommentFn, msg: Record<st
       sendThread(review, thread)
       break
     }
-    case 'thread_reply': {
-      const threadId = String(msg.thread_id)
-      const thread = review.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
-      if (!thread) return "this thread isn't in the current review"
-      publishComment(String(msg.text), { type: 'thread_reply', thread_id: threadId })
-      sendThread(review, thread)
-      break
-    }
     case 'general': {
       const drawing = review.drawings.get(String(msg.drawing))
       const thread = review.threads.open(
-        { file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) },
+        { dir, file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) },
         { from: 'user', text: String(msg.text), at: Date.now() })
-      publishComment(String(msg.text), { type: 'general', thread_id: thread.id, ...(drawing && { drawing: drawing.file }) })
+      publishComment(String(msg.text), { type: 'general', dir, thread_id: thread.id, ...(drawing && { drawing: drawing.file }) })
       sendThread(review, thread)
       break
     }
@@ -330,8 +344,9 @@ function handleWebSocketMessage(
     case 'set_base': {
       review.noteActivity()
       const base = typeof msg.base === 'string' && msg.base.trim() ? msg.base.trim() : undefined
-      review.diff.setBase(base).catch((err) => {
-        ws.send(JSON.stringify({ type: 'base_error', base: base ?? null, error: err instanceof Error ? err.message : String(err) }))
+      const dir = String(msg.dir)
+      review.diffs.get(dir)?.setBase(base).catch((err) => {
+        ws.send(JSON.stringify({ type: 'base_error', dir, base: base ?? null, error: err instanceof Error ? err.message : String(err) }))
       })
       break
     }
@@ -365,7 +380,7 @@ function handleWebSocketConnection(
   review.clients.add(ws)
   review.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', diff: review.diff.text, from: review.diff.from, projectDir: review.diff.projectDir, base: review.diff.base ?? null, agentName, reviewer: review.reviewer, threads: review.threads.list(), earlier: review.threads.earlier(), drawings: review.drawings.list(), pickup: review.pickup, poll: review.diff.poll, instance: review.instance, title: review.title, session: review.session }))
+  ws.send(JSON.stringify({ type: 'init', folders: [...review.diffs.values()].map(diff => diff.record()), agentName, reviewer: review.reviewer, threads: review.threads.list(), earlier: review.threads.earlier(), drawings: review.drawings.list(), pickup: review.pickup, instance: review.instance, title: review.title, session: review.session }))
   ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, review, mcp, publishComment, raw))
   const stopPinging = dropWhenSilent(ws, pingMs)
   ws.on('close', () => {

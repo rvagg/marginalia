@@ -12,9 +12,9 @@ const GONE_MS = 10000
  * @param {(msg: object) => void} options.onMessage
  * @param {() => void} options.onOpen
  * @param {() => void} options.onLost
- * @param {(text: string, alert?: boolean) => void} options.setStatus
+ * @param {(status: string, advice: string) => void} options.onTrouble given why there's no connection, in short and for a reader who has nothing else to look at
  */
-export function createConnection({ onMessage, onOpen, onLost, setStatus }) {
+export function createConnection({ onMessage, onOpen, onLost, onTrouble }) {
   let ws
   // Set once this socket's init names the review a submission would reach.
   let ready = false
@@ -23,6 +23,8 @@ export function createConnection({ onMessage, onOpen, onLost, setStatus }) {
   let lastHeard = 0
   // Why the server stopped the review, when it said so before closing.
   let stoppedWhy = null
+  // Whether the server wouldn't take this page's token.
+  let refused = false
 
   // A token for browsers on other machines arrives once as ?t=. localStorage
   // scopes it to this origin; the address bar drops it.
@@ -32,6 +34,8 @@ export function createConnection({ onMessage, onOpen, onLost, setStatus }) {
     params.delete('t')
     history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '') + location.hash)
   }
+  // WebSocket throws if given other characters, as from a mangled link.
+  if (!/^[\w-]+$/.test(localStorage.getItem(TOKEN_KEY))) localStorage.removeItem(TOKEN_KEY)
 
   function connect() {
     const token = localStorage.getItem(TOKEN_KEY)
@@ -44,9 +48,9 @@ export function createConnection({ onMessage, onOpen, onLost, setStatus }) {
     ws.onopen = () => {
       disconnectedAt = null
       stoppedWhy = null
+      refused = false
       document.body.classList.remove('mg-offline')
       onOpen()
-      setStatus('watching')
     }
     ws.onclose = disconnected
     ws.onmessage = (e) => {
@@ -61,16 +65,27 @@ export function createConnection({ onMessage, onOpen, onLost, setStatus }) {
     disconnectedAt ??= Date.now()
     document.body.classList.add('mg-offline')
     onLost()
-    const gone = Date.now() - disconnectedAt >= GONE_MS
-    setStatus(stoppedWhy ? `stopped ${stoppedWhy}: ask the agent to start it again`
-      : gone ? 'disconnected: ask the agent for a new URL' : 'disconnected, retrying', true)
+    explain()
     // A refused handshake looks like any other close; ask the server which it was.
     fetchApi('/api/access').then((res) => {
-      if (res.status !== 403) return
+      refused = res.status === 403
+      if (!refused) return
       localStorage.removeItem(TOKEN_KEY)
-      setStatus('not authorised: open the URL the agent gives you', true)
-    }, () => {})
+      explain()
+    }, () => { refused = false })
     setTimeout(connect, 2000)
+  }
+
+  function explain() {
+    if (refused) {
+      onTrouble('not authorised: open the URL the agent gives you', 'This link is out of date, or is missing its token. Ask the agent for the URL: it can change each time the review starts.')
+    } else if (stoppedWhy) {
+      onTrouble(`stopped ${stoppedWhy}: ask the agent to start it again`, `The review stopped ${stoppedWhy}. Ask the agent to start it again.`)
+    } else if (Date.now() - disconnectedAt < GONE_MS) {
+      onTrouble('disconnected, retrying', "Can't reach marginalia. Trying again...")
+    } else {
+      onTrouble('disconnected: ask the agent for a new URL', `Still can't reach marginalia at ${location.host}. Check your network, or ask the agent for a new URL. This page keeps trying.`)
+    }
   }
 
   // A socket that went quiet, as after the computer sleeps, may never close by itself.

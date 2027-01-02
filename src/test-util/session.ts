@@ -70,7 +70,7 @@ export class Agent extends Inbox {
 
 /** A review page, as its server sees it. */
 export class Page extends Inbox {
-  /** What the server sent it on connecting. */
+  /** What the server sent it on connecting, with what the review's first folder has in it. */
   init: Message = { type: 'init' }
   readonly closed: Promise<unknown>
   #socket: WebSocket
@@ -82,8 +82,9 @@ export class Page extends Inbox {
     this.closed = once(this.#socket, 'close')
   }
 
+  /** Send a message, about the first folder unless it says. */
   send(message: Message): void {
-    this.#socket.send(JSON.stringify(message))
+    this.#socket.send(JSON.stringify({ dir: this.init.dir, ...message }))
   }
 
   /** Send a comment or reply, and return the server's answer to it. */
@@ -168,7 +169,8 @@ export async function openSession(t: TestContext, { client = 'claude-code', meta
     /** Open the review in another tab. */
     async openPage(): Promise<Page> {
       const page = new Page(address)
-      page.init = await page.next('init')
+      const init = await page.next('init')
+      page.init = { ...init.folders[0], ...init }
       return page
     },
     /** Request something of the review's as its page does. */

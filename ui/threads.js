@@ -11,15 +11,15 @@ import { createThreadCards, replyLabel } from './thread-card.js'
  * @param {object} options
  * @param {ReturnType<typeof import('./outbox.js').createOutbox>} options.outbox
  * @param {(msg: object) => void} options.send
- * @param {ReturnType<typeof import('./diff-view.js').createDiffView>} options.diff
- * @param {ReturnType<typeof import('./drawings.js').createDrawings>} options.drawings
+ * @param {ReturnType<typeof import('./views.js').createViews>} options.views
+ * @param {ReturnType<typeof import('./worktrees.js').createWorktrees>} options.worktrees
  * @param {ReturnType<typeof import('./tab-comments.js').createTabComments>} options.tabComments
  * @param {ReturnType<typeof import('./earlier.js').createEarlier>} options.earlier
  * @param {() => void} options.onChange called after any change to the threads, for what lists or counts them
  * @param {(id: string) => void} options.showInPanel
  * @param {() => void} options.onGoTo called once a thread was gone to, in the diff or a tab
  */
-export function createThreads({ outbox, send, diff, drawings, tabComments, earlier, onChange, showInPanel, onGoTo }) {
+export function createThreads({ outbox, send, views, worktrees, tabComments, earlier, onChange, showInPanel, onGoTo }) {
   const threads = new Map()
   const names = { agent: 'agent', reviewer: 'you' }
   // Threads with a comment the agent has had a while and shows no sign of having.
@@ -32,6 +32,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
     isMinimized: () => minimized,
     isUnseen: ({ id }) => unseen.has(id),
     isPutAway,
+    folderOf: ({ dir }) => worktrees.nameOf(dir),
     actions: {
       redraw,
       resolve: ({ id, resolved }) => send({ type: 'resolve', thread_id: id, resolved: !resolved }),
@@ -50,6 +51,8 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
   })
 
   const all = () => [...threads.values()]
+  const threadsIn = (dir) => all().filter((thread) => thread.dir === dir)
+  const diffOf = ({ dir }) => worktrees.get(dir).diff
 
   function isPutAway({ id }) {
     return earlier.has(id)
@@ -58,6 +61,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
   function newThread(record) {
     return {
       id: record.id,
+      dir: record.dir,
       file: record.file,
       drawing: record.drawing,
       messages: record.messages,
@@ -109,17 +113,26 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
     threads.set(record.id, thread)
     if (!quiet) earlier.takeBack(thread.id)
     // One the agent starts on code waits to be found, and leaves what the reviewer is reading in place.
-    const waits = !local && !returned && !quiet && Boolean(thread.file) && record.messages[0].from === 'assistant'
-    const view = waits ? diff.captureView() : null
-    if (local) renderThread(thread)
-    else if (!quiet && diff.isHidden(thread)) diff.redraw()
-    else placeThread(thread)
-    if (view) diff.restoreView(view)
-    if (waits && diff.has(thread.file) && !tabComments.isShowing(thread)) drawings.markDiff()
+    const waits = !local && !returned && !quiet && isFromAgent(record)
+    const diff = diffOf(thread)
+    const show = () => {
+      if (local) renderThread(thread)
+      else if (!quiet && diff.isHidden(thread)) diff.redraw()
+      else placeThread(thread)
+    }
+    if (waits) worktrees.holdPlaces(show)
+    else show()
+    if (waits) markTab(thread)
     if (quiet) return
     onChange()
     earlier.render()
-    if (agentReplied || (!local && !waits && (!thread.file || drawings.shown())) || (grew && thread.drawing)) reveal(thread)
+    if (agentReplied || (!local && !waits && (!thread.file || views.shown() !== thread.dir)) || (grew && thread.drawing)) reveal(thread)
+  }
+
+  const isFromAgent = ({ file, messages }) => Boolean(file) && messages[0].from === 'assistant'
+
+  function markTab(thread) {
+    if (diffOf(thread).has(thread.file) && !tabComments.isShowing(thread)) views.mark(thread.dir)
   }
 
   function dropThread({ id, el, tabEl, bubble }) {
@@ -142,6 +155,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       return
     }
     // A line of another version of the file has no place in the diff.
+    const diff = diffOf(thread)
     const top = isFixed(thread.target) ? null : diff.topRow(thread.file)
     if (!top) {
       thread.where = 'gone'
@@ -193,8 +207,8 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
   }
 
   // The rows a placed range thread covers, for showing its range on hover.
-  function rangeRows({ file, target }) {
-    return target?.start ? diff.locateRange(file, target) ?? [] : []
+  function rangeRows(thread) {
+    return thread.target?.start ? diffOf(thread).locateRange(thread.file, thread.target) ?? [] : []
   }
 
   function renderThread(thread) {
@@ -216,29 +230,28 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
   function toggleThread(thread) {
     thread.shown = !thread.shown
     placeThread(thread)
-    drawings.tellComments()
+    onChange()
   }
 
   // --- Going to a thread ---
 
   // Bring a thread into view when the agent answers, wherever it lives.
   function reveal(thread) {
-    if (thread.where === 'drawing' && thread.drawing.id === drawings.shown()?.id) {
+    if (thread.where === 'drawing' && thread.drawing.id === views.shown()) {
       thread.el.scrollIntoView({ block: 'end' })
       return
     }
     const inTab = tabComments.isShowing(thread)
     if ((thread.where === 'line' || inTab) && minimized && !thread.shown) toggleThread(thread)
     if (inTab) return
-    // A drawing on show covers the diff.
-    if ((thread.where === 'line' || thread.where === 'file') && !drawings.shown()) return
+    if ((thread.where === 'line' || thread.where === 'file') && views.shown() === thread.dir) return
     showInPanel(thread.id)
   }
 
   // Goes to a thread in the diff, or for a file outside it, to a drawing that shows the line.
   function goTo(thread) {
     if (thread.where === 'drawing') {
-      drawings.open(thread.drawing.id)
+      tabComments.goTo(thread)
       thread.collapsed = false
       renderThread(thread)
       reveal(thread)
@@ -249,7 +262,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       thread.collapsed = false
       if (minimized && !thread.shown) toggleThread(thread)
       renderThread(thread)
-      tabComments.showLine(thread)
+      tabComments.goTo(thread)
       onGoTo()
     }
     if (thread.where !== 'line' && thread.where !== 'file') return
@@ -257,8 +270,8 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       thread.shown = true
       placeThread(thread)
     }
-    drawings.show(null)
-    diff.openFile(thread.file)
+    views.show(thread.dir)
+    diffOf(thread).openFile(thread.file)
     thread.collapsed = false
     renderThread(thread)
     thread.el?.scrollIntoView({ block: 'center', behavior: 'instant' })
@@ -282,22 +295,26 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
     showInPanel(thread.id)
   }
 
-  function placeAll() {
-    for (const thread of all()) placeThread(thread)
+  function place(these) {
+    for (const thread of these) placeThread(thread)
     onChange()
   }
 
   return {
     all,
+    /** Those on a folder of the review. */
+    in: threadsIn,
     has: (id) => threads.has(id),
     /** Takes the server's record of a thread that is new, or has changed. */
     apply: (record) => applyThread(record),
 
     /**
      * Takes the server's full set, as on a page load, a reconnect or a commit. A
-     * thread being replied to stays until the reply is sent or cancelled.
+     * thread being replied to stays until the reply is sent or cancelled. `mark`
+     * says to mark the tabs of those the agent started while the page was away.
      */
-    load(records, commits) {
+    load(records, commits, { mark = false } = {}) {
+      const started = mark ? records.filter((record) => isFromAgent(record) && !threads.has(record.id) && !earlier.has(record.id)) : []
       earlier.set(commits)
       const ids = new Set(records.map(r => r.id))
       for (const thread of all()) {
@@ -306,6 +323,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
         else dropThread(thread)
       }
       for (const record of records) applyThread(record, { quiet: true })
+      for (const { id } of started) markTab(threads.get(id))
       onChange()
       earlier.render()
     },
@@ -316,7 +334,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       const message = { from: 'assistant', name: names.agent, text, ephemeral, after: thread?.count ?? 0, at: Date.now() }
       if (!thread) {
         // A thread the server has no record of, such as one from before a restart.
-        applyThread({ id: threadId, file: null, resolved: false, messages: [message] })
+        applyThread({ id: threadId, dir: worktrees.current().dir, file: null, resolved: false, messages: [message] })
         return
       }
       thread.messages = [...thread.messages.filter(m => !m.ephemeral), message]
@@ -345,14 +363,12 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       unseen = new Set(ids)
       const changed = all().filter(({ id }) => before.has(id) !== unseen.has(id))
       if (changed.length === 0) return
-      const view = diff.captureView()
-      for (const thread of changed) renderThread(thread)
+      worktrees.holdPlaces(() => { for (const thread of changed) renderThread(thread) })
       onChange()
-      diff.restoreView(view)
     },
 
-    /** Puts every thread in the diff just drawn. */
-    placeAll,
+    /** Puts a folder's threads in its diff, just drawn. */
+    placeIn: (dir) => place(threadsIn(dir)),
 
     isMinimized: () => minimized,
     setMinimized(is) {
@@ -360,7 +376,7 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       if (minimized) localStorage.setItem('marginalia-minimize', '1')
       else localStorage.removeItem('marginalia-minimize')
       for (const thread of all()) thread.shown = false
-      placeAll()
+      place(all())
     },
     toggle(id) { if (threads.has(id)) toggleThread(threads.get(id)) },
 
@@ -369,12 +385,12 @@ export function createThreads({ outbox, send, diff, drawings, tabComments, earli
       for (const thread of all()) if (thread.reply) renderThread(thread)
     },
 
-    /** Files' paths -> how many unresolved threads each has. */
-    countByFile() {
+    /** The paths of a folder's files -> how many unresolved threads each has. */
+    countByFile(dir) {
       const counts = new Map()
-      for (const { file, resolved } of all()) {
+      for (const { file, resolved } of threadsIn(dir)) {
         if (!file || resolved) continue
-        const path = diff.shownPath(file)
+        const path = worktrees.get(dir).diff.shownPath(file)
         counts.set(path, (counts.get(path) ?? 0) + 1)
       }
       return counts

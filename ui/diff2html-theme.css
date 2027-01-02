@@ -12,7 +12,8 @@
   border: 1px solid var(--mg-border) !important;
   border-radius: 6px !important;
   margin: 16px 16px 0 16px !important;
-  overflow: visible !important;
+  /* Rounds the header's corners only while they are the card's, so that code doesn't show past them once the header sticks. */
+  overflow: clip !important;
 }
 
 .d2h-file-header {
@@ -20,7 +21,7 @@
   border-bottom: 1px solid var(--mg-border) !important;
   padding: 6px 8px !important;
   height: auto !important;
-  border-radius: 6px 6px 0 0 !important;
+  border-radius: 0 !important;
   position: sticky !important;
   top: 0 !important;
   z-index: 2 !important;
@@ -138,7 +139,7 @@ td.d2h-info:not(.d2h-code-linenumber) { vertical-align: middle !important; line-
 /* --- Viewed / collapsed --- */
 
 .d2h-file-wrapper.mg-collapsed .d2h-file-diff { display: none !important; }
-.d2h-file-wrapper.mg-collapsed .d2h-file-header { border-bottom: none !important; border-radius: 6px !important; }
+.d2h-file-wrapper.mg-collapsed .d2h-file-header { border-bottom: none !important; }
 
 /* --- Gutter affordance --- */
 

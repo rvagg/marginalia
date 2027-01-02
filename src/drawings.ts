@@ -4,7 +4,9 @@ import { followCode, type DrawingCode } from './code.js'
 export interface Drawing {
   id: string
   title: string
-  /** Where the agent keeps it. Drawing the same file again updates the drawing. */
+  /** The folder its code is from. */
+  dir: string
+  /** Where the agent keeps it. Drawing the same file again for the same folder updates the drawing. */
   file: string
   html: string
   code: DrawingCode
@@ -33,22 +35,22 @@ export class DrawingBoard {
   #lastVersion = 0
   #waits = new Map<number, (report: DrawingReport) => void>()
 
-  show(file: string, title: string, html: string, code: DrawingCode = { excerpts: {}, sources: {} }): Drawing {
-    const shown = this.of(file)
-    const drawing = { id: shown?.id ?? `d_${++this.#lastId}`, title, file, html, code, version: ++this.#lastVersion, closed: false }
+  show(dir: string, file: string, title: string, html: string, code: DrawingCode = { excerpts: {}, sources: {} }): Drawing {
+    const shown = this.of(dir, file)
+    const drawing = { id: shown?.id ?? `d_${++this.#lastId}`, title, dir, file, html, code, version: ++this.#lastVersion, closed: false }
     this.#drawings.set(drawing.id, drawing)
     this.#drawnCode.set(drawing.id, code)
     return drawing
   }
 
-  /** Read the code that has changed in the working tree since it was last read, in every drawing or only some. */
-  async follow(projectDir: string, ids = [...this.#drawings.keys()]): Promise<CodeChanges> {
+  /** Read the code that has changed in a folder since it was last read, in every drawing of it or only some. */
+  async follow(dir: string, ids = this.list().filter(drawing => drawing.dir === dir).map(({ id }) => id)): Promise<CodeChanges> {
     const changes: CodeChanges = {}
     for (const id of ids) {
       const [drawing, drawn] = [this.#drawings.get(id), this.#drawnCode.get(id)]
       if (!drawing || !drawn) continue
       const { version } = drawing
-      const code = await followCode(projectDir, drawn)
+      const code = await followCode(dir, drawn)
       if (!isDeepStrictEqual(code, drawing.code)) changes[id] = { version, code }
     }
     return changes
@@ -79,9 +81,9 @@ export class DrawingBoard {
     this.#waits.get(version)?.(report)
   }
 
-  /** The drawing the agent keeps in a file. */
-  of(file: string): Drawing | undefined {
-    return this.list().find(drawing => drawing.file === file)
+  /** The drawing the agent keeps in a file, of a folder's code. */
+  of(dir: string, file: string): Drawing | undefined {
+    return this.list().find(drawing => drawing.dir === dir && drawing.file === file)
   }
 
   get(id: string): Drawing | undefined {

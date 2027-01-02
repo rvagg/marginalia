@@ -10,18 +10,22 @@ import {
   type CallToolResult
 } from '@modelcontextprotocol/sdk/types.js'
 import { readFile } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import { anchorLines, keepChanges, readCode, type DrawingCode, type LinePoint, type ThreadPlace } from './code.js'
 import { CODEX_CLIENT, CodexWaker } from './codex.js'
+import { CommandTimeout } from './commands.js'
 import { COMMENTS_RESOURCE_URI, escapeXmlAttribute, escapeXmlText } from './comments.js'
 import { describeDelivery } from './delivery.js'
+import { repositoryRoot } from './diff.js'
 import type { DrawingReport } from './drawings.js'
 import { getAgentDisplayName } from './http.js'
+import type { LiveDiff } from './live-diff.js'
 import type { Review } from './review.js'
-import type { Session } from './session.js'
+import { fromSession, type Session } from './session.js'
 import type { Thread, ThreadMessage } from './threads.js'
 
+const DIR = { type: 'string', description: 'The folder it is about, when several are open' }
 const DRAWING_GUIDE = new URL('../ui/drawing-guide.md', import.meta.url)
 const MAX_DRAWING_BYTES = 512 * 1024
 // Long enough for a tab in the background, whose timers run slowly.
@@ -40,6 +44,7 @@ interface McpOptions {
   getUrl: () => string
   /** The address for commands on this machine, if one works without a token. */
   getLocalUrl: () => string | undefined
+  /** Returns what to tell the agent. */
   startServer: (opts?: { dir?: string; base?: string; port?: number; host?: string }, signal?: AbortSignal) => Promise<string>
   /** Returns whether there was a review to stop. */
   stopServer: (signal?: AbortSignal) => Promise<boolean>
@@ -80,13 +85,16 @@ const ReplyArgs = z.object({
 
 const Side = z.enum(['left', 'right'])
 
+const Dir = z.string().min(1).optional()
+
 const CommentArgs = z.object({
   file: z.string().min(1),
   line: z.number().int().positive(),
   side: Side.optional(),
   start_line: z.number().int().positive().optional(),
   start_side: Side.optional(),
-  text: z.string().trim().min(1)
+  text: z.string().trim().min(1),
+  dir: Dir
 }).strict()
 
 const ShowContextArgs = z.object({
@@ -95,13 +103,15 @@ const ShowContextArgs = z.object({
   endLine: z.number().int().positive().optional(),
   ref: z.string().trim().min(1).optional(),
   label: z.string().optional(),
-  thread_id: z.string().optional()
+  thread_id: z.string().optional(),
+  dir: Dir
 }).strict()
 
 const DrawArgs = z.object({
   file: z.string().min(1),
   title: z.string().trim().min(1).max(60),
-  thread_id: z.string().optional()
+  thread_id: z.string().optional(),
+  dir: Dir
 }).strict()
 
 function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T } | { ok: false; error: string } {
@@ -114,7 +124,10 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): { ok: true; data: T 
 // Always in the agent's context. Clients cut long instructions: Claude Code at
 // 4,096 characters, or 2,048 in older versions, and Codex asks that the first
 // 512 stand alone. What matters most therefore comes first.
-const INSTRUCTIONS = `Marginalia is a review page the user has open in a browser beside this session: a live diff they comment on, and tabs where you can show them code, tables and diagrams. When asked for marginalia, call start with a title, a few words naming this session's work, and only those other options the user named. Give the user the URLs it returns, exactly as written.
+const INSTRUCTIONS = `Marginalia is a review page the user has open in a browser beside this session: a live diff they comment on, and tabs where you can show them code, tables and diagrams. When asked for marginalia, call start with a title, a few words naming this session's work, and only those other options the user named, apart from dir below. Give the user the URLs it returns, exactly as written.
+
+WHICH FOLDER
+The user reviews your changes there, so the folder you make them in has to be open. start opens the folder this session started in, unless you give a dir. So if your changes are in another worktree, give that as dir. If a review is already running when you begin work in one, call start with it then, without being asked: it gets a tab of its own. Don't start a review for this if none is running.
 
 ANSWERING COMMENTS
 A comment arrives as a <channel source="marginalia"> message. Write your answer with the reply tool, using its thread_id and message_id, and don't repeat it in the terminal. If it takes any work, first send an ephemeral reply saying what you're doing, then do the work, then send a final reply saying what you found or changed. The diff follows your edits by itself.
@@ -132,6 +145,7 @@ Call drawing_guide once, before your first drawing. When answering a comment, pa
 
 WHERE A COMMENT POINTS
 An inline comment has file, line, side and code, the text of that line. For a range, start_line and start_side give the first line, line and side the last, and code holds them all. side="right" is the new version, numbered as in the working tree. side="left" is an old version, either a deleted line or code you showed at a ref: read it with git show <commit>:<file>, where the commit is base, or HEAD without one.
+dir is the folder it's about, or that was on show for a general comment. You get it when several are open, and then give it to comment, show_context and draw.
 drawing means the comment was made on a tab, and names the file you drew or showed there. If the comment also has a line, it's about that code, not the drawing. With kept="true" it's about a copy, either code you kept with the ref "now" or code that has since been deleted, and side="right" is numbered as in that copy, not the working tree. Look for code in the file to find its place, or if an edit removed it, for the lines that were around it.
 
 RECEIVING COMMENTS
@@ -249,11 +263,11 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
     tools: [
       {
         name: 'start',
-        description: 'Start the marginalia review server. Give a title; set dir, base, port and host only when the user asked for them.',
+        description: 'Start the marginalia review server, or add another folder to the review that is running, as a tab. Give a title. Set dir for a folder the user named, or a worktree you are changing files in. Set base, port and host only when the user asked for them.',
         inputSchema: {
           type: 'object' as const,
           properties: {
-            dir: { type: 'string', description: 'Directory to watch for changes. Defaults to the current working directory.' },
+            dir: { type: 'string', description: 'Directory to watch for changes, such as another worktree. Defaults to the folder this session started in. One that is already open is left as it is.' },
             base: { type: 'string', description: 'Branch, tag or commit to review against, as in "against main". The diff starts at its merge-base with HEAD, like a pull request. Defaults to HEAD (or MARGINALIA_BASE env var).' },
             port: { type: 'number', description: 'Port number. Defaults to a random available port (or MARGINALIA_PORT env var).' },
             host: { type: 'string', description: 'Listen address. Defaults to 127.0.0.1 (or MARGINALIA_HOST env var).' },
@@ -275,7 +289,7 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
       },
       {
         name: 'stop',
-        description: 'Stop the marginalia review server.',
+        description: 'Stop the marginalia review server. This closes every folder and clears all threads and drawings.',
         inputSchema: {
           type: 'object' as const,
           properties: {}
@@ -308,7 +322,8 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
             side: { type: 'string', enum: ['left', 'right'], description: '"left" for a line the diff deletes, which is where to say that it was needed. Defaults to "right", for any other.' },
             start_line: { type: 'number', description: 'The first line of a range' },
             start_side: { type: 'string', enum: ['left', 'right'], description: 'The side start_line is on. Defaults to that of line.' },
-            text: { type: 'string', description: 'Your comment (supports markdown)' }
+            text: { type: 'string', description: 'Your comment (supports markdown)' },
+            dir: DIR
           },
           required: ['file', 'line', 'text']
         }
@@ -334,7 +349,8 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
             endLine: { type: 'number', description: 'Last line to show (1-based)' },
             ref: { type: 'string', description: 'Omit it for the current code, which follows edits. A commit, tag or branch shows the file as it is there; line numbers are then that version\'s. A branch means its latest commit when you call this, so for the code before this branch use the commit from git merge-base. "now" keeps a copy of the code as it is at this moment, uncommitted changes included, to compare with after you edit it.' },
             label: { type: 'string', description: 'A sentence on what to look at, shown above the code' },
-            thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the code.' }
+            thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the code.' },
+            dir: DIR
           },
           required: ['file']
         }
@@ -357,7 +373,8 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
           properties: {
             file: { type: 'string', description: 'Path of the HTML file. Keep it outside the project, or it becomes part of the diff.' },
             title: { type: 'string', maxLength: 60, description: 'A few words naming the drawing, for its tab' },
-            thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the drawing. A new drawing opens in front of the user, unless the comment is on a file or a tab: then the new tab waits, so that it does not cover the thread.' }
+            thread_id: { type: 'string', description: 'The thread_id of the comment this answers, if there is one. The thread links to the drawing. A new drawing opens in front of the user, unless the comment is on a file or a tab: then the new tab waits, so that it does not cover the thread.' },
+            dir: DIR
           },
           required: ['file', 'title']
         }
@@ -384,10 +401,36 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
     return isRunning() ? 'error: marginalia was started again during this call, so it did nothing. Call it again if it still applies.' : notRunning()
   }
 
+  /**
+   * The diff a call is about: that of the folder it names, or of the one its
+   * file is in, or else of the one that all the `hints` give. With a single
+   * folder open there's no need to say. Rejects with the reason, for the agent.
+   */
+  async function findDiff({ dir, file = '', hints = [] }: { dir?: string, file?: string, hints?: Array<string | undefined> }): Promise<LiveDiff> {
+    // A copy, as the review can stop during a lookup and start again on the same folder.
+    const diffs = new Map(review.diffs)
+    const rootOf = (path: string) => repositoryRoot(path).catch((err: Error) => {
+      if (err instanceof CommandTimeout) throw err
+      return path
+    })
+    if (dir !== undefined) {
+      const root = await rootOf(fromSession(session, dir))
+      const diff = diffs.get(root)
+      if (diff) return diff
+      throw new Error(`${root} isn't open, only ${review.folders}. To add it, call start with it as dir`)
+    }
+    const [first, ...others] = diffs.values()
+    if (first && !others.length) return first
+    const hinted = new Set(hints.filter(hint => hint !== undefined))
+    const [hint = ''] = hinted.size === 1 ? hinted : []
+    const diff = (isAbsolute(file) ? diffs.get(await rootOf(dirname(file))) : undefined) ?? diffs.get(hint)
+    if (diff) return diff
+    throw new Error(`several folders are open, so say which one with dir: ${review.folders}`)
+  }
+
   /** Shows a drawing, its HTML read from `file` unless given, and says how it came out. */
-  async function present({ file, title, html, kept, thread_id }: { file: string, title: string, html?: string, kept?: DrawingCode['sources'], thread_id?: string }): Promise<string> {
-    if (!isRunning()) return notRunning()
-    const { diff } = review
+  async function present({ diff, file, title, html, kept, thread_id }: { diff: LiveDiff, file: string, title: string, html?: string, kept?: DrawingCode['sources'], thread_id?: string }): Promise<string> {
+    if (diff.closed) return describeClosed()
     const thread = thread_id === undefined ? undefined : threads.get(thread_id)
     if (thread_id !== undefined && !thread) return `error: this review has no thread ${thread_id}`
     try {
@@ -403,7 +446,7 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
       return `error: ${err instanceof Error ? err.message : err}`
     }
     if (diff.closed) return describeClosed()
-    const drawing = drawings.show(file, title, html, code)
+    const drawing = drawings.show(diff.projectDir, file, title, html, code)
     if (Object.keys(code.excerpts).length) {
       // The page takes the changes in the code from its diff, which may not have an edit made just now.
       keepChanges(code, await diff.refresh())
@@ -430,7 +473,7 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
     if (isRunning()) signalComments()
     // Told here, the agent isn't woken for it. The result of a cancelled call isn't sent.
     const left = isRunning() && !signal.aborted ? threads.takeLeft() : []
-    if (left.length) result.content.push({ type: 'text', text: describeLeft(left) })
+    if (left.length) result.content.push({ type: 'text', text: describeLeft(left, review.diffs.size > 1) })
     return result
   })
 
@@ -441,8 +484,7 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
         const parsed = parseArgs(StartArgs, req.params.arguments ?? {})
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
         try {
-          const url = await startServer(parsed.data, signal)
-          return { content: [{ type: 'text', text: await withDelivery(`marginalia started at ${url}`) }] }
+          return { content: [{ type: 'text', text: await withDelivery(await startServer(parsed.data, signal)) }] }
         } catch (err) {
           return { content: [{ type: 'text', text: `failed to start: ${err instanceof Error ? err.message : err}` }] }
         }
@@ -480,45 +522,57 @@ export function createMcpServer({ session, review, version, getUrl, getLocalUrl,
         }
         const parsed = parseArgs(CommentArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        const { text, ...lines } = parsed.data
-        const live = review.diff
+        const { text, dir, ...lines } = parsed.data
+        let live: LiveDiff | undefined
         try {
+          live = await findDiff({ dir, file: lines.file })
           // The page looks for the lines in its diff, which may not have an edit made just now.
           const { diff } = await live.refresh()
           const { inDiff, ...place } = await anchorLines(live.projectDir, diff, lines)
           if (live.closed) return { content: [{ type: 'text', text: describeClosed() }] }
-          const thread = threads.open(place, agentMessage(text))
+          const thread = threads.open({ dir: live.projectDir, ...place }, agentMessage(text))
           review.broadcast({ type: 'thread', thread })
           return { content: [{ type: 'text', text: describeThread(thread.id, place, inDiff) }] }
         } catch (err) {
           // A diff that has closed is empty, so a line it deletes isn't found.
-          return { content: [{ type: 'text', text: live.closed ? describeClosed() : `error: ${err instanceof Error ? err.message : err}` }] }
+          return { content: [{ type: 'text', text: live?.closed ? describeClosed() : `error: ${err instanceof Error ? err.message : err}` }] }
         }
       }
       case 'get_url': {
         if (!isRunning()) {
           return { content: [{ type: 'text', text: notRunning() }] }
         }
-        return { content: [{ type: 'text', text: await withDelivery(`${getUrl()}\n\n${review.diff.describe()}`) }] }
+        return { content: [{ type: 'text', text: await withDelivery(`${getUrl()}\n\n${[...review.diffs.values()].map(diff => diff.describe()).join('\n')}`) }] }
       }
       case 'show_context': {
         const parsed = parseArgs(ShowContextArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        const { file, startLine, endLine, ref, label = '', thread_id } = parsed.data
+        if (!isRunning()) return { content: [{ type: 'text', text: notRunning() }] }
+        const { file, startLine, endLine, ref, label = '', thread_id, dir } = parsed.data
         const part = (startLine ?? endLine) ? `:${startLine ?? 1}-${endLine ?? ''}` : ''
         const at = ref === undefined ? '' : ref === 'now' ? ' (snapshot)' : `@${ref}`
         const html = `<div data-code="${escapeXmlAttribute(file + part)}"${ref ? ` data-ref="${escapeXmlAttribute(ref)}"` : ''}>${escapeXmlText(label)}</div>`
         // Each part and version has its own tab, so that a thread's link stays with the lines it was about.
-        return { content: [{ type: 'text', text: await present({ file: resolve(review.diff.projectDir, file) + part + at, title: basename(file) + part + at, html, thread_id }) }] }
+        const text = await findDiff({ dir, file, hints: [threads.get(thread_id ?? '')?.dir] })
+          .then(diff => present({ diff, file: resolve(diff.projectDir, file) + part + at, title: basename(file) + part + at, html, thread_id }))
+          .catch((err: Error) => `error: ${err.message}`)
+        return { content: [{ type: 'text', text }] }
       }
       case 'drawing_guide':
         return { content: [{ type: 'text', text: await readFile(DRAWING_GUIDE, 'utf-8') }] }
       case 'draw': {
         const parsed = parseArgs(DrawArgs, req.params.arguments)
         if (!parsed.ok) return { content: [{ type: 'text', text: `error: ${parsed.error}` }] }
-        const file = resolve(review.diff.projectDir, parsed.data.file)
-        // Correcting a note beside code that was kept must not replace that code with today's.
-        return { content: [{ type: 'text', text: await present({ ...parsed.data, file, kept: drawings.of(file)?.code.sources }) }] }
+        if (!isRunning()) return { content: [{ type: 'text', text: notRunning() }] }
+        const { dir, thread_id } = parsed.data
+        // A relative path names a drawing only if it's the same file from every folder.
+        const drawn = drawings.list().filter(({ file }) => [...review.diffs.keys()].every(dir => resolve(dir, parsed.data.file) === file))
+        const text = await findDiff({ dir, hints: [...drawn.map(({ dir }) => dir), threads.get(thread_id ?? '')?.dir] }).then(diff => {
+          const file = resolve(diff.projectDir, parsed.data.file)
+          // Correcting a note beside code that was kept must not replace that code with today's.
+          return present({ ...parsed.data, diff, file, kept: drawings.of(diff.projectDir, file)?.code.sources })
+        }).catch((err: Error) => `error: ${err.message}`)
+        return { content: [{ type: 'text', text }] }
       }
       case 'poll_comments': {
         // A client polling a stopped review learns why once it has drained what's left.
@@ -570,12 +624,12 @@ function describeThread(id: string, { file, start, code, ...end }: ThreadPlace, 
     (inDiff ? '' : "\n\nThe file isn't in the diff, so the thread is only in the Comments panel. If the user needs to see the code around it, open that with show_context and the thread shows there too.")
 }
 
-/** Tells the agent which threads a commit put away unresolved. */
-function describeLeft(threads: Thread[]): string {
+/** Tells the agent which threads a commit put away unresolved, and in which folder if there are `several`. */
+function describeLeft(threads: Thread[], several: boolean): string {
   const byLastMessage = threads.toSorted((a, b) => a.messages.at(-1)!.at - b.messages.at(-1)!.at)
-  const lines = byLastMessage.slice(-MAX_LEFT).map(({ id, file, messages }) => {
+  const lines = byLastMessage.slice(-MAX_LEFT).map(({ id, dir, file, messages }) => {
     const { text, drawing } = messages.at(-1)!
-    return `- ${id}${file === null ? '' : ` on ${quote(file)}`}, ${messages.some(({ from }) => from === 'user') ? 'where you answered' : 'which you started'}: "${quote(drawing ? `(the tab "${drawing.title}")` : text)}"`
+    return `- ${id}${file === null ? '' : ` on ${quote(file)}`}${several ? ` in ${quote(dir)}` : ''}, ${messages.some(({ from }) => from === 'user') ? 'where you answered' : 'which you started'}: "${quote(drawing ? `(the tab "${drawing.title}")` : text)}"`
   })
   const more = threads.length - lines.length
   return `A commit has put away these threads, which the user hadn't resolved. You had the last word in each:\n${lines.join('\n')}${more ? `\n- and ${more} before these` : ''}\n\nThis is for your information, and isn't in itself a reason to act. But if it mattered that the user saw one, because it asks them something or raises a problem that the commit still has, remind them in a sentence as part of your next answer.`

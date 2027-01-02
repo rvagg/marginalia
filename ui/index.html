@@ -18,13 +18,9 @@
 <header id="header">
   <button id="tree-toggle" class="mg-icon-btn" title="Show file tree" aria-pressed="false"></button>
   <span class="brand">marginalia</span>
-  <span class="sep">&middot;</span>
+  <span id="session-sep" class="sep hidden">&middot;</span>
   <span id="session-title" class="hidden"></span>
   <span id="session-id" class="hidden"></span>
-  <span id="session-sep" class="sep hidden">&middot;</span>
-  <span id="project-dir"></span>
-  <button id="base" type="button" popovertarget="base-picker">vs <span class="mg-base-name">HEAD</span> <span class="mg-base-from"></span> &#x25BE;</button>
-  <span class="sep">&middot;</span>
   <span id="status">connecting...</span>
   <span id="ask-notice" class="hidden" title="Comments don't reach this agent by themselves. When you've left some, ask it to check marginalia.">Ask the agent to check your comments</span>
   <button id="unsent" class="small secondary hidden" title="Copy what the server didn't receive, to paste into a new review"></button>
@@ -71,15 +67,17 @@
       <nav id="view-tabs" class="hidden" aria-label="Views"></nav>
       <button type="button" id="tab-comment" class="mg-btn hidden">Comment</button>
     </div>
-    <main id="diff-container">
-      <div id="loading-state">
-        <div class="spinner"></div>
-        <p>Connecting...</p>
-      </div>
-      <div id="empty-state" class="hidden">
-        <p>No changes detected. Edit some files and they will appear here.</p>
-      </div>
-    </main>
+    <div id="where" class="hidden">
+      <span class="mg-where-dir"></span>
+      <span class="mg-where-branch"></span>
+      <span class="mg-where-file"></span>
+      <button id="base" type="button" popovertarget="base-picker">vs <span class="mg-base-name">HEAD</span> <span class="mg-base-from"></span> &#x25BE;</button>
+    </div>
+    <div id="loading-state" class="mg-stage-note">
+      <div class="spinner"></div>
+      <p>Connecting...</p>
+    </div>
+    <main id="diffs"></main>
     <div id="drawings"></div>
     <div id="tab-comments"></div>
     <div class="mg-resize" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="tab-comments" aria-label="Resize the tab's comments"></div>

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { browse, eventually, launchBrowser, lineIn, Link, shows, type Locator, type Page, type Route } from './test-util/browser.js'
@@ -45,6 +45,13 @@ const answer = (agent: Session['agent'], { meta }: Record<string, any>, text: st
 const copied = (page: Page) => page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\r\n', '\n'))
 
 /** Wait until the status is well. A slow machine says how often it looks too. */
+/** The folder that the line under the tabs names, and what else it says. */
+async function whereIs(page: Page): Promise<string[]> {
+  const dir = await page.locator('.mg-where-dir').getAttribute('title')
+  const rest = await page.locator('#where > :not(.mg-where-dir)').filter({ visible: true }).allInnerTexts()
+  return [await realpath(dir!), rest.join(' ').replace(/\s+/g, ' ').trim()]
+}
+
 const isWatching = (page: Page) => page.locator('#status:not(.mg-status-alert)').getByText('watching').waitFor()
 
 /**
@@ -381,6 +388,33 @@ describe('the page', { skip, concurrency: 4 }, () => {
     assert.equal(agent.count(CHANNEL), 0)
   })
 
+  test("a page that can't open the review says why, and opens it once it can", async t => {
+    const link = new Link()
+    const { page } = await review(t, { link })
+    const note = page.locator('#loading-state')
+    const status = page.locator('#status.mg-status-alert')
+    await link.cut()
+    await page.reload()
+    await shows(note, "Can't reach marginalia. Trying again...")
+    await page.route('**/api/access', route => route.fulfill({ status: 403 }))
+    await eventually(async () => /^This link is out of date, .* Ask the agent for the URL/.test(await note.innerText()), true)
+    await shows(status, 'not authorised: open the URL the agent gives you')
+
+    // A server from before folders, and then one that the page is for.
+    link.passes = message => {
+      if (message.type === 'init') link.send({ ...message, folders: undefined })
+      return message.type !== 'init'
+    }
+    link.restore()
+    await eventually(async () => /^This page can't show the review\. .* restart the agent's session/.test(await note.innerText()), true)
+    await eventually(async () => /^can't open the review: /.test(await status.innerText()), true)
+    link.passes = () => true
+    await link.cut()
+    link.restore()
+    await note.waitFor({ state: 'hidden' })
+    await isWatching(page)
+  })
+
   test('a comment taken after its file left the diff is not offered again', async t => {
     const link = new Link()
     const { agent, page, file, write, startComment } = await review(t, { link })
@@ -425,6 +459,7 @@ describe('the page', { skip, concurrency: 4 }, () => {
     link.passes = ({ type }) => type !== 'ack'
     await page.locator('#general-send').click()
     assert.equal((await agent.next(CHANNEL)).content, 'Never confirmed')
+    await agent.call('stop')
     await agent.call('start', { port: Number(new URL(url()).port) })
     link.passes = () => true
 
@@ -557,14 +592,380 @@ describe('the page', { skip, concurrency: 4 }, () => {
     // Its line was hidden.
     await shows(line('long.ts', 'line 50').locator('+ tr .mg-comment-body'), 'This is the one')
 
-    const scrolled = () => page.locator('#diff-container').evaluate(el => el.scrollTop)
-    await page.locator('#diff-container').evaluate(el => { el.scrollTop = 0 })
+    const scrolled = () => page.locator('.mg-diff').evaluate(el => el.scrollTop)
+    await page.locator('.mg-diff').evaluate(el => { el.scrollTop = 0 })
     await page.getByRole('button', { name: 'Expand all lines' }).last().click()
     await line('long.ts', 'line 60').waitFor()
     await agent.call('comment', { file: 'long.ts', line: 60, text: 'And this is the last' })
     await line('long.ts', 'line 60').locator('+ .comment-thread-row').waitFor()
     assert.equal(await scrolled(), 0)
     assert.equal(await page.locator('#comments-panel').isVisible(), false)
+  })
+
+  /** A review with a worktree beside it, not yet open, where line 3 of a.ts is changed. */
+  async function reviewBesideWorktree(t: TestContext, options?: Parameters<typeof review>[1]) {
+    const session = await review(t, options)
+    const { git, home, page } = session
+    const tree = join(home, 'tree')
+    git('worktree', 'add', '-q', '-b', 'other', tree)
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\nIII\n')
+    const tabs = page.locator('#view-tabs')
+    return {
+      ...session, tree, tabs,
+      onShow: tabs.locator('[aria-current=page]'),
+      unseen: tabs.locator('.mg-unseen'),
+      switchTo: (name: string) => tabs.getByRole('button', { name, exact: true }).click()
+    }
+  }
+
+  test('each folder has a tab, with its own files, comments and base', async t => {
+    const { agent, git, page, start, tree, dir, tabs, onShow, switchTo, line, lines, startComment } = await reviewBesideWorktree(t)
+    await tabs.waitFor({ state: 'hidden' })
+    await writeFile(join(tree, 'b.ts'), 'b\n')
+    await start({ dir: tree })
+    await shows(tabs.locator('.mg-view'), 'project', 'tree')
+    await switchTo('tree')
+    const files = page.locator('.mg-tree-file')
+    await shows(files, 'a.ts', 'b.ts')
+    await eventually(() => whereIs(page), [tree, 'other vs HEAD ▾'])
+
+    const inTree = await say(agent, await startComment('a.ts', 'III'), 'Roman?')
+    await switchTo('project')
+    await shows(files, 'a.ts')
+    await eventually(() => whereIs(page), [dir, 'main vs HEAD ▾'])
+    const inProject = await say(agent, await startComment('a.ts', '2'), 'Digits?')
+    await page.locator('#general-input').fill('Both?')
+    await page.locator('#general-send').click()
+    const general = await agent.next(CHANNEL)
+    assert.deepEqual(await Promise.all([inTree, inProject, general].map(({ meta }) => realpath(meta.dir))), [tree, dir, dir])
+    await shows(line('a.ts', '2').locator('+ tr .mg-comment-body'), 'Digits?')
+    await shows(files, 'a.ts 1')
+
+    const cards = page.locator('#comments-list .mg-thread-header')
+    await shows(cards, 'a.ts Line 3 tree', 'a.ts Line 2 project', 'General comment project')
+    await cards.first().getByRole('button', { name: 'a.ts' }).click()
+    await shows(onShow, 'tree')
+    await shows(line('a.ts', 'III').locator('+ tr .mg-comment-body'), 'Roman?')
+
+    await answer(agent, inTree, 'Yes')
+    // An answer that the reviewer may not have read keeps its conversation from being put away.
+    for (const text of ['c', 'd']) {
+      await writeFile(join(tree, 'b.ts'), `${text}\n`)
+      await line('b.ts', text).waitFor()
+    }
+    git('-C', tree, 'commit', '-q', '-a', '-m', 'change three')
+    await shows(page.locator('#earlier > summary'), 'Earlier 1')
+    await shows(cards, 'a.ts Line 2 project', 'General comment project')
+    await page.locator('#base').click()
+    await page.locator('#base-list').getByText('main').click()
+    await eventually(() => lines('a.ts'), [' one', ' two', '-three', '+III'])
+    await shows(page.locator('#base .mg-base-name'), 'main')
+    await shows(cards.filter({ hasText: 'tree' }), 'a.ts Line 3 tree')
+    await switchTo('project')
+    await shows(page.locator('#base .mg-base-name'), 'HEAD')
+  })
+
+  test('another folder waits in its tab, and says when it changes', async t => {
+    const { agent, page, start, tree, onShow, unseen, switchTo, line, startComment } = await reviewBesideWorktree(t, { change: addLongFile })
+    // Too low for the box, so typing in it scrolls the diff.
+    await page.setViewportSize({ width: 1400, height: 500 })
+    const box = await startComment('long.ts', 'LINE 30')
+    await box.locator('textarea').pressSequentially('Wait')
+    const scrolled = () => page.locator('.mg-diff').first().evaluate(el => el.scrollTop)
+    const before = await scrolled()
+    await start({ dir: tree })
+    await shows(onShow, 'project')
+    await shows(unseen, 'tree')
+    await page.keyboard.type(' for it')
+
+    // The line over what's on show has an edge while that's scrolled.
+    const edge = page.locator('#where.mg-scrolled')
+    assert.ok(before > 0)
+    await edge.waitFor()
+    await switchTo('tree')
+    await edge.waitFor({ state: 'detached' })
+    await shows(unseen)
+    await shows(line('a.ts', 'III'), '3 + III')
+    await switchTo('project')
+    await edge.waitFor()
+    assert.equal(await box.locator('textarea').inputValue(), 'Wait for it')
+    assert.equal(await scrolled(), before)
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\nthird\n')
+    await shows(unseen, 'tree')
+    await switchTo('tree')
+    await shows(line('a.ts', 'third'), '3 + third')
+    await switchTo('project')
+    await agent.call('comment', { dir: tree, file: 'a.ts', line: 1, text: 'Start here' })
+    await shows(unseen, 'tree')
+    await shows(onShow, 'project')
+    assert.equal(await page.locator('#comments-panel').isVisible(), false)
+  })
+
+  test('a diff that a drawing covers says when it changes, in any folder and after a lost connection', async t => {
+    const link = new Link()
+    const { agent, home, write, start, tree, openPage, onShow, unseen, switchTo } = await reviewBesideWorktree(t, { link })
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<p>Shapes</p>')
+    await agent.call('draw', { file: sketch, title: 'Ours' })
+    await shows(onShow, 'Ours')
+    await write('a.ts', 'one\nII\nthree\n')
+    await shows(unseen, 'Diff')
+    await switchTo('Diff')
+    await shows(unseen)
+
+    await start({ dir: tree })
+    await switchTo('tree')
+    await switchTo('project')
+    await agent.call('draw', { file: sketch, title: 'Theirs', dir: tree })
+    await shows(onShow, 'Theirs')
+    await write('a.ts', 'one\n2\nthree\n')
+    await shows(unseen, 'project')
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\n3\n')
+    await shows(unseen, 'project', 'tree')
+
+    await switchTo('tree')
+    await switchTo('project')
+    await switchTo('Theirs')
+    await shows(unseen)
+    await link.cut()
+    const other = await openPage()
+    await write('a.ts', 'one\nII\nthree\n')
+    await other.next('diff')
+    link.restore()
+    await shows(unseen, 'project')
+  })
+
+  test('a base is only picked for the folder it was picked in', async t => {
+    const { page, start, tree, switchTo, line } = await reviewBesideWorktree(t)
+    await start({ dir: tree })
+    let held: Route[] | null = []
+    await page.route(/\/api\/bases/, route => { if (held) held.push(route); else void route.continue() })
+    await page.locator('#base').click()
+    await page.keyboard.type('main')
+    await page.keyboard.press('Enter')
+    await eventually(async () => held!.length, 1)
+    await switchTo('tree')
+    const searched = page.waitForResponse(response => /tree&q=/.test(response.url()))
+    const [first] = held
+    held = null
+    await first!.continue()
+    await searched
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\nthird\n')
+    await line('a.ts', 'third').waitFor()
+    for (const name of ['tree', 'project']) {
+      await switchTo(name)
+      await shows(page.locator('#base .mg-base-name'), 'HEAD')
+    }
+  })
+
+  test('tabs switched while the connection is lost still say so, and show what changed once it is back', async t => {
+    const link = new Link()
+    const { agent, git, home, page, start, write, openPage, unseen, tree, switchTo } = await reviewBesideWorktree(t, { link })
+    await start({ dir: tree })
+    await link.cut()
+    const status = page.locator('#status')
+    await shows(status, 'disconnected, retrying')
+    await switchTo('tree')
+    // At once, as the next try to connect says it again.
+    assert.equal(await status.innerText(), 'disconnected, retrying')
+    await shows(unseen)
+
+    const other = await openPage()
+    await write('a.ts', 'one\n2\n3\n')
+    await other.next('diff')
+    git('worktree', 'add', '-q', '-b', 'third', join(home, 'third'))
+    await start({ dir: '../third' })
+    link.restore()
+    await shows(unseen, 'project', 'third')
+    await eventually(async () => /^watching/.test(await status.innerText()), true)
+
+    // A conversation the agent began meanwhile, on a diff that is as it was.
+    await switchTo('project')
+    await switchTo('third')
+    await shows(unseen)
+    await link.cut()
+    await shows(status, 'disconnected, retrying')
+    await agent.call('comment', { dir: tree, file: 'a.ts', line: 3, text: 'Start here' })
+    link.restore()
+    await shows(unseen, 'tree')
+    await switchTo('tree')
+    await link.cut()
+    await shows(status, 'disconnected, retrying')
+    await switchTo('project')
+    link.restore()
+    await eventually(async () => /^watching/.test(await status.innerText()), true)
+    await shows(unseen)
+  })
+
+  test('a drawing has the code of its own folder, and comments on it go there', async t => {
+    const { agent, home, page, start, tree, onShow, switchTo, line } = await reviewBesideWorktree(t)
+    await start({ dir: tree })
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<p data-file="a.ts:3">the third</p><div data-code="a.ts"></div>')
+    await agent.call('draw', { file: sketch, title: 'Sketch', dir: tree })
+    const frame = page.frameLocator('#drawings iframe.mg-shown')
+    await shows(frame.locator('.d2h-code-line-ctn'), 'one', 'two', 'three', 'III')
+    await lineIn(frame, 'III').locator('.d2h-code-linenumber').click()
+    await frame.locator('textarea').fill('Roman?')
+    await frame.getByRole('button', { name: 'Comment', exact: true }).click()
+    const { meta } = await agent.next(CHANNEL)
+    assert.deepEqual([await realpath(meta.dir), meta.line], [tree, '3'])
+    await shows(frame.locator('.mg-comment-body'), 'Roman?')
+    await frame.getByText('the third').click()
+    await shows(onShow, 'tree')
+    await shows(line('a.ts', 'III').locator('+ tr .mg-comment-body'), 'Roman?')
+    await switchTo('project')
+    await shows(page.locator('.mg-current .mg-comment-body'))
+
+    // What's around the drawing is about its folder too.
+    await writeFile(join(tree, 'b.ts'), 'b\n')
+    await switchTo('Sketch')
+    await eventually(() => whereIs(page), [tree, 'other sketch.html'])
+    await shows(page.locator('.mg-tree-file'), 'a.ts 1', 'b.ts')
+    await page.locator('#general-input').fill('And overall?')
+    await page.locator('#general-send').click()
+    assert.equal(await realpath((await agent.next(CHANNEL)).meta.dir), tree)
+    await switchTo('project')
+    await shows(page.locator('.mg-tree-file'), 'a.ts')
+  })
+
+  test('a drawing from another folder waits while a general comment is being written', async t => {
+    const { agent, home, page, start, tree, dir, onShow, unseen, switchTo } = await reviewBesideWorktree(t)
+    await start({ dir: tree })
+    await switchTo('tree')
+    await switchTo('project')
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<p>Shapes</p>')
+    const input = page.locator('#general-input')
+    await input.fill('Rename it')
+    await page.locator('.mg-current .d2h-file-name').first().click()
+    await agent.call('draw', { file: sketch, title: 'Theirs', dir: tree })
+    await shows(unseen, 'Theirs')
+    await shows(onShow, 'project')
+    await input.press('Enter')
+    const { content, meta } = await agent.next(CHANNEL)
+    assert.deepEqual([content, await realpath(meta.dir)], ['Rename it', dir])
+
+    // One from the same folder changes nothing about the comment.
+    await shows(page.locator('#comments-list .mg-comment-body'), 'Rename it')
+    await input.fill('And this')
+    await agent.call('draw', { file: sketch, title: 'Ours', dir })
+    await shows(onShow, 'Ours')
+  })
+
+  test('a drawing that goes by itself leaves the reviewer in its folder, where a general comment then goes', async t => {
+    const link = new Link()
+    const { agent, home, page, start, url, dir, tree, openPage, onShow, switchTo } = await reviewBesideWorktree(t, { link })
+    await start({ dir: tree })
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<p>Shapes</p>')
+    await agent.call('draw', { file: sketch, title: 'Sketch', dir: tree })
+    await shows(onShow, 'Sketch')
+    const input = page.locator('#general-input')
+    const sendIt = async () => {
+      await input.press('Enter')
+      const { content, meta } = await agent.next(CHANNEL)
+      return [content, await realpath(meta.dir)]
+    }
+
+    const other = await openPage()
+    const [{ id }] = other.init.drawings
+    await input.fill('Rename it')
+    other.send({ type: 'close_drawing', id, closed: true })
+    await shows(onShow, 'tree')
+    assert.deepEqual(await sendIt(), ['Rename it', tree])
+
+    const reopen = async () => {
+      await page.locator('#closed-drawings').click()
+      await page.locator('#closed-list').getByRole('button', { name: 'Sketch' }).click()
+      await shows(onShow, 'Sketch')
+    }
+    // The reviewer's own closing goes back to the diff they came from.
+    await switchTo('project')
+    await reopen()
+    await page.getByRole('button', { name: 'Close Sketch' }).click()
+    await shows(onShow, 'project')
+
+    await reopen()
+    await input.fill('And this')
+    await link.cut()
+    await agent.call('stop')
+    await start({ dir, port: Number(new URL(url()).port) })
+    await start({ dir: tree })
+    link.restore()
+    await shows(onShow, 'tree')
+    assert.deepEqual(await sendIt(), ['And this', tree])
+  })
+
+  test('each folder keeps its own filter and closed directories in the file tree', async t => {
+    const { page, start, dir, tree, switchTo } = await reviewBesideWorktree(t)
+    for (const root of [dir, tree]) {
+      await mkdir(join(root, 'src'))
+      await writeFile(join(root, 'src/b.ts'), 'b\n')
+    }
+    await start({ dir: tree })
+    const files = page.locator('.mg-tree-file .mg-tree-name')
+    const filter = page.locator('#file-tree input')
+    await shows(files, 'b.ts', 'a.ts')
+    await page.locator('.mg-tree-dir').click()
+    await shows(files, 'a.ts')
+    await filter.fill('b.')
+    await shows(files, 'b.ts')
+    await switchTo('tree')
+    assert.equal(await filter.inputValue(), '')
+    await shows(files, 'b.ts', 'a.ts')
+    await switchTo('project')
+    assert.equal(await filter.inputValue(), 'b.')
+    await shows(files, 'b.ts')
+    await filter.press('Escape')
+    await shows(files, 'a.ts')
+  })
+
+  test('the line over the diff says which branch is checked out, as it changes', async t => {
+    const { git, page, dir } = await review(t)
+    await eventually(() => whereIs(page), [dir, 'main vs HEAD ▾'])
+    git('switch', '-q', '-c', 'counting')
+    await eventually(() => whereIs(page), [dir, 'counting vs HEAD ▾'])
+    git('switch', '-q', '--detach')
+    await eventually(() => whereIs(page), [dir, 'no branch vs HEAD ▾'])
+  })
+
+  test('a file drawn for two folders has a tab for each, and keeps what is being written', async t => {
+    const { agent, home, page, start, tree, dir, switchTo } = await reviewBesideWorktree(t)
+    await start({ dir: tree })
+    const sketch = join(home, 'sketch.html')
+    await writeFile(sketch, '<div data-code="a.ts"></div>')
+    await agent.call('draw', { file: sketch, title: 'Ours', dir })
+    const frame = page.frameLocator('#drawings iframe.mg-shown')
+    await lineIn(frame, 'one').locator('.d2h-code-linenumber').click()
+    await frame.locator('textarea').fill('Half a thought')
+    await agent.call('draw', { file: sketch, title: 'Theirs', dir: tree })
+    await switchTo('Theirs')
+    await shows(frame.locator('.d2h-code-line-ctn'), 'one', 'two', 'three', 'III')
+    await switchTo('Ours')
+    assert.equal(await frame.locator('textarea').inputValue(), 'Half a thought')
+    await frame.getByRole('button', { name: 'Comment', exact: true }).click()
+    assert.equal(await realpath((await agent.next(CHANNEL)).meta.dir), dir)
+  })
+
+  test('what was being written is kept when the review starts again on another folder, even if the first is added again', async t => {
+    const { agent, page, url, tree, dir, write, start, switchTo, line, tabs, startComment, lines } = await reviewBesideWorktree(t)
+    const box = await startComment('a.ts', '2')
+    await box.locator('textarea').fill('Why digits?')
+    await agent.call('stop')
+    await agent.call('start', { dir: tree, port: Number(new URL(url()).port) })
+    await eventually(() => lines('a.ts'), [' one', ' two', '-three', '+III'])
+    await tabs.waitFor({ state: 'hidden' })
+    const kept = page.locator('#comments-list .comment-input-row')
+    await shows(kept.locator('.mg-thread-title'), 'a.ts Line 2')
+    await write('a.ts', 'zero\none\n2\nthree\n')
+    await start({ dir })
+    await switchTo('project')
+    await line('a.ts', 'zero').waitFor()
+    await send(kept)
+    const { content, meta } = await agent.next(CHANNEL)
+    assert.equal(meta.type, 'general')
+    assert.match(content, /^On a\.ts in .+project, line R2 when this was written:\n\n```\n2\n```\n\nWhy digits\?$/)
   })
 
   test('a comment on an old line of a renamed file names the file it was in', async t => {
@@ -693,5 +1094,17 @@ describe('the page', { skip, concurrency: 4 }, () => {
     await page.locator('.d2h-file-wrapper').waitFor()
     assert.equal(page.url(), `${url()}/`)
     assert.equal(await page.evaluate(() => localStorage.getItem('marginalia-token')), 'a-token-of-sixteen')
+  })
+
+  test('a mangled token is left out, even one kept from before', async t => {
+    const { page, url } = await review(t)
+    const token = () => page.evaluate(() => localStorage.getItem('marginalia-token'))
+    await page.goto(`${url()}/?t=bad%20token`)
+    await page.locator('.d2h-file-wrapper').waitFor()
+    assert.equal(await token(), null)
+    await page.evaluate(() => { localStorage.setItem('marginalia-token', 'bad token') })
+    await page.reload()
+    await page.locator('.d2h-file-wrapper').waitFor()
+    assert.equal(await token(), null)
   })
 })

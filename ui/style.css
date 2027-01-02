@@ -27,7 +27,6 @@ body { display: flex; flex-direction: column; }
 
 #header .brand { font-weight: 600; }
 #header .sep { color: var(--mg-border); }
-#header #project-dir { color: var(--mg-text); font-size: 14px; font-weight: 400; }
 #header #session-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #header #session-id { color: var(--mg-text-muted); font-family: var(--mg-mono); font-size: 12px; }
 #header .hidden { display: none; }
@@ -35,21 +34,6 @@ body { display: flex; flex-direction: column; }
 /* A stale or refused view is worth the reviewer's attention. */
 #header #status.mg-status-alert { color: var(--mg-danger); }
 #header #ask-notice { color: var(--mg-attention); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-#base {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 28px; padding: 0 8px;
-  font: inherit; color: var(--mg-text-muted);
-  border: 1px solid transparent; border-radius: 6px;
-  background: none; cursor: pointer;
-}
-#base:hover { border-color: var(--mg-border); }
-.mg-base-name {
-  max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--mg-mono); font-size: 12px; color: var(--mg-text);
-}
-.mg-base-from { font-family: var(--mg-mono); font-size: 12px; }
-.mg-base-from:empty { display: none; }
 
 #comments-toggle, #closed-drawings {
   display: inline-flex; align-items: center; gap: 4px;
@@ -71,20 +55,15 @@ body { display: flex; flex-direction: column; }
 }
 #theme-toggle:hover { color: var(--mg-text); }
 
-/* Too long, the path loses its start rather than its end; bdi keeps the text left to right. */
-#project-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 #header > * { flex-shrink: 0; }
-/* The notice gives way only once the path and the title have. */
+/* The notice gives way only once the title has. */
 #header > #ask-notice { flex-shrink: 1; }
-#header > #project-dir { flex-shrink: 100; }
 #header > #session-title { flex-shrink: 100; max-width: 40ch; }
 
-/* A phone keeps the controls and the end of the project path; the tab names the session. */
+/* A phone keeps the controls and the title. */
 @media (max-width: 600px) {
-  .mg-base-name { max-width: 10ch; }
-  .mg-base-from { display: none; }
   #header { gap: 4px; padding: 0 8px; }
-  #header .brand, #header .sep, #header #status, #header #ask-notice, #header #session-title, #header #session-id { display: none; }
+  #header .brand, #header .sep, #header #status, #header #ask-notice, #header #session-id { display: none; }
   #header #status.mg-status-alert { display: block; max-width: 24ch; }
   #minimize-toggle { margin-left: auto; }
 }
@@ -150,23 +129,25 @@ body { display: flex; flex-direction: column; }
 /* --- Diff container --- */
 
 #workspace { position: relative; flex: 1; display: flex; min-height: 0; }
-#diff-container { overflow-y: auto; overflow-x: hidden; }
+.mg-diff { overflow-y: auto; overflow-x: hidden; }
 
-/* The diff and the drawings share a cell. A drawing covers the diff, which
-   keeps its layout and scroll position underneath, as do the comments on it. */
-#stage { flex: 1; min-width: 0; display: grid; grid-template: auto minmax(0, 1fr) fit-content(min(var(--mg-tab-comments-height, 50%), 100% - 160px)) / minmax(0, 1fr); isolation: isolate; }
-#diff-container, #drawings iframe { grid-area: 2 / 1; background: var(--mg-bg); }
-#diff-container { grid-row-end: span 2; isolation: isolate; }
-#drawings { display: contents; }
+/* The diffs and the drawings share a cell. What's on show covers the others,
+   which keep their layout and scroll position underneath, as do the comments
+   on them. */
+#stage { flex: 1; min-width: 0; display: grid; grid-template: auto auto minmax(0, 1fr) fit-content(min(var(--mg-tab-comments-height, 50%), 100% - 160px)) / minmax(0, 1fr); isolation: isolate; }
+#loading-state, .mg-diff, #drawings iframe { grid-area: 3 / 1; background: var(--mg-bg); }
+.mg-diff { grid-row-end: span 2; isolation: isolate; z-index: -2; }
+.mg-diff.mg-current { z-index: 0; }
+#diffs, #drawings { display: contents; }
 #drawings iframe { visibility: hidden; width: 100%; height: 100%; border: none; }
 #drawings iframe.mg-shown { visibility: visible; z-index: 1; }
-/* Drawn behind the diff, because a browser may not lay out a hidden frame and
+/* Drawn behind the current diff, because a browser may not lay out a hidden frame and
    the drawing has to be measured. */
 #drawings iframe.mg-incoming { visibility: visible; z-index: -1; }
 /* A frame would swallow the drag of a panel's edge. */
 #workspace:has(.mg-resize:active) iframe { pointer-events: none; }
 
-#tab-comments { grid-area: 3 / 1; z-index: 1; overflow-y: auto; background: var(--mg-bg); }
+#tab-comments { grid-area: 4 / 1; z-index: 1; overflow-y: auto; background: var(--mg-bg); }
 #tab-comments:has(> :not(:empty, .hidden)) { border-top: 1px solid var(--mg-border); }
 .mg-tab-notes { display: grid; gap: 12px; padding: 12px 24px; }
 .mg-tab-notes:is(:empty, .hidden) { display: none; }
@@ -177,6 +158,38 @@ body { display: flex; flex-direction: column; }
    join the view below. */
 #view-bar { display: flex; align-items: center; background: var(--mg-surface); box-shadow: inset 0 -1px var(--mg-border); }
 #view-bar:has(#view-tabs.hidden) { display: none; }
+/* Part of the view and not of the bar above it, so it looks like the view and stays quiet. */
+#where {
+  grid-row: 2;
+  display: flex; align-items: center; gap: 12px;
+  min-width: 0; height: 28px; padding: 4px 16px 0;
+  font-size: 12px; color: var(--mg-text-muted);
+  background: var(--mg-bg);
+}
+#where.hidden { display: none; }
+#where.mg-scrolled { box-shadow: inset 0 -1px var(--mg-border); }
+#where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#where > .mg-where-branch, #where > .mg-where-file { flex: none; max-width: 35%; }
+/* Too long, the path loses its start rather than its end; bdi keeps the text left to right. */
+#where .mg-where-dir { direction: rtl; text-align: left; }
+#where > svg { flex: none; width: 14px; height: 14px; margin-right: -8px; }
+.mg-where-branch, .mg-where-file, #base span { font-family: var(--mg-mono); }
+.mg-where-file:empty, .mg-base-from:empty { display: none; }
+#base {
+  flex: none; height: 24px; margin-left: -8px; white-space: nowrap; padding: 0 8px;
+  font: inherit; color: inherit;
+  border: 1px solid transparent; border-radius: 6px;
+  background: none; cursor: pointer;
+}
+#base:hover { border-color: var(--mg-border); }
+.mg-base-name { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; color: var(--mg-text); }
+@media (max-width: 600px) {
+  .mg-base-name { max-width: 10ch; }
+  .mg-base-from { display: none; }
+}
+/* Only hidden, as its picker hangs from it and may have to say why a base failed. */
+.mg-where-drawing #base { visibility: hidden; position: absolute; }
+
 #view-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; padding: 6px 16px 0; overflow-x: auto; scrollbar-width: none; }
 #tab-comment { display: flex; align-items: center; gap: 6px; height: 28px; margin: 0 16px 0 8px; padding: 0 10px; }
 #tab-comment.hidden { display: none; }
@@ -221,7 +234,7 @@ body { display: flex; flex-direction: column; }
 #file-tree + .mg-resize { left: calc(var(--mg-tree-width) - 3px); }
 #comments-panel + .mg-resize { right: calc(var(--mg-comments-width) - 3px); }
 #tab-comments + .mg-resize {
-  position: relative; grid-area: 3 / 1; align-self: start;
+  position: relative; grid-area: 4 / 1; align-self: start;
   width: auto; height: 5px; margin-top: -3px;
   cursor: row-resize;
 }
@@ -229,7 +242,7 @@ body { display: flex; flex-direction: column; }
 .mg-resize:hover, .mg-resize:active, .mg-resize:focus-visible { opacity: 1; }
 .mg-resize:active, .mg-resize:focus-visible { background: var(--mg-accent); outline: none; }
 
-#loading-state, #empty-state {
+.mg-stage-note {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -240,7 +253,8 @@ body { display: flex; flex-direction: column; }
   gap: 12px;
 }
 
-#loading-state.hidden, #empty-state.hidden { display: none; }
+#loading-state.hidden, .mg-stuck .spinner { display: none; }
+#loading-state p { max-width: 480px; padding: 0 16px; text-align: center; }
 
 .spinner {
   width: 24px; height: 24px;

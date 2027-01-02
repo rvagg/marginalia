@@ -9,7 +9,7 @@ import { anchorLines, type Lines } from './code.js'
 import { getCurrentDiff } from './diff.js'
 import { Shelf } from './earlier.js'
 import { countingGit } from './test-util/counting-git.js'
-import { openPage, openReview } from './test-util/review.js'
+import { onlyDiff, openPage, openReview } from './test-util/review.js'
 import { isPutAway } from './threads.js'
 
 const HOUR = 60 * 60 * 1000
@@ -41,15 +41,15 @@ async function newReview(t: TestContext) {
     /** Start threads, each answered an hour ago: on lines, on a file, or on nothing in particular. */
     async discuss(threads: Record<string, Lines | string | null>) {
       for (const [text, place] of Object.entries(threads)) {
-        const about = place === null || typeof place === 'string' ? { file: place } : await anchorLines(dir, review.diff.text, place)
-        const { id } = review.threads.open(about, { from: 'user', text, at: Date.now() - HOUR })
+        const about = place === null || typeof place === 'string' ? { file: place } : await anchorLines(dir, onlyDiff(review).text, place)
+        const { id } = review.threads.open({ dir, ...about }, { from: 'user', text, at: Date.now() - HOUR })
         review.threads.add(id, { from: 'assistant', text: 'Done', at: Date.now() - HOUR })
       }
     },
     find: (text: string) => review.threads.all().find(({ messages }) => messages[0]!.text === text)!,
     /** Look at the project again, as polling does, and list the threads on show and those put away with each commit. */
-    async look(base = review.diff.base) {
-      await review.diff.setBase(base)
+    async look(base = onlyDiff(review).base) {
+      await onlyDiff(review).setBase(base)
       return {
         shown: said(review.threads.list().map(({ id }) => id)),
         earlier: Object.fromEntries(review.threads.earlier().map(({ subject, threads }) => [subject, said(threads)]))
@@ -429,7 +429,7 @@ test('threads on changes that were undone go with the next commit, whatever else
   const { review, discuss, look, write, git, commit } = await newReview(t)
   // The same file, but before the thread was started.
   await write('a.ts', file('Top'))
-  execFileSync('git', ['stash', 'push', '-q'], { cwd: review.diff.projectDir, env: { ...process.env, GIT_COMMITTER_DATE: '2026-01-01T12:00:00Z' } })
+  execFileSync('git', ['stash', 'push', '-q'], { cwd: onlyDiff(review).projectDir, env: { ...process.env, GIT_COMMITTER_DATE: '2026-01-01T12:00:00Z' } })
   await write('a.ts', file('TOP'))
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await write('c.ts', file('top', 'bottom', 'other'))
@@ -468,7 +468,7 @@ for (const [change, make] of Object.entries({
 })) {
   test(`a commit of only a ${change} puts threads away`, async t => {
     const { review, discuss, look, commit } = await newReview(t)
-    await make(review.diff.projectDir)
+    await make(onlyDiff(review).projectDir)
     await look()
     await discuss({ file: change === 'rename' ? 'c.ts' : 'a.ts', general: null })
     commit(`a ${change}`)
@@ -478,7 +478,7 @@ for (const [change, make] of Object.entries({
   test(`a commit of only a ${change} puts threads away though the file is edited again, and undoing it doesn't`, async t => {
     const { review, discuss, look, write, git, commit } = await newReview(t)
     const name = change === 'rename' ? 'c.ts' : 'a.ts'
-    await make(review.diff.projectDir)
+    await make(onlyDiff(review).projectDir)
     await look()
     await discuss({ file: name, general: null })
     git('stash', '-q', '-u')
@@ -488,7 +488,7 @@ for (const [change, make] of Object.entries({
     assert.deepEqual((await look()).shown, ['file', 'general'])
 
     git('checkout', '-q', 'a.ts')
-    await make(review.diff.projectDir)
+    await make(onlyDiff(review).projectDir)
     await look()
     commit(`a ${change}`)
     await write(name, file('TOP'))
@@ -497,7 +497,7 @@ for (const [change, make] of Object.entries({
 
   test(`a commit of only a ${change} puts away the threads on what was undone`, async t => {
     const { review, discuss, look, write, git, commit } = await newReview(t)
-    await make(review.diff.projectDir)
+    await make(onlyDiff(review).projectDir)
     await write('b.ts', file('TOP', 'bottom', 'row'))
     await look()
     await discuss({ undone: { file: 'b.ts', line: 1 } })
@@ -509,7 +509,7 @@ for (const [change, make] of Object.entries({
 
 test('a thread on an edit goes with it though the rename it came with is still to be committed', async t => {
   const { review, discuss, look, write, commit } = await newReview(t)
-  const [before, after] = ['a.ts', 'c.ts'].map(name => join(review.diff.projectDir, name)) as [string, string]
+  const [before, after] = ['a.ts', 'c.ts'].map(name => join(onlyDiff(review).projectDir, name)) as [string, string]
   await rename(before, after)
   await write('c.ts', file('TOP'))
   await look()
@@ -523,7 +523,7 @@ test('a thread on an edit goes with it though the rename it came with is still t
 for (const [what, edited] of [['only a rename', file()], ['a rename and an edit', file('TOP')], ['a rename and a new line', file('TOP\ntop')]] as const) {
   test(`threads on ${what} stay until the old name is gone too`, async t => {
     const { review, discuss, look, write, commit } = await newReview(t)
-    await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+    await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
     await write('c.ts', edited)
     await look()
     await discuss({ file: 'c.ts', general: null })
@@ -537,7 +537,7 @@ for (const [what, edited] of [['only a rename', file()], ['a rename and an edit'
 
   test(`threads on ${what} stay until the new name is there too`, async t => {
     const { review, discuss, look, write, git, commit } = await newReview(t)
-    await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+    await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
     await write('c.ts', edited)
     await look()
     await discuss({ file: 'c.ts', general: null })
@@ -551,7 +551,7 @@ for (const [what, edited] of [['only a rename', file()], ['a rename and an edit'
 
 test('threads on a rename follow it to another new name', async t => {
   const { review, discuss, find, look, write, commit } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   await write('c.ts', file('TOP'))
   await write('b.ts', file('TOP', 'bottom', 'row'))
@@ -573,7 +573,7 @@ test('threads on a rename follow it to another new name', async t => {
 
 test('threads on a rename go back to the old name when it is undone', async t => {
   const { review, discuss, find, look, write, commit } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   await write('c.ts', file('TOP'))
   await look()
@@ -596,7 +596,7 @@ test('threads on a new file follow it to another name, whatever others are like 
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ line: { file: 'c.ts', line: 5 }, file: 'c.ts' })
-  await rename(join(review.diff.projectDir, 'c.ts'), join(review.diff.projectDir, 'd.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'c.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
   await write('d.ts', file('TOP', 'bottom', 'new'))
   await write('a-part.ts', lines.slice(0, 15).join('\n'))
   commit('change b and add the copy', 'b.ts', 'copy.ts')
@@ -613,7 +613,7 @@ test('threads on a new file that is dropped go with the next commit, though anot
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ file: 'c.ts' })
-  await rm(join(review.diff.projectDir, 'c.ts'))
+  await rm(join(onlyDiff(review).projectDir, 'c.ts'))
   await write('d.ts', text('import x', 'let four = fourth()', 'let five = fifth()', 'let six = sixth()'))
   commit('change b', 'b.ts')
   assert.deepEqual((await look()).shown, [])
@@ -622,14 +622,14 @@ test('threads on a new file that is dropped go with the next commit, though anot
 
 test('threads on a rename follow it when it has no other change, and keep its name when the file is removed', async t => {
   const { review, discuss, find, look, commit } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   await look()
   await discuss({ file: 'c.ts' })
   await move('c.ts', 'd.ts')
   assert.deepEqual((await look()).shown, ['file'])
   assert.equal(find('file').file, 'd.ts')
-  await rm(join(review.diff.projectDir, 'd.ts'))
+  await rm(join(onlyDiff(review).projectDir, 'd.ts'))
   commit('remove a')
   await look()
   assert.equal(find('file').file, 'd.ts')
@@ -646,7 +646,7 @@ for (const [what, edited] of Object.entries({
     await write('b.ts', file('TOP', 'bottom', 'row'))
     await look()
     await discuss({ line: what === 'only deleted lines' ? { file: 'a.ts', line: 5, side: 'left' } : { file: 'a.ts', line: 1 }, file: 'a.ts', general: null })
-    await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+    await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
     git('commit', '-q', '-a', '-m', 'tracked only')
     assert.deepEqual((await look()).shown, ['line', 'file', 'general'])
     assert.equal(find('file').file, 'c.ts')
@@ -661,7 +661,7 @@ test('threads on a file that is moved and rewritten go when its old name is comm
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
-  await rm(join(review.diff.projectDir, 'a.ts'))
+  await rm(join(onlyDiff(review).projectDir, 'a.ts'))
   await write('c.ts', file('TOP', 'end', 'other'))
   assert.deepEqual((await look()).shown, ['line', 'file'])
   commit('remove a and change b', 'a.ts', 'b.ts')
@@ -671,7 +671,7 @@ test('threads on a file that is moved and rewritten go when its old name is comm
 
 test('threads on only a rename follow the file to another name when the old one is committed as gone', async t => {
   const { review, discuss, find, look, write, git, commit } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
@@ -703,7 +703,7 @@ test('threads on a binary file come back when an amend has another version of it
 
 test('threads on changes stay when git no longer connects the file they moved to', async t => {
   const { review, discuss, look, write, git, commit } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   // Mostly deleted lines, which a new file doesn't show.
   await write('c.ts', file('TOP').replace(/^line \d\n/gm, ''))
@@ -728,8 +728,8 @@ test('a thread keeps its file when a copy is made of it, and the old name while 
   await write('a.ts', file('TOP', 'BOTTOM'))
   await look()
   assert.equal(find('file').file, 'a.ts')
-  await rm(join(review.diff.projectDir, 'copy.ts'))
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+  await rm(join(onlyDiff(review).projectDir, 'copy.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
   await look()
   await write('c.ts', file('TOP'))
   await look()
@@ -739,7 +739,7 @@ test('a thread keeps its file when a copy is made of it, and the old name while 
 for (const name of ['c.ts', 'd.ts']) {
   test(`threads known by the old name of a rename to c.ts take ${name} when only the old is committed as gone`, async t => {
     const { review, discuss, find, look, write, git, commit } = await newReview(t)
-    const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+    const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
     await write('a.ts', file('TOP'))
     await write('b.ts', file('TOP', 'bottom', 'row'))
     await look()
@@ -909,14 +909,14 @@ test('a thread begun while others are being placed follows its file, and is abou
   const { review, discuss, find, look, write, git, commit } = await newReview(t)
   await write('a.ts', file('TOP'))
   await look()
-  const place = await anchorLines(review.diff.projectDir, review.diff.text, { file: 'a.ts', line: 1 })
+  const place = await anchorLines(onlyDiff(review).projectDir, onlyDiff(review).text, { file: 'a.ts', line: 1 })
   git('mv', 'a.ts', 'c.ts')
   commit('rename and change a')
   const update = review.drawings.update.bind(review.drawings)
   // Runs once the threads' places are decided, before they're moved.
   review.drawings.update = code => {
     update(code)
-    review.threads.open(place, { from: 'user', text: 'late', at: Date.now() - HOUR })
+    review.threads.open({ dir: onlyDiff(review).projectDir, ...place }, { from: 'user', text: 'late', at: Date.now() - HOUR })
   }
   await discuss({ early: 'a.ts' })
   assert.deepEqual(await look(), { shown: ['late'], earlier: { 'rename and change a': ['early'] } })
@@ -1254,7 +1254,7 @@ test('threads on a file come back when its commit is made again without its new 
   git('mv', 'a.ts', 'd.ts')
   await write('d.ts', file('TOP'))
   await write('b.ts', file('top', 'BOTTOM', 'row'))
-  if (modes) await chmod(join(review.diff.projectDir, 'b.ts'), 0o755)
+  if (modes) await chmod(join(onlyDiff(review).projectDir, 'b.ts'), 0o755)
   await write('c.bin', 'two\0')
   await look()
   const files = { renamed: 'd.ts', ...(modes && { mode: 'b.ts' }), binary: 'c.bin' }
@@ -1267,11 +1267,11 @@ test('threads on a file come back when its commit is made again without its new 
   assert.deepEqual(await look(), { shown: [], earlier: { 'all again': all } })
 
   git('reset', '-q', 'HEAD~')
-  await rename(join(review.diff.projectDir, 'd.ts'), join(review.diff.projectDir, 'a.ts'))
-  if (modes) await chmod(join(review.diff.projectDir, 'b.ts'), 0o644)
+  await rename(join(onlyDiff(review).projectDir, 'd.ts'), join(onlyDiff(review).projectDir, 'a.ts'))
+  if (modes) await chmod(join(onlyDiff(review).projectDir, 'b.ts'), 0o644)
   commit('only the lines', 'a.ts', 'b.ts')
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'd.ts'))
-  if (modes) await chmod(join(review.diff.projectDir, 'b.ts'), 0o755)
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
+  if (modes) await chmod(join(onlyDiff(review).projectDir, 'b.ts'), 0o755)
   assert.deepEqual(await look(), { shown: all, earlier: {} })
 })
 
@@ -1285,7 +1285,7 @@ test('a thread comes back when its line is left out of a commit made under the o
     await write('a.ts', text)
     git('reset', '-q')
     git('add', 'a.ts')
-    await rm(join(review.diff.projectDir, 'a.ts'))
+    await rm(join(onlyDiff(review).projectDir, 'a.ts'))
     git('commit', '-q', ...options)
   }
   await commitOld(file('TOP'), '-m', 'top')
@@ -1376,7 +1376,7 @@ test('a thread reopened with an older base stays when the base is what it was', 
   const { review, look, write, commit } = await newReview(t)
   await write('a.ts', file('TOP'))
   await look()
-  const { id } = review.threads.open({ file: 'a.ts' }, { from: 'user', text: 'mine', at: Date.now() - HOUR })
+  const { id } = review.threads.open({ dir: onlyDiff(review).projectDir, file: 'a.ts' }, { from: 'user', text: 'mine', at: Date.now() - HOUR })
   review.threads.setResolved(id, true)
   commit('change a')
   assert.deepEqual((await look()).shown, [])
@@ -1409,7 +1409,7 @@ test('threads are placed again when another diff is kept meanwhile, as when the 
   await write('a.ts', file('TOP'))
   await look()
   await discuss({ line: { file: 'a.ts', line: 1 } })
-  const [dir, threads] = [review.diff.projectDir, review.threads.all()]
+  const [dir, threads] = [onlyDiff(review).projectDir, review.threads.all()]
   const before = { ...await getCurrentDiff(dir), at: Date.now() }
   const shelf = new Shelf(before)
   commit('change a')
@@ -1559,7 +1559,7 @@ test('the diff is kept up when git cannot say what was committed, and the thread
   commit('change a')
   const place = t.mock.method(Shelf.prototype, 'place', () => Promise.reject(new Error('git took too long')))
   assert.deepEqual((await look()).shown, ['line'])
-  assert.equal(review.diff.text, '')
+  assert.equal(onlyDiff(review).text, '')
   place.mock.restore()
   await write('b.ts', file('TOP', 'bottom', 'row'))
   assert.deepEqual(await look(), { shown: [], earlier: { 'change a': ['line'] } })
@@ -1580,12 +1580,12 @@ test('threads are placed at the next look after git fails, though the diff is th
 
   const sent = () => messages.map(({ type }) => type).filter(type => type === 'threads' || type === 'diff')
   messages.length = 0
-  review.diff.follow()
+  onlyDiff(review).follow()
   while (!sent().includes('diff')) await sleep(20, undefined, { signal: t.signal })
   assert.deepEqual(review.threads.list().map(({ messages }) => messages[0]!.text), ['line'])
-  await review.diff.refresh()
+  await onlyDiff(review).refresh()
   assert.deepEqual(sent(), ['threads', 'diff'])
-  assert.deepEqual(Object.keys(messages.find(({ type }) => type === 'diff')!).sort(), ['base', 'diff', 'from', 'type'])
+  assert.deepEqual(Object.keys(messages.find(({ type }) => type === 'diff')!).sort(), ['base', 'branch', 'diff', 'dir', 'from', 'type'])
 })
 
 test('threads on a rename come back when an amend keeps only the old name\'s removal and the file has moved again', async t => {
@@ -1595,7 +1595,7 @@ test('threads on a rename come back when an amend keeps only the old name\'s rem
   await discuss({ file: 'c.ts', general: null })
   commit('rename a')
   assert.deepEqual((await look()).shown, [])
-  await rename(join(review.diff.projectDir, 'c.ts'), join(review.diff.projectDir, 'd.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'c.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
   git('commit', '-q', '-a', '--amend', '--no-edit')
   assert.deepEqual((await look()).shown, ['file', 'general'])
   assert.equal(find('file').file, 'd.ts')
@@ -1606,7 +1606,7 @@ test('threads on a rename come back when an amend keeps only the old name\'s rem
 for (const from of ['a.ts', 'new.ts']) {
   test(`threads on ${from === 'a.ts' ? 'a rename' : 'a new file'} stay away when the file is renamed after its commit`, async t => {
     const { review, discuss, look, write, commit } = await newReview(t)
-    const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+    const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
     if (from === 'new.ts') await write(from, file('top', 'bottom', 'new'))
     await move(from, 'c.ts')
     await look()
@@ -1628,7 +1628,7 @@ test('a thread follows a binary file that is moved with other content than the l
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ file: 'old.bin' })
-  await rename(join(review.diff.projectDir, 'old.bin'), join(review.diff.projectDir, 'new.bin'))
+  await rename(join(onlyDiff(review).projectDir, 'old.bin'), join(onlyDiff(review).projectDir, 'new.bin'))
   assert.deepEqual((await look()).shown, ['file'])
   assert.equal(find('file').file, 'new.bin')
   git('commit', '-q', '-a', '-m', 'tracked only')
@@ -1639,7 +1639,7 @@ test('a thread follows a binary file that is moved with other content than the l
 
 test('threads on a rename follow the file to the name it is committed with, though it was rewritten since', async t => {
   const { review, discuss, find, look, write, commit } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   await write('c.ts', file('TOP'))
   await write('b.ts', file('TOP', 'bottom', 'row'))
@@ -1694,7 +1694,7 @@ for (const [what, word] of [['small', 'line'], ['large', 'a line that is long en
       await write('a.ts', file('TOP', 'end', word))
       await look()
       await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
-      await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'a-main.ts'))
+      await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'a-main.ts'))
       if (isCommitted) {
         await write('a-main.ts', file('top', 'end', word))
         commit('rename a')
@@ -1716,7 +1716,7 @@ test('threads known by the old name of a rename take the new one when that is co
   await write('a.ts', file('TOP'))
   await look()
   await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
   await look()
   await write('c.ts', file())
   commit('add c', 'c.ts')
@@ -1731,7 +1731,7 @@ test('threads known by the old name of a rename take the new one when that is co
 
 test('threads stay with a file that is still there when a copy of it is committed under another name', async t => {
   const { review, discuss, find, look, write, commit } = await newReview(t)
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
   await write('c.ts', file('TOP'))
   await look()
   await discuss({ line: { file: 'c.ts', line: 1 }, file: 'c.ts' })
@@ -1752,7 +1752,7 @@ test('threads come back with a file that was renamed twice and deleted, when it 
   git('mv', 'c.ts', 'd.ts')
   commit('rename c')
   await look()
-  await rm(join(review.diff.projectDir, 'd.ts'))
+  await rm(join(onlyDiff(review).projectDir, 'd.ts'))
   commit('delete d')
   assert.deepEqual((await look()).shown, [])
   await write('c.ts', file('TOP'))
@@ -1762,10 +1762,10 @@ test('threads come back with a file that was renamed twice and deleted, when it 
 test('threads follow a file that moves once git can write the working tree again', async t => {
   const { review, discuss, find, look, write, git } = await newReview(t)
   await write('a.ts', file('TOP\none\ntwo'))
-  review.open({ ...await getCurrentDiff(review.diff.projectDir), tree: undefined, projectDir: review.diff.projectDir, base: undefined, reviewer: null, token: '', title: undefined })
+  review.open({ ...await getCurrentDiff(onlyDiff(review).projectDir), tree: undefined, projectDir: onlyDiff(review).projectDir, base: undefined, reviewer: null, token: '', title: undefined })
   await discuss({ file: 'a.ts' })
   await look()
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
   await write('c.ts', file('TOP'))
   git('commit', '-q', '-a', '-m', 'tracked only')
   assert.deepEqual((await look()).shown, ['file'])
@@ -1778,7 +1778,7 @@ test('threads are placed without the last working tree when git has deleted it',
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ file: 'c.ts', other: 'b.ts' })
-  await rename(join(review.diff.projectDir, 'c.ts'), join(review.diff.projectDir, 'd.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'c.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
   git('prune', '--expire=now')
   assert.deepEqual((await look()).shown, ['file', 'other'])
   assert.equal(find('file').file, 'c.ts')
@@ -1791,7 +1791,7 @@ test('a file that is added and renamed is found once both are committed', async 
   await write('c.ts', file('top', 'bottom', 'new'))
   await look()
   await discuss({ line: { file: 'c.ts', line: 5 }, file: 'c.ts' })
-  await rename(join(review.diff.projectDir, 'c.ts'), join(review.diff.projectDir, 'd.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'c.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
   commit('add d')
   assert.deepEqual(await look(), { shown: [], earlier: { 'add d': ['line', 'file'] } })
   assert.equal(find('file').file, 'd.ts')
@@ -1808,7 +1808,7 @@ for (const [what, text] of [['renamed', file('top', 'bottom', 'new')], ['renamed
     commit('add c')
     assert.deepEqual((await look()).shown, [])
     git('reset', '-q', 'HEAD~')
-    await rename(join(review.diff.projectDir, 'c.ts'), join(review.diff.projectDir, 'd.ts'))
+    await rename(join(onlyDiff(review).projectDir, 'c.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
     await write('d.ts', text)
     assert.deepEqual((await look()).shown, ['line', 'file', 'general'])
     assert.equal(find('file').file, 'd.ts')
@@ -1824,7 +1824,7 @@ test('threads follow a file that moves and loses some of their lines when only i
   await look()
   await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
   await look()
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
   await write('c.ts', file('TOP'))
   git('commit', '-q', '-a', '-m', 'tracked only')
   assert.deepEqual((await look()).shown, ['line', 'file'])
@@ -1839,7 +1839,7 @@ test('threads on a new file follow it when it is renamed, edited and committed a
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ line: { file: 'c.ts', line: 5 }, file: 'c.ts' })
-  await rename(join(review.diff.projectDir, 'c.ts'), join(review.diff.projectDir, 'd.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'c.ts'), join(onlyDiff(review).projectDir, 'd.ts'))
   await write('d.ts', file('TOP', 'bottom', 'new'))
   commit('b and d')
   assert.deepEqual((await look()).shown, [])
@@ -1856,7 +1856,7 @@ test('threads follow a file that is moved when the diff shows only that its old 
   await write('a.ts', file('TOP'))
   await look()
   await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
-  await rename(join(review.diff.projectDir, 'a.ts'), join(review.diff.projectDir, 'c.ts'))
+  await rename(join(onlyDiff(review).projectDir, 'a.ts'), join(onlyDiff(review).projectDir, 'c.ts'))
   assert.deepEqual((await look()).shown, ['line', 'file'])
   assert.deepEqual([find('line').file, find('file').file], ['c.ts', 'c.ts'])
   commit('remove a and change b', 'a.ts', 'b.ts')
@@ -1871,7 +1871,7 @@ test('threads follow a file whose rename is committed, though it was rewritten s
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ line: { file: 'a.ts', line: 1 }, file: 'a.ts' })
-  await rm(join(review.diff.projectDir, 'a.ts'))
+  await rm(join(onlyDiff(review).projectDir, 'a.ts'))
   await write('c.ts', file('top'))
   commit('rename a and change b')
   await write('c.ts', file('TOP', 'end', 'other'))
@@ -1909,7 +1909,7 @@ test('a thread on a bracket comes back though git has deleted the version it was
 
 test('threads go back to the old name when a rename is undone, though a new file has their line', async t => {
   const { review, discuss, find, look, write } = await newReview(t)
-  const move = (from: string, to: string) => rename(join(review.diff.projectDir, from), join(review.diff.projectDir, to))
+  const move = (from: string, to: string) => rename(join(onlyDiff(review).projectDir, from), join(onlyDiff(review).projectDir, to))
   await move('a.ts', 'c.ts')
   await write('c.ts', file('TOP'))
   await look()
@@ -1927,7 +1927,7 @@ test('threads follow the files of a large folder that is renamed', async t => {
   await write('b.ts', file('TOP', 'bottom', 'row'))
   await look()
   await discuss({ general: null, first: names[0]!, last: names.at(-1)! })
-  await Promise.all(names.map((name, i) => rename(join(review.diff.projectDir, name), join(review.diff.projectDir, `moved-${name}`)).then(() => write(`moved-${name}`, `import x\n${name}\nexport ${i}\nedited\n`))))
+  await Promise.all(names.map((name, i) => rename(join(onlyDiff(review).projectDir, name), join(onlyDiff(review).projectDir, `moved-${name}`)).then(() => write(`moved-${name}`, `import x\n${name}\nexport ${i}\nedited\n`))))
   commit('change b', 'b.ts')
   assert.deepEqual((await look()).shown, ['general', 'first', 'last'])
   assert.deepEqual([find('first').file, find('last').file], ['moved-f0.ts', 'moved-f799.ts'])
@@ -1945,7 +1945,7 @@ test('few commands run at once, however many files there are', { skip: process.p
   await look()
   assert.ok(git.most() <= 8, `${git.most()} ran at once with most files still in the diff`)
   // Undone, so the diff doesn't say what the commit has.
-  await Promise.all(names.map(name => rm(join(review.diff.projectDir, name))))
+  await Promise.all(names.map(name => rm(join(onlyDiff(review).projectDir, name))))
   await write('b.ts', file('TOP', 'bottom', 'row'))
   commit('change b', 'b.ts')
   await look()
