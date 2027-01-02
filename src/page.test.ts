@@ -762,6 +762,7 @@ describe('the page', { skip, concurrency: 4 }, () => {
     const link = new Link()
     const { agent, git, home, page, start, write, openPage, unseen, tree, switchTo } = await reviewBesideWorktree(t, { link })
     await start({ dir: tree })
+    await shows(unseen, 'tree')
     await link.cut()
     const status = page.locator('#status')
     await shows(status, 'disconnected, retrying')
