@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fakeCodex } from './test-util/fake-codex.js'
@@ -241,6 +241,67 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     assert.deepEqual([threads.map(({ id }: Message) => id), earlier[0].threads], [['t_1', 't_3'], ['t_2']])
     await write('a.ts', 'one\n2\n3\n')
     assert.equal((await diffWith('+2\n+3\n')).dir, page.init.dir)
+  })
+
+  test('the reviewer adds a worktree, out of those the project has', async t => {
+    const session = await openSession(t)
+    const { agent, git, home, dir, get } = session
+    const [tree, gone] = [join(home, 'tree'), join(home, 'gone')]
+    git('worktree', 'add', '-q', '-b', 'other', tree)
+    git('worktree', 'add', '-q', gone)
+    await rm(gone, { recursive: true })
+    await writeFile(join(tree, 'a.ts'), 'one\ntwo\nIII\n')
+    await writeFile(join(tree, 'b.ts'), 'b\n')
+    const { page } = await reviewing(session)
+    const { worktrees } = page.init.worktrees.length ? page.init : await page.next('worktrees')
+    const named = (worktrees: Message[]) => Promise.all(worktrees.map(async ({ dir, branch }) => [await realpath(dir), branch]))
+    assert.deepEqual(await named(worktrees), [[dir, 'main'], [tree, 'other']])
+    assert.deepEqual(await (await get('/api/worktrees')).json(), { changes: { [worktrees[1].dir]: 2 } })
+
+    page.send({ type: 'open_folder', dir: worktrees[1].dir })
+    const added = await page.next('folder')
+    assert.deepEqual([added.dir, added.branch, added.base], [worktrees[1].dir, 'other', null])
+    assert.match(added.diff, /^-three\n\+III$/m)
+
+    // The agent may never have worked there, so each comment says who opened it.
+    const note = "The user opened this folder from the page, not you. It's on branch other."
+    const told = async () => {
+      const { dir, dir_note } = (await agent.next(CHANNEL)).meta
+      return { dir, dir_note }
+    }
+    await page.submit({ type: 'general', dir: added.dir, text: 'And this?' })
+    assert.deepEqual(await told(), { dir: added.dir, dir_note: note })
+    const { thread } = await page.next('thread')
+    await page.submit({ type: 'thread_reply', thread_id: thread.id, text: 'Or this?' })
+    assert.deepEqual(await told(), { dir: added.dir, dir_note: note })
+    await page.submit({ type: 'comment', dir: added.dir, file: 'a.ts', line: 0, text: 'Why?' })
+    assert.deepEqual(await told(), { dir: added.dir, dir_note: note })
+    await page.submit({ type: 'general', dir: worktrees[0].dir, text: 'And here?' })
+    assert.deepEqual(await told(), { dir: worktrees[0].dir, dir_note: undefined })
+    assert.equal((await agent.call('get_url')).split(note).length, 2)
+    assert.deepEqual(await (await get('/api/worktrees')).json(), { changes: {} })
+
+    // One made during the review is offered too, and nothing else is taken.
+    git('worktree', 'add', '-q', '--detach', join(home, 'look'))
+    const { worktrees: more } = await page.next('worktrees')
+    assert.deepEqual((await named(more)).toSorted(), [[dir, 'main'], [join(home, 'look'), null], [tree, 'other']].toSorted())
+    page.send({ type: 'open_folder', dir: home })
+    assert.deepEqual(await page.next('folder_error'), { type: 'folder_error', dir: home, error: 'the worktree has gone' })
+    page.send({ type: 'open_folder', dir: added.dir })
+    assert.match((await page.next('folder_error')).error, /tree is already open$/)
+
+    // Git still lists a worktree when another project has its path, and takes what's left of one inside another for part of that.
+    const look = more.find((worktree: Message) => worktree.branch === null)
+    await rm(look.dir, { recursive: true })
+    git('clone', '-q', '.', look.dir)
+    assert.deepEqual(await (await get('/api/worktrees')).json(), { changes: { [look.dir]: null } })
+    page.send({ type: 'open_folder', dir: look.dir })
+    assert.equal((await page.next('folder_error')).error, 'the worktree has gone')
+    git('worktree', 'add', '-q', 'inside')
+    const inside = (await page.next('worktrees')).worktrees.find((worktree: Message) => worktree.branch === 'inside')
+    await rm(join(dir, 'inside', '.git'))
+    page.send({ type: 'open_folder', dir: inside.dir })
+    assert.equal((await page.next('folder_error')).error, 'the worktree has gone')
   })
 
   test('an agent says which folder it means, unless its call does already', async t => {

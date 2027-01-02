@@ -193,6 +193,8 @@ body { display: flex; flex-direction: column; }
 #view-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; padding: 6px 16px 0; overflow-x: auto; scrollbar-width: none; }
 #tab-comment { display: flex; align-items: center; gap: 6px; height: 28px; margin: 0 16px 0 8px; padding: 0 10px; }
 #tab-comment.hidden { display: none; }
+#add-worktree { align-self: center; flex: none; }
+#add-worktree.hidden { display: none; }
 .mg-view {
   display: flex; align-items: center; flex: none;
   border: solid transparent; border-width: 2px 1px 0; border-radius: 6px 6px 0 0;
@@ -378,10 +380,20 @@ body { display: flex; flex-direction: column; }
   font-size: 14px;
 }
 #closed-list { width: 320px; padding: 8px; }
-#closed-list .mg-picker-row { width: 100%; border: none; background: none; font: inherit; color: var(--mg-text); }
-#closed-list .mg-picker-row:hover { background: var(--mg-control-hover); }
+#closed-list .mg-picker-row { color: var(--mg-text); }
 #closed-list svg { flex: none; color: var(--mg-text-muted); }
 #closed-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* --- Worktree picker --- */
+
+#worktree-picker { width: 400px; padding: 12px 0 8px; }
+#worktree-picker > .mg-picker-note { padding-bottom: 4px; }
+#worktree-picker > .mg-picker-note:empty { display: none; }
+#worktree-picker > strong { padding: 0 16px; }
+.mg-worktrees { max-height: min(352px, 50vh); overflow-y: auto; margin-top: 8px; padding: 0 8px; }
+.mg-worktrees.mg-busy { opacity: 0.5; pointer-events: none; }
+.mg-worktrees svg { flex: none; width: 14px; height: 14px; margin-right: -4px; }
+.mg-worktree-changes { flex: none; font-size: 12px; }
 
 /* --- Base picker --- */
 
@@ -394,6 +406,7 @@ body { display: flex; flex-direction: column; }
   height: 32px; padding: 0 8px;
   border-radius: 6px; color: var(--mg-text-muted); cursor: pointer;
 }
+button.mg-picker-row { width: 100%; border: none; background: none; font: inherit; text-align: left; }
 .mg-picker-row:hover, .mg-picker-row.active { background: var(--mg-control-hover); }
 .mg-picker-row.active::before {
   content: ''; position: absolute; left: -6px; top: 4px; bottom: 4px;

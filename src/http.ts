@@ -11,6 +11,7 @@ import { MAX_DIFF_BYTES, readNewVersion } from './diff.js'
 import type { LiveDiff } from './live-diff.js'
 import type { Review } from './review.js'
 import { isPutAway, type Thread } from './threads.js'
+import { countChanges } from './worktrees.js'
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -181,6 +182,13 @@ function handleHttpRequest(uiDir: string, review: Review) {
       return
     }
 
+    if (url.pathname === '/api/worktrees') {
+      const changes = await countChanges(review.worktrees.filter(({ dir }) => !review.diffs.has(dir)))
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ changes }))
+      return
+    }
+
     if (url.pathname === '/api/pending-comments') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end(review.mailbox.drain())
@@ -212,9 +220,22 @@ function sendThread(review: Review, thread: Thread): void {
 
 export type PublishCommentFn = (content: string, meta: Record<string, string>) => void
 
+interface HttpOptions {
+  publishComment: PublishCommentFn
+  /** Adds a worktree that the page was offered to the review. Rejects with the reason if it can't. */
+  openWorktree: (dir: string) => Promise<void>
+  pingMs?: number
+}
+
 // The start of a text for the agent. Half an emoji would make a strict client refuse the whole message.
 function cut(text: string, length: number): string {
   return text.slice(0, length).toWellFormed()
+}
+
+/** The folder a comment is about, and what the agent should know of it. */
+function folderMeta(review: Review, dir: string): Record<string, string> {
+  const note = review.diffs.get(dir)?.note
+  return { dir, ...(note && { dir_note: note }) }
 }
 
 // A reviewer's comment, reply or general comment. Returns why it was refused, if it was.
@@ -224,7 +245,7 @@ function submit(review: Review, publishComment: PublishCommentFn, msg: Record<st
     const threadId = String(msg.thread_id)
     const thread = review.threads.add(threadId, { from: 'user', text: String(msg.text), at: Date.now() })
     if (!thread) return "this thread isn't in the current review"
-    publishComment(String(msg.text), { type: 'thread_reply', dir: thread.dir, thread_id: threadId })
+    publishComment(String(msg.text), { type: 'thread_reply', ...folderMeta(review, thread.dir), thread_id: threadId })
     sendThread(review, thread)
     return
   }
@@ -247,7 +268,7 @@ function submit(review: Review, publishComment: PublishCommentFn, msg: Record<st
       }, { from: 'user', text: String(msg.text), at: Date.now() })
       const meta: Record<string, string> = {
         type: end ? 'inline' : 'file',
-        dir,
+        ...folderMeta(review, dir),
         file: String(msg.file),
         thread_id: thread.id
       }
@@ -276,7 +297,7 @@ function submit(review: Review, publishComment: PublishCommentFn, msg: Record<st
       const thread = review.threads.open(
         { dir, file: null, ...(drawing && { drawing: { id: drawing.id, title: drawing.title } }) },
         { from: 'user', text: String(msg.text), at: Date.now() })
-      publishComment(String(msg.text), { type: 'general', dir, thread_id: thread.id, ...(drawing && { drawing: drawing.file }) })
+      publishComment(String(msg.text), { type: 'general', ...folderMeta(review, dir), thread_id: thread.id, ...(drawing && { drawing: drawing.file }) })
       sendThread(review, thread)
       break
     }
@@ -294,7 +315,7 @@ function handleWebSocketMessage(
   ws: WebSocket,
   review: Review,
   mcp: McpServer,
-  publishComment: PublishCommentFn,
+  { publishComment, openWorktree }: HttpOptions,
   raw: Buffer
 ) {
   let msg: Record<string, unknown>
@@ -350,6 +371,14 @@ function handleWebSocketMessage(
       })
       break
     }
+    case 'open_folder': {
+      review.noteActivity()
+      const dir = String(msg.dir)
+      openWorktree(dir).catch((err) => {
+        ws.send(JSON.stringify({ type: 'folder_error', dir, error: err instanceof Error ? err.message : String(err) }))
+      })
+      break
+    }
     case 'permission_verdict': {
       review.noteActivity()
       void mcp.notification({
@@ -374,15 +403,14 @@ function handleWebSocketConnection(
   ws: WebSocket,
   review: Review,
   mcp: McpServer,
-  publishComment: PublishCommentFn,
-  pingMs: number
+  options: HttpOptions
 ) {
   review.clients.add(ws)
   review.noteActivity()
   const agentName = getAgentDisplayName(mcp.getClientVersion()?.name)
-  ws.send(JSON.stringify({ type: 'init', folders: [...review.diffs.values()].map(diff => diff.record()), agentName, reviewer: review.reviewer, threads: review.threads.list(), earlier: review.threads.earlier(), drawings: review.drawings.list(), pickup: review.pickup, instance: review.instance, title: review.title, session: review.session }))
-  ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, review, mcp, publishComment, raw))
-  const stopPinging = dropWhenSilent(ws, pingMs)
+  ws.send(JSON.stringify({ type: 'init', folders: [...review.diffs.values()].map(diff => diff.record()), agentName, reviewer: review.reviewer, threads: review.threads.list(), earlier: review.threads.earlier(), drawings: review.drawings.list(), worktrees: review.worktrees, pickup: review.pickup, instance: review.instance, title: review.title, session: review.session }))
+  ws.on('message', (raw: Buffer) => handleWebSocketMessage(ws, review, mcp, options, raw))
+  const stopPinging = dropWhenSilent(ws, options.pingMs ?? PING_MS)
   ws.on('close', () => {
     stopPinging()
     review.clients.delete(ws)
@@ -406,8 +434,7 @@ export function createHttpServer(
   uiDir: string,
   review: Review,
   mcp: McpServer,
-  publishComment: PublishCommentFn,
-  pingMs = PING_MS
+  options: HttpOptions
 ) {
   const httpServer = createServer(handleHttpRequest(uiDir, review))
   // The browser offers its token as a second subprotocol; only the plain one is echoed back.
@@ -418,7 +445,7 @@ export function createHttpServer(
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
-    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, review, mcp, publishComment, pingMs))
+    wss.handleUpgrade(req, socket, head, ws => handleWebSocketConnection(ws, review, mcp, options))
   })
   return httpServer
 }

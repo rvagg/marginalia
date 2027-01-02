@@ -10,6 +10,8 @@ import { WebSocket } from 'ws'
 import { createHttpServer, getAgentDisplayName } from './http.js'
 import { openReview } from './test-util/review.js'
 
+const UNUSED = { publishComment() {}, async openWorktree() {} }
+
 test('agent display name uses the MCP client identity', () => {
   assert.equal(getAgentDisplayName('omp-coding-agent'), 'omp-coding-agent')
   assert.equal(getAgentDisplayName('Claude Code'), 'claude')
@@ -27,7 +29,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
   review.pickup = { ask: false, unseen: ['t_1'] }
   const published: Array<Record<string, string>> = []
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
-  const http = createHttpServer('.', review, mcp, (_text, meta) => { published.push(meta) })
+  const http = createHttpServer('.', review, mcp, { ...UNUSED, publishComment: (_text, meta) => { published.push(meta) } })
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   const sockets: WebSocket[] = []
@@ -164,7 +166,7 @@ test('threads reach every tab, survive a reload and resolve without telling the 
 test('strangers are refused before the WebSocket opens and the API runs', async () => {
   const review = openReview({ token: 'secret-token-1234' })
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
-  const http = createHttpServer('.', review, mcp, () => {})
+  const http = createHttpServer('.', review, mcp, UNUSED)
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   const base = `http://127.0.0.1:${port}`
@@ -229,7 +231,7 @@ test('a waiting request is held until a comment arrives, forgotten if it is kill
   const review = openReview({ token: 'secret-token-1234', noteActivity: () => { assert.fail('waiting is not activity') } })
   const { mailbox } = review
   const mcp = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} })
-  const http = createHttpServer('.', review, mcp, () => {})
+  const http = createHttpServer('.', review, mcp, UNUSED)
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/api/wait`
   const until = async (check: () => boolean) => { while (!check()) await new Promise(resolve => setTimeout(resolve, 5)) }
@@ -261,7 +263,7 @@ test('a waiting request is held until a comment arrives, forgotten if it is kill
 
 test('a drawing is served sealed off from the review page', async () => {
   const review = openReview({ token: 'secret' })
-  const http = createHttpServer(fileURLToPath(new URL('../ui', import.meta.url)), review, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {})
+  const http = createHttpServer(fileURLToPath(new URL('../ui', import.meta.url)), review, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), UNUSED)
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   try {
     const { port } = http.address() as AddressInfo
@@ -279,7 +281,7 @@ test('a drawing is served sealed off from the review page', async () => {
 test('a page that goes silent is dropped, but not one that answers late', async t => {
   const review = openReview()
   const pingMs = 100
-  const http = createHttpServer('.', review, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), () => {}, pingMs)
+  const http = createHttpServer('.', review, new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} }), { ...UNUSED, pingMs })
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   const late = new WebSocket(`ws://127.0.0.1:${port}`)

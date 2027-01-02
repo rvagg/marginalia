@@ -22,7 +22,7 @@ export interface DiffPoller {
 export interface DiffPollerOptions {
   /** The fastest pace, and how often to look for a browser while none is connected. */
   intervalMs: number
-  /** Slower paces, ascending; a diff waits for the first at least three times its duration. */
+  /** Slower paces, ascending; a diff waits for the first at least three times the duration of the last two, whichever was faster. */
   paceStepsMs?: number[]
   getProjectDir: () => string
   getBase: () => string | undefined
@@ -60,6 +60,7 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
   // Called when the next poll to start has finished.
   let waiting: (() => void)[] = []
   let everyMs = opts.intervalMs
+  let lastElapsed = 0
   let status: PollStatus = { everyMs, error: null }
 
   function paceFor(elapsedMs: number): number {
@@ -113,8 +114,11 @@ export function createDiffPoller(opts: DiffPollerOptions): DiffPoller {
       const elapsed = now() - startedAt
       // A base change during the poll makes its result, error and timing stale.
       if (!stopped && base === opts.getBase()) {
-        everyMs = paceFor(elapsed)
-        report({ everyMs, error }, elapsed)
+        // One slow diff may only mean that the computer was busy, and would leave the page far behind.
+        const typical = Math.min(elapsed, lastElapsed)
+        lastElapsed = elapsed
+        everyMs = paceFor(typical)
+        report({ everyMs, error }, typical)
       }
       schedule(kicked ? 0 : everyMs)
       for (const resolve of served) resolve()

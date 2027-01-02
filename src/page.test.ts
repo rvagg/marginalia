@@ -3,7 +3,7 @@ import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 import { browse, eventually, launchBrowser, lineIn, Link, shows, type Locator, type Page, type Route } from './test-util/browser.js'
-import { openSession, type Session } from './test-util/session.js'
+import { openSession, type Message, type Session } from './test-util/session.js'
 
 // What the reviewer can count on, from the real page in a browser.
 
@@ -620,7 +620,6 @@ describe('the page', { skip, concurrency: 4 }, () => {
 
   test('each folder has a tab, with its own files, comments and base', async t => {
     const { agent, git, page, start, tree, dir, tabs, onShow, switchTo, line, lines, startComment } = await reviewBesideWorktree(t)
-    await tabs.waitFor({ state: 'hidden' })
     await writeFile(join(tree, 'b.ts'), 'b\n')
     await start({ dir: tree })
     await shows(tabs.locator('.mg-view'), 'project', 'tree')
@@ -663,6 +662,95 @@ describe('the page', { skip, concurrency: 4 }, () => {
     await shows(cards.filter({ hasText: 'tree' }), 'a.ts Line 3 tree')
     await switchTo('project')
     await shows(page.locator('#base .mg-base-name'), 'HEAD')
+  })
+
+  test('the reviewer adds a worktree beside the tabs, and is shown it', async t => {
+    const { git, home, page } = await review(t)
+    const tabs = page.locator('#view-tabs')
+    const adder = page.getByRole('button', { name: 'Add a worktree' })
+    await isWatching(page)
+    await tabs.waitFor({ state: 'hidden' })
+
+    git('worktree', 'add', '-q', '-b', 'other', join(home, 'tree'))
+    await writeFile(join(home, 'tree', 'a.ts'), 'one\ntwo\nIII\n')
+    await adder.click()
+    const rows = page.locator('.mg-worktrees button')
+    await shows(rows, 'tree other 1 changed')
+    git('worktree', 'add', '-q', '--detach', join(home, 'look'))
+    await shows(rows, 'look no branch no changes', 'tree other 1 changed')
+    await rows.filter({ hasText: 'tree' }).click()
+    await shows(tabs.locator('.mg-view'), 'project', 'tree')
+    await shows(tabs.locator('[aria-current=page]'), 'tree')
+    await shows(lineIn(page.locator('.mg-current'), 'III'), '3 + III')
+    await shows(rows)
+
+    // Once there's none to add, only the tabs are left.
+    await adder.click()
+    await rows.click()
+    await shows(tabs.locator('[aria-current=page]'), 'look')
+    await adder.waitFor({ state: 'hidden' })
+  })
+
+  test('a worktree can be picked while the changes in each are being counted', async t => {
+    const { page, tree, onShow } = await reviewBesideWorktree(t)
+    const counts: Route[] = []
+    await page.route('**/api/worktrees', route => { counts.push(route) })
+    const asked = (times: number) => eventually(async () => counts.length, times)
+    const adder = page.getByRole('button', { name: 'Add a worktree' })
+    const row = page.locator('.mg-worktrees button')
+    await adder.click()
+    await asked(1)
+    await page.keyboard.press('Escape')
+    await adder.click()
+    await asked(2)
+    await shows(row, 'tree other')
+    await counts[1]!.continue()
+    await shows(row, 'tree other 1 changed')
+
+    // The first answer comes last, and is out of date.
+    const { changes } = await (await counts[0]!.fetch()).json()
+    await counts[0]!.fulfill({ json: { changes: Object.fromEntries(Object.keys(changes).map(dir => [dir, 9])) } })
+    await asked(3)
+    await shows(row, 'tree other 1 changed')
+
+    await writeFile(join(tree, 'b.ts'), 'b\n')
+    await row.hover()
+    await page.mouse.down()
+    await counts[2]!.continue()
+    await shows(row, 'tree other 2 changed')
+    await page.mouse.up()
+    await shows(onShow, 'tree')
+  })
+
+  test('a worktree that is slow to open waits in its tab once the reviewer has moved on', async t => {
+    const link = new Link()
+    const { page, onShow, unseen } = await reviewBesideWorktree(t, { link })
+    const held: Message[] = []
+    link.passes = message => {
+      if (held.length === 0 && message.type !== 'folder') return true
+      held.push(message)
+      return false
+    }
+    const adder = page.getByRole('button', { name: 'Add a worktree' })
+    const row = page.locator('.mg-worktrees button')
+    const note = page.locator('#worktree-picker .mg-picker-note')
+    await adder.click()
+    await row.click()
+    await shows(note, 'Adding tree...')
+    await eventually(async () => held.length > 0, true)
+    link.send({ type: 'folder_error', dir: held[0]!.dir, error: 'the disk is on fire' })
+    await shows(note, 'the disk is on fire')
+
+    await row.click()
+    await shows(note, 'Adding tree...')
+    await page.keyboard.press('Escape')
+    await shows(note)
+    await adder.click()
+    await shows(note, 'Adding tree...')
+    link.passes = () => true
+    for (const message of held) link.send(message)
+    await shows(unseen, 'tree')
+    await shows(onShow, 'project')
   })
 
   test('another folder waits in its tab, and says when it changes', async t => {
@@ -956,7 +1044,7 @@ describe('the page', { skip, concurrency: 4 }, () => {
     await agent.call('stop')
     await agent.call('start', { dir: tree, port: Number(new URL(url()).port) })
     await eventually(() => lines('a.ts'), [' one', ' two', '-three', '+III'])
-    await tabs.waitFor({ state: 'hidden' })
+    await shows(tabs.locator('.mg-view'), 'Diff')
     const kept = page.locator('#comments-list .comment-input-row')
     await shows(kept.locator('.mg-thread-title'), 'a.ts Line 2')
     await write('a.ts', 'zero\none\n2\nthree\n')

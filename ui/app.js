@@ -18,6 +18,7 @@ import { createTheme } from './theme.js'
 import { createThreads } from './threads.js'
 import { createViews } from './views.js'
 import { createWhere } from './where.js'
+import { createWorktreePicker } from './worktree-picker.js'
 import { createWorktrees } from './worktrees.js'
 
 const byId = (id) => document.getElementById(id)
@@ -26,6 +27,7 @@ const tabCommentButton = byId('tab-comment')
 const tabCommentLists = byId('tab-comments')
 const statusEl = byId('status')
 const loadingNote = byId('loading-state')
+const DISCONNECTED = 'Disconnected: choose again once the page has reconnected.'
 
 // --- Parts ---
 
@@ -40,7 +42,8 @@ const connection = createConnection({
   },
   onLost() {
     drawings.tellComments()
-    basePicker.fail('Disconnected: choose again once the page has reconnected.')
+    basePicker.fail(DISCONNECTED)
+    worktreePicker.fail(DISCONNECTED)
     outbox.lose()
   },
   onTrouble: showTrouble
@@ -55,6 +58,7 @@ const outbox = createOutbox({
 
 const views = createViews({
   bar: byId('view-tabs'),
+  adder: byId('add-worktree'),
   onShow(id) {
     const drawing = drawings.shown()
     worktrees.setCurrent(drawing?.dir ?? id)
@@ -169,11 +173,33 @@ const basePicker = createBasePicker({
   },
   choose: (base) => {
     if (connection.isReady()) send({ type: 'set_base', dir: currentDir(), base })
-    else basePicker.fail('Disconnected: choose again once the page has reconnected.')
+    else basePicker.fail(DISCONNECTED)
   }
 })
 document.querySelector('#base-picker .mg-filter-icon').innerHTML = ICON_SEARCH
 document.querySelector('#base-picker .mg-icon-btn').innerHTML = ICON_X
+
+const worktreePicker = createWorktreePicker({
+  popover: byId('worktree-picker'),
+  button: byId('add-worktree'),
+  countChanges: async () => {
+    const res = await fetchApi('/api/worktrees')
+    if (!res.ok) throw new Error(res.statusText)
+    return (await res.json()).changes
+  },
+  add: (dir) => {
+    if (connection.isReady()) send({ type: 'open_folder', dir })
+    else worktreePicker.fail(DISCONNECTED)
+  }
+})
+// Those of the folders' repositories, open or not.
+let known = []
+function offerWorktrees(latest = known) {
+  known = latest
+  const others = known.filter(({ dir }) => !worktrees.get(dir))
+  worktreePicker.offer(others)
+  views.setAdder(others.length > 0)
+}
 
 const permission = createPermissionBar(byId('permission-bar'), (requestId, behavior) => {
   send({ type: 'permission_verdict', request_id: requestId, behavior })
@@ -317,6 +343,7 @@ function openReview(msg) {
   }
   showPoll(worktrees.current().poll)
   drawings.load(msg.drawings ?? [])
+  offerWorktrees(msg.worktrees)
   connection.setReady()
   outbox.resend(restarted)
 }
@@ -329,7 +356,19 @@ function applyMessage(msg) {
     case 'folder':
       worktrees.add(msg)
       void worktrees.get(msg.dir).diff.show(msg.diff)
-      views.mark(msg.dir)
+      if (worktreePicker.take(msg.dir)) {
+        views.show(msg.dir)
+        views.focus()
+      } else {
+        views.mark(msg.dir)
+      }
+      offerWorktrees()
+      break
+    case 'folder_error':
+      worktreePicker.fail(msg.error, msg.dir)
+      break
+    case 'worktrees':
+      offerWorktrees(msg.worktrees)
       break
     case 'poll':
       worktrees.get(msg.dir).poll = msg

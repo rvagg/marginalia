@@ -14,6 +14,8 @@ export interface FirstDiff extends WorkingDiff {
   projectDir: string
   base: string | undefined
   branch?: string | null
+  /** Whether the user opened it, from the page. */
+  byUser?: boolean
 }
 
 /** What a page shows a diff from. */
@@ -53,6 +55,7 @@ export class LiveDiff {
   poll: PollStatus = { everyMs: POLL_MS, error: null }
   /** Whether the review has stopped. */
   closed = false
+  readonly #byUser: boolean
   readonly #host: DiffHost
   readonly #poller: DiffPoller
   readonly #shelf: Shelf
@@ -62,12 +65,13 @@ export class LiveDiff {
   #placingError: string | undefined
   #baseRequest = 0
 
-  constructor(host: DiffHost, { projectDir, base, branch = null, diff, from, tree }: FirstDiff) {
+  constructor(host: DiffHost, { projectDir, base, branch = null, byUser = false, diff, from, tree }: FirstDiff) {
     this.projectDir = projectDir
     this.base = base
     this.text = diff
     this.from = from
     this.branch = branch
+    this.#byUser = byUser
     this.#host = host
     this.#shelf = new Shelf({ diff, from, tree, at: Date.now() })
     this.#poller = createDiffPoller({
@@ -132,9 +136,21 @@ export class LiveDiff {
     return { dir: this.projectDir, path: fromHome(this.projectDir), branch: this.branch, diff: this.text, from: this.from, base: this.base ?? null, poll: this.poll }
   }
 
-  /** A sentence for the agent on what it compares, which the reviewer can change. */
+  /** For the agent: what it compares, which the reviewer can change, and the folder's note. */
   describe(): string {
-    return `The diff compares the files in ${this.projectDir}, new ones included, with commit ${this.from.slice(0, 12)}, ${this.base ? `the merge-base of HEAD and ${this.base}` : 'the last commit'}.`
+    const compared = `The diff compares the files in ${this.projectDir}, new ones included, with commit ${this.from.slice(0, 12)}, ${this.base ? `the merge-base of HEAD and ${this.base}` : 'the last commit'}.`
+    return this.note === null ? compared : `${compared} ${this.note}`
+  }
+
+  /**
+   * What the agent should know of a folder that the user opened, as it may never
+   * have worked there. Null for one it opened itself. It gives only the facts:
+   * told that another agent might be at work there, one refused an edit that it
+   * was asked for.
+   */
+  get note(): string | null {
+    if (!this.#byUser) return null
+    return `The user opened this folder from the page, not you. It's on ${this.branch === null ? 'no branch' : `branch ${this.branch}`}.`
   }
 
   async #take(base: string | undefined): Promise<ReviewDiff> {
