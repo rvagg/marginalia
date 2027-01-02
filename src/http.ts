@@ -183,8 +183,7 @@ function handleHttpRequest(uiDir: string, review: Review) {
     }
 
     if (url.pathname === '/api/worktrees') {
-      const closed = review.worktrees.map(({ dir }) => dir).filter(dir => !review.diffs.has(dir))
-      const changes = await countChanges(closed)
+      const changes = await countChanges(review.worktrees.filter(({ dir }) => !review.diffs.has(dir)))
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify({ changes }))
       return

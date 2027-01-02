@@ -56,17 +56,18 @@ async function ask(args: string[], cwd: string): Promise<string | null> {
   }
 }
 
-/** How many files have uncommitted changes in each folder, new ones included, or null where that can't be told soon enough. */
-export async function countChanges(dirs: string[]): Promise<Record<string, number | null>> {
+/** How many files have uncommitted changes in each worktree, new ones included, by its folder. Null for one that has gone, or takes too long. */
+export async function countChanges(worktrees: Worktree[]): Promise<Record<string, number | null>> {
   const inTurn = newQueue(COUNTS_AT_ONCE)
-  const counts = await Promise.all(dirs.map(async dir => [dir, await inTurn(() => countIn(dir).catch(() => null))] as const))
+  const counts = await Promise.all(worktrees.map(async worktree => [worktree.dir, await inTurn(() => countIn(worktree).catch(() => null))] as const))
   return Object.fromEntries(counts)
 }
 
-async function countIn(dir: string): Promise<number> {
+async function countIn(worktree: Worktree): Promise<number | null> {
+  if (!await isStillThere(worktree)) return null
   // Without the option, git may write the index to speed up the next status.
   const { stdout } = await run('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'],
-    { cwd: dir, maxBuffer: MAX_DIFF_BYTES, timeout: COUNT_TIMEOUT_MS })
+    { cwd: worktree.dir, maxBuffer: MAX_DIFF_BYTES, timeout: COUNT_TIMEOUT_MS })
   return stdout.split('\n').length - 1
 }
 

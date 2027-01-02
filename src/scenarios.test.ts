@@ -294,6 +294,7 @@ describe('a session with its own marginalia', { concurrency: 4 }, () => {
     const look = more.find((worktree: Message) => worktree.branch === null)
     await rm(look.dir, { recursive: true })
     git('clone', '-q', '.', look.dir)
+    assert.deepEqual(await (await get('/api/worktrees')).json(), { changes: { [look.dir]: null } })
     page.send({ type: 'open_folder', dir: look.dir })
     assert.equal((await page.next('folder_error')).error, 'the worktree has gone')
     git('worktree', 'add', '-q', 'inside')

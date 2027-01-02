@@ -93,13 +93,15 @@ test('changed files are counted one by one, without writing the index', async t 
   const before = await readFile(index)
   // The index has another time for the file, which a status would correct.
   await utimes(join(main, 'a.ts'), 1, 1)
-  assert.deepEqual(await countChanges([main]), { [main]: 0 })
+  const gitDir = (await sharedGitDir(main))!
+  const count = async () => Object.values(await countChanges(await findWorktrees(gitDir)))
+  assert.deepEqual(await count(), [0])
   assert.deepEqual(await readFile(index), before)
 
   git('main', 'worktree', 'add', '-q', '../tree')
-  const [tree, nowhere] = [join(home, 'tree'), join(home, 'nowhere')]
+  const tree = join(home, 'tree')
   await writeFile(join(tree, 'a.ts'), 'A\n')
   await mkdir(join(tree, 'new'))
   for (const file of ['b.ts', 'c.ts']) await writeFile(join(tree, 'new', file), 'new\n')
-  assert.deepEqual(await countChanges([tree, nowhere]), { [tree]: 3, [nowhere]: null })
+  assert.deepEqual(await count(), [0, 3])
 })
