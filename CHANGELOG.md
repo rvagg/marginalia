@@ -1,3 +1,9 @@
+## [0.26.2](https://github.com/rvagg/marginalia/compare/v0.26.1...v0.26.2) (2027-01-02)
+
+### Trivial Changes
+
+* **deps:** bump the npm-minor-patch group with 8 updates ([#144](https://github.com/rvagg/marginalia/issues/144)) ([87db913](https://github.com/rvagg/marginalia/commit/87db9137fd897a22235a46b383acf43221ea8a64))
+
 ## [0.26.1](https://github.com/rvagg/marginalia/compare/v0.26.0...v0.26.1) (2027-01-01)
 
 ### Bug Fixes
