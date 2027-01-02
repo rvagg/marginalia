@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { WebSocket } from 'ws'
 import { CommentMailbox } from './comments.js'
 import { DrawingBoard } from './drawings.js'
 import { LiveDiff, type DiffHost, type FirstDiff } from './live-diff.js'
 import { watchPickup, type Pickup } from './pickup.js'
 import { ThreadLog } from './threads.js'
+import type { Worktree } from './worktrees.js'
 
 interface ReviewOptions {
   session: string | null
@@ -39,6 +41,8 @@ export class Review implements DiffHost {
   readonly setAsk: (ask: boolean) => void
   /** Each open folder's, by the top of its repository, in the order they were opened. Empty until the review is opened. */
   readonly diffs = new Map<string, LiveDiff>()
+  /** Every worktree of its folders' repositories, open or not, as last seen. */
+  worktrees: Worktree[] = []
   pickup: Pickup = { ask: false, unseen: [] }
   /** Grants browsers on other machines access; see access.ts. */
   token = ''
@@ -67,6 +71,7 @@ export class Review implements DiffHost {
     // One that couldn't be served was never closed.
     for (const diff of this.diffs.values()) diff.close()
     this.diffs.clear()
+    this.worktrees = []
     this.reviewer = reviewer
     this.token = token
     this.title = title
@@ -109,6 +114,12 @@ export class Review implements DiffHost {
     for (const client of this.clients) {
       if (client.readyState === client.OPEN) client.send(data)
     }
+  }
+
+  setWorktrees(worktrees: Worktree[]): void {
+    if (isDeepStrictEqual(worktrees, this.worktrees)) return
+    this.worktrees = worktrees
+    this.broadcast({ type: 'worktrees', worktrees })
   }
 
   setTitle(title: string): void {

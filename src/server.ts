@@ -20,6 +20,7 @@ import { closeWithin, takeTurns, watchParentDisconnect } from './lifecycle.js'
 import { browserUrls, isValidToken, loopbackUrl } from './access.js'
 import { describeIdle, type IdleHistory } from './idle.js'
 import { formatDuration, parseDuration, watchIdle, type IdleWatch } from './idle-stop.js'
+import { isStillThere, watchWorktrees } from './worktrees.js'
 
 const ROOT_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const { version } = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf-8'))
@@ -45,6 +46,7 @@ let serverUrl = ''
 let localUrl: string | undefined
 let closeHttp: (() => Promise<void>) | null = null
 let idleWatch: IdleWatch | null = null
+let stopWatchingWorktrees = () => {}
 // A start takes a while, and another start or a stop in the middle of it would lose track of a server.
 const inTurn = takeTurns()
 
@@ -57,7 +59,7 @@ const EXIT_LIMIT_MS = 5000
 
 function tryListen(port: number, host: string, attempt: number): Promise<{ close: () => Promise<void>; host: string; port: number }> {
   return new Promise((resolve, reject) => {
-    const server = createHttpServer(UI_DIR, review, mcp, publishComment)
+    const server = createHttpServer(UI_DIR, review, mcp, { publishComment, openWorktree })
     const close = closeWithin(server, CLOSE_GRACE_MS)
 
     function onError(err: NodeJS.ErrnoException) {
@@ -112,12 +114,33 @@ async function openFolder(opts: StartOptions): Promise<string> {
   if (opts.port !== undefined || opts.host !== undefined) {
     throw new Error(`a folder is added to the review that's running, so leave out port and host. It's at ${serverUrl}`)
   }
-  const { first, slow } = await takeFirstDiff(dir, projectDir, opts.base)
-  review.add(first).follow()
-  // It may have taken longer than the review can be idle.
-  idleWatch?.touch()
+  const slow = await addFolder(dir, projectDir, { base: opts.base })
   if (opts.title !== undefined) review.setTitle(opts.title)
   return `added ${projectDir} to the review, in a tab of its own, at ${serverUrl}${slow}`
+}
+
+/**
+ * Add a worktree that the reviewer picked on the page, unless the review is over
+ * by then. It has to be one the page was offered, so that it can't look anywhere
+ * else on the machine.
+ */
+function openWorktree(dir: string): Promise<void> {
+  const { instance } = review
+  return inTurn(async () => {
+    if (!closeHttp || review.instance !== instance) return
+    const offered = review.worktrees.find(worktree => worktree.dir === dir)
+    if (!offered || !await isStillThere(offered)) throw new Error('the worktree has gone')
+    if (review.diffs.has(dir)) throw new Error(`${dir} is already open`)
+    await addFolder(dir, dir, { byUser: true })
+  })
+}
+
+async function addFolder(dir: string, projectDir: string, { base, byUser }: { base?: string, byUser?: boolean }): Promise<string> {
+  const { first, slow } = await takeFirstDiff(dir, projectDir, base)
+  review.add({ ...first, byUser }).follow()
+  // It may have taken longer than the review can be idle.
+  idleWatch?.touch()
+  return slow
 }
 
 async function startReview(dir: string, projectDir: string, opts: StartOptions): Promise<string> {
@@ -143,6 +166,7 @@ async function startReview(dir: string, projectDir: string, opts: StartOptions):
   localUrl = loopbackUrl(result.host, result.port)
 
   diff.follow()
+  stopWatchingWorktrees = watchWorktrees(review)
   if (idleStopMs !== undefined) idleWatch = watchIdle(idleStopMs, () => stopIdle(idleStopMs), { inTurn })
 
   // The token stays out of the client's logs.
@@ -189,6 +213,7 @@ export function stopServer(signal?: AbortSignal): Promise<boolean> {
 async function closeReview(why?: string): Promise<void> {
   idleWatch?.cancel()
   idleWatch = null
+  stopWatchingWorktrees()
   if (closeHttp) {
     // Tools see the review as stopped from here, not once the last connection has closed.
     const close = closeHttp

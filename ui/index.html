@@ -50,6 +50,12 @@
   <p class="mg-picker-note" role="status"></p>
 </div>
 
+<div id="worktree-picker" class="mg-popover" popover role="dialog" aria-label="Add a worktree">
+  <strong>Add a worktree</strong>
+  <div class="mg-worktrees"></div>
+  <p class="mg-picker-note" role="status"></p>
+</div>
+
 <div id="workspace">
   <aside id="file-tree" class="hidden" aria-label="Files">
     <div class="mg-tree-header">
@@ -64,7 +70,9 @@
   <div class="mg-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="file-tree" aria-label="Resize file tree"></div>
   <div id="stage">
     <div id="view-bar">
-      <nav id="view-tabs" class="hidden" aria-label="Views"></nav>
+      <nav id="view-tabs" class="hidden" aria-label="Views">
+        <button type="button" id="add-worktree" class="mg-icon-btn hidden" popovertarget="worktree-picker" title="Add a worktree" aria-label="Add a worktree"></button>
+      </nav>
       <button type="button" id="tab-comment" class="mg-btn hidden">Comment</button>
     </div>
     <div id="where" class="hidden">
