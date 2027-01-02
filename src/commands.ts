@@ -79,7 +79,8 @@ export function run(command: string, args: string[], opts: RunOptions = {}): Pro
       running.delete(child)
       const stdout = Buffer.concat(output).toString()
       if (code === 0) return resolve({ stdout })
-      reject(Object.assign(new Error(`Command failed: ${line}\n${Buffer.concat(errors)}`), { code, signal, stdout }))
+      const stderr = Buffer.concat(errors).toString()
+      reject(Object.assign(new Error(`Command failed: ${line}\n${stderr}`), { code, signal, stdout, stderr }))
     })
   })
 }

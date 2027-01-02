@@ -10,7 +10,7 @@ import { goneWithin } from './test-util/hanging-git.js'
 test('a command returns what it printed, or fails with its exit code and errors', async () => {
   assert.deepEqual(await run(process.execPath, ['-e', 'console.log("caf\u00e9")']), { stdout: 'caf\u00e9\n' })
   await assert.rejects(run(process.execPath, ['-e', 'console.log("out"); console.error("why"); process.exitCode = 3']),
-    (err: Error & { code?: unknown, stdout?: string }) => err.code === 3 && err.stdout === 'out\n' && /^Command failed: .+\nwhy\n$/s.test(err.message))
+    (err: Error & { code?: unknown, stdout?: string, stderr?: string }) => err.code === 3 && err.stdout === 'out\n' && err.stderr === 'why\n' && /^Command failed: .+\nwhy\n$/s.test(err.message))
   await assert.rejects(run(process.execPath, ['-e', 'console.log("x".repeat(5000))'], { maxBuffer: 1000 }), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
   await assert.rejects(run('marginalia-no-such-command', []), { code: 'ENOENT' })
 })
