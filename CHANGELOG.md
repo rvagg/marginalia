@@ -1,3 +1,14 @@
+## [0.27.1](https://github.com/rvagg/marginalia/compare/v0.27.0...v0.27.1) (2027-01-02)
+
+### Bug Fixes
+
+* allow 2 seconds to look up the reviewer's name, and log a failure ([#147](https://github.com/rvagg/marginalia/issues/147)) ([bd2935f](https://github.com/rvagg/marginalia/commit/bd2935ff7ae8ecefdebc401d8e3889eea661fb2a))
+
+### Trivial Changes
+
+* **deps-dev:** bump @semantic-release/changelog from 7.0.0 to 8.0.0 ([#146](https://github.com/rvagg/marginalia/issues/146)) ([925bc8a](https://github.com/rvagg/marginalia/commit/925bc8ab2d7836a5139eaae7193e1eb93bb1dcc0))
+* **deps-dev:** bump @semantic-release/git from 11.0.1 to 12.0.0 ([#145](https://github.com/rvagg/marginalia/issues/145)) ([d03cde9](https://github.com/rvagg/marginalia/commit/d03cde98cd619623ab73df237d56e92db30926ca))
+
 ## [0.27.0](https://github.com/rvagg/marginalia/compare/v0.26.2...v0.27.0) (2027-01-02)
 
 ### Features
