@@ -1,3 +1,9 @@
+## [0.28.0](https://github.com/rvagg/marginalia/compare/v0.27.1...v0.28.0) (2027-01-02)
+
+### Features
+
+* add another worktree to the review from the page ([#148](https://github.com/rvagg/marginalia/issues/148)) ([2db6662](https://github.com/rvagg/marginalia/commit/2db666281a3c417c94fb617d53ad82fa89bac452))
+
 ## [0.27.1](https://github.com/rvagg/marginalia/compare/v0.27.0...v0.27.1) (2027-01-02)
 
 ### Bug Fixes
