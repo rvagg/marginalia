@@ -1,3 +1,9 @@
+## [0.27.0](https://github.com/rvagg/marginalia/compare/v0.26.2...v0.27.0) (2027-01-02)
+
+### Features
+
+* show several worktrees in one review, each in a tab ([#143](https://github.com/rvagg/marginalia/issues/143)) ([dc4995a](https://github.com/rvagg/marginalia/commit/dc4995ae000fb615dd2cbf4df7f4ccbf7e05ebb9)), closes [#81](https://github.com/rvagg/marginalia/issues/81)
+
 ## [0.26.2](https://github.com/rvagg/marginalia/compare/v0.26.1...v0.26.2) (2027-01-02)
 
 ### Trivial Changes
