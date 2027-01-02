@@ -49,8 +49,8 @@ test('worktrees are found from any one of them, and only those with files', asyn
   assert.deepEqual(await find('three'), { three: 'three' })
   // One whose folder looks like a checkout.
   git('.', 'clone', '-q', '--bare', 'main', 'hub/.git')
-  git('hub', 'worktree', 'add', '-q', '-b', 'four', 'four')
-  assert.deepEqual(await find('hub/four'), { 'hub/four': 'four' })
+  git('hub', 'worktree', 'add', '-q', '-b', 'four', '../four')
+  assert.deepEqual(await find('four'), { four: 'four' })
 
   // Git still lists both of these.
   await rm(join(home, 'one'), { recursive: true })
