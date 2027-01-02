@@ -311,7 +311,7 @@ function openReview(msg) {
   for (const folder of msg.folders) {
     const { diff } = worktrees.get(folder.dir)
     // What happened to a covered one while the page was away.
-    if (!opening && folder.dir !== views.lastDiff() && !(before.has(folder.dir) && diff.isLatest(folder.diff))) views.mark(folder.dir)
+    if (!opening && !(before.has(folder.dir) && diff.isLatest(folder.diff))) views.mark(folder.dir)
     diff.retry()
     void diff.show(folder.diff)
   }
@@ -351,8 +351,7 @@ function applyMessage(msg) {
       drawings.setCode(msg.dir, msg.code ?? {}, isNew)
       if (isNew) {
         void worktree.diff.show(msg.diff)
-        // The last one is where the reviewer will be back from a drawing.
-        if (msg.dir !== views.lastDiff()) views.mark(msg.dir)
+        views.mark(msg.dir)
         permission.dismiss()
       } else {
         tabComments.placeDrafts(msg.dir)
